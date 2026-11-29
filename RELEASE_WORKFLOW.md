@@ -244,7 +244,7 @@ Where possible:
 
 ## 5. Build & Packaging Requirements
 
-Every release candidate must produce the following distributable artifacts.
+Every stable release must produce the following distributable artifacts.
 
 ### 5.1. Linux x86_64
 
