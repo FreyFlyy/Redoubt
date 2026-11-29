@@ -2,6 +2,7 @@
 End-to-end test: two real NetworkManager instances talking over localhost
 (authenticated wire key -> handshake -> ratchet -> MESSAGE/MESSAGE_ACK -> outbox cleanup).
 """
+import errno
 import os
 import random
 import socket
@@ -50,7 +51,16 @@ class Peer:
         )
         self.port = port or free_port()
         if listen:
-            self.net.start_listener(port=self.port)
+            for attempt in range(5):
+                try:
+                    self.net.start_listener(port=self.port)
+                    break
+                except OSError as e:
+                    # free_port() frees the port before we bind it: another process can grab it in between.
+                    # Only retry with a fresh port when we picked it ourselves.
+                    if port or e.errno != errno.EADDRINUSE or attempt == 4:
+                        raise
+                    self.port = free_port()
 
     @property
     def fp(self):

@@ -175,7 +175,7 @@ A successful candidate must not receive additional code modifications before sta
 
 Every release candidate must pass the complete automated test suite.
 
-Run tests from the repository root:
+Run tests from the repository root, ensuring no flakiness (no exact number of repeated tests is mandatory, the pusher is responsible for committing non-flaky tests):
 
 ```bash
 PYTHONPATH=. python -m pytest -v -ra tests/
