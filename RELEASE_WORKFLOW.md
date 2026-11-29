@@ -1,93 +1,119 @@
 # Redoubt Development & Release Workflow
 
-This document defines the mandatory development, testing, packaging, validation, and release procedures for Redoubt.
+This document defines the mandatory development, testing, packaging,
+validation, and publication procedures for Redoubt.
 
-The objective is to ensure that every published release is reproducible, traceable, tested, and consistent with its declared version.
+Its objective is to ensure that every release is reproducible,
+traceable, tested, and consistent with its declared version. All
+requirements are mandatory unless explicitly marked otherwise.
 
-All requirements in this document are mandatory unless explicitly marked otherwise.
+## 1. Release model and versioning
 
----
+### 1.1. Version format
 
-## 1. Versioning
+Stable releases follow `vA.B.C` (for example, `v1.2.3`, `v2.4.3`,
+`v3.0.0`) and Semantic Versioning principles:
 
-Every stable release must follow the `vA.B.C` format (e.g. `v1.2.3`, `v2.4.3`, `v3.0.0`), following Semantic Versioning principles.
+-   **Major (`A`)**: backward-incompatible changes to the established
+    compatibility contract, including incompatible architectural or
+    structural changes.
+-   **Minor (`B`)**: new functionality or significant improvements that
+    preserve backward compatibility.
+-   **Patch (`C`)**: bug fixes, security fixes, performance
+    improvements, and minor changes that do not warrant a minor release.
 
-### 1.1. Version increments
+The initial stable release is `v1.0.0`. Version numbers must never
+decrease or be reused.
 
-- **Major (`A`)**: Introduces backward-incompatible changes to the application's established compatibility contract, including incompatible architectural or structural changes.
-- **Minor (`B`)**: Introduces new functionality or significant improvements while maintaining backward compatibility.
-- **Patch (`C`)**: Introduces bug fixes, security fixes, performance improvements, and minor changes without introducing new functionality that warrants a minor release.
+### 1.2. Release candidates
 
-Version numbers must never be decreased or reused.
-
-The initial stable release is `v1.0.0`.
-
-### 1.2. Pre-release versions
-
-All candidate releases must use the following format:
+Every stable release must be preceded by a release-candidate cycle.
+Candidates use:
 
 `vA.B.C-rc.X`
 
-Examples:
-- `v2.2.2-rc.1`
-- `v2.2.2-rc.2`
-- `v2.2.2-rc.3`
+Examples: `v2.2.2-rc.1`, `v2.2.2-rc.2`.
 
 Rules:
 
-- Pre-release identifiers must use monotonically increasing integers.
-- Every candidate must have a unique and corresponding Git tag.
-- A new candidate must be created whenever changes are introduced after a previous candidate has been published.
-- Pre-releases must never be represented or distributed as stable releases.
-- A stable release must only be published after a candidate has successfully completed the entire release validation procedure.
+-   RC identifiers are monotonically increasing integers.
+-   Every candidate has a unique Git tag.
+-   Any change after a candidate is tagged requires a new candidate
+    number and tag.
+-   An abandoned candidate's tag remains in the repository; its number
+    is never reused.
+-   An RC is never represented or distributed as a stable release.
+-   A stable release may be prepared only after an RC has completed the
+    entire candidate validation procedure in §4.3 and §6.
 
-### 1.3. Git tag integrity
+### 1.3. Tag integrity
 
-All release tags must be annotated Git tags.
+All release tags must be annotated. Once pushed to the remote
+repository, a release tag is immutable.
 
-Once a release tag has been pushed to the remote repository, it must be considered immutable.
+The following are prohibited:
 
-The following operations are prohibited:
+-   Deleting a published release tag.
+-   Moving an existing release tag to another commit.
+-   Reusing a published release identifier.
+-   Force-pushing changes to a published release tag.
 
-- Deleting published release tags.
-- Moving existing release tags to different commits.
-- Reusing previously published version identifiers.
-- Force-pushing changes to published release tags.
+Corrections require a new version identifier. Every tag must reference
+the exact commit intended for publication.
 
-Corrections must always result in a new version identifier.
+A stable version identifier is permanently consumed once its tag is pushed.
+A stable release is valid only if every mandatory step succeeds, including
+post-publication artifact verification. If even one failure occurs, the
+release must immediately be classified as **BROKEN** and its GitHub Release
+marked as a pre-release. The tag and assets must never be moved, deleted,
+or recreated. The failure must be documented in the release description,
+and the next release notes must explicitly record the broken version and
+its failure. Any correction requires a new, higher version and a new RC
+cycle.
 
-Every release tag must reference the exact commit intended for publication.
+## 2. Development and repository preparation
 
----
+### 2.1. Release source and version declarations
 
-## 2. Development Workflow
+All release candidates must originate from `main`.
 
-All release candidates must originate from the `main` branch.
+The project version is declared in exactly two places:
 
-Before preparing a release:
+-   `__version__` in `redoubt/__init__.py`
+-   `version` in `pyproject.toml`
 
-1. Complete the intended implementation.
-2. Run the relevant local tests.
-3. Review all changes.
-4. Remove temporary files, debugging code, generated artifacts, and unintended modifications.
-5. Verify dependency declarations and packaging configuration.
-6. Ensure that the repository contains no unintended changes.
+No other file may hard-code the project version. Packaging scripts,
+AppImage metadata, PyInstaller specifications, Windows version
+resources, and other consumers must derive it from these declarations.
 
-### 2.1. Commit requirements
+### 2.2. Development preflight
 
-Commits must represent logically distinct changes.
+Before preparing a candidate:
 
-Commit messages must describe their purpose clearly.
+1.  Complete the intended implementation.
+2.  Run relevant local tests.
+3.  Review all changes.
+4.  Remove temporary files, debugging code, generated artifacts, and
+    unintended modifications.
+5.  Verify dependency declarations and packaging configuration.
+6.  Ensure that the repository contains no unintended changes.
+
+### 2.3. Commit requirements
+
+Commits must represent logically distinct changes and have clear
+purpose-oriented messages.
 
 Avoid:
-- Unrelated changes in the same commit.
-- Unnecessary temporary commits on `main`.
-- Committing generated files, caches, build directories, or local configuration.
-- Amending or rewriting commits that have already been published.
+
+-   Unrelated changes in one commit.
+-   Unnecessary temporary commits on `main`.
+-   Committing generated files, caches, build directories, or local
+    configuration.
+-   Amending or rewriting commits that have already been published.
 
 Stage files explicitly whenever practical:
 
-```bash
+``` bash
 git status
 git add <specific-files>
 git diff --cached
@@ -95,188 +121,205 @@ git commit -m "..."
 git push origin main
 ```
 
-Before proceeding, verify:
+Before tagging, verify:
 
-```bash
+``` bash
 git status --short
 git log -1 --oneline
 git ls-remote origin refs/heads/main
 ```
 
-The working tree must be clean, and the intended commit must be present on the remote repository.
+The working tree must be clean, and the intended commit must be present
+on the remote repository.
 
----
+## 3. Testing requirements
 
-## 3. Release Candidate Procedure
+Every release candidate and every stable release must pass the complete
+automated test suite.
 
-Every release must first undergo a release candidate cycle.
+Run tests from the repository root:
 
-A release candidate is a complete, installable build intended for final validation.
+``` bash
+PYTHONPATH=. python -m pytest -v -ra tests/
+```
 
-### 3.1. Create the candidate tag
+### 3.1. Acceptance criteria
 
-Create an annotated tag referencing the intended commit:
+A test suite is successful only when:
 
-```bash
+-   No unexpected test failures occur.
+-   No unexpected test execution errors occur.
+-   No unexplained skipped tests remain.
+-   No unexpected `XPASS` results occur.
+-   All expected failures (`XFAIL`) have documented reasons.
+-   All intentional skips have documented reasons.
+-   No test has been silently excluded from the release test
+    configuration.
+
+Strict XPASS handling is mandatory in `pyproject.toml`:
+
+``` toml
+[tool.pytest.ini_options]
+xfail_strict = true
+```
+
+This setting must not be overridden or shadowed by another pytest
+configuration file (for example, `pytest.ini`) or by command-line
+options in the release test configuration. A successful exit code alone
+does not replace inspection of the complete test report.
+
+### 3.2. Flaky tests
+
+A flaky test is one whose outcome changes without a corresponding change
+in the tested implementation or environment.
+
+Potential causes include race conditions, timing-dependent assertions,
+network latency, resource contention, environment-dependent behavior,
+and incorrect timeout thresholds.
+
+Flaky tests must be investigated. A later successful execution does not
+invalidate an earlier failure.
+
+Temporary exceptions require:
+
+-   Identification of the affected test.
+-   Documentation of the failure and its suspected cause.
+-   Justification for the exception.
+-   A defined remediation plan.
+
+Exceptions must never conceal known failures.
+
+### 3.3. Reproducibility
+
+Release validation should use a consistent environment. Where possible:
+
+-   Pin dependency versions.
+-   Use the same Python version across equivalent test environments.
+-   Record the Python version and operating system.
+-   Keep CI and local test configurations consistent.
+-   Avoid tests that depend on external services unless their
+    availability is explicitly controlled.
+
+## 4. Release candidate lifecycle
+
+### 4.1. Candidate creation
+
+Create an annotated tag on the intended commit:
+
+``` bash
 git tag -a v2.2.2-rc.1 -m "Release candidate v2.2.2-rc.1"
 git push origin v2.2.2-rc.1
 ```
 
 Verify the remote tag:
 
-```bash
+``` bash
 git ls-remote origin refs/tags/v2.2.2-rc.1
 ```
 
-The tag must reference the intended commit.
+The tag must reference the intended commit. From this point onward, it
+is immutable.
 
-### 3.2. Automated validation
+### 4.2. Candidate pipeline
 
-Every pushed release candidate must trigger the release CI/CD workflow.
+Every pushed RC tag must trigger the release CI/CD workflow. The
+candidate pipeline has two stages.
 
-The workflow must perform, at minimum:
+**Stage 1 --- Gate (always executed)**
 
-1. Repository and version consistency checks.
-2. Python dependency installation.
-3. Complete automated test suite execution.
-4. Packaging and artifact generation.
-5. Artifact structure verification.
-6. SHA-256 checksum generation.
-7. Release artifact validation.
+1.  Repository and version consistency checks.
+2.  Python dependency installation.
+3.  Complete automated test suite.
 
-The workflow must fail if any mandatory step fails.
+**Stage 2 --- Build and publication (only if Stage 1 passes and no other
+error is known)**
 
-A failed candidate must not be promoted to stable.
+1.  Package and generate distributable artifacts.
+2.  Verify artifact structure.
+3.  Generate SHA-256 checksums.
+4.  Validate the generated artifacts.
+5.  Publish a GitHub pre-release (§8).
 
-### 3.3. Candidate iteration
+After publication, verify the published assets independently (§6). An RC
+is validated only when Stage 1, Stage 2, and published-artifact
+verification all succeed.
 
-If a candidate fails validation:
+The workflow must fail if any mandatory step in an executed stage fails.
 
-1. Identify and investigate the failure.
-2. Implement the required correction.
-3. Commit and push the correction to `main`.
-4. Create a new candidate tag.
+### 4.3. Candidate failure and iteration
+
+Abandon a candidate as soon as an error is identified, whether by CI/CD,
+artifact verification, or a maintainer. Examples include a failing test,
+an oversight, or any issue requiring a correction.
+
+When a candidate is abandoned:
+
+1.  Stop the candidate pipeline; remaining steps need not be completed.
+2.  Document the failure or issue.
+3.  Implement the correction, commit it, and push it to `main`.
+4.  Create the next candidate tag.
+
+The point of failure determines what may already exist:
+
+-   **Stage 1 failure:** no build or GitHub Release is required.
+-   **Stage 2 or published-artifact verification failure:** a GitHub
+    pre-release may already exist. Leave its tag and assets unchanged;
+    the candidate remains abandoned and must not be promoted.
 
 Example:
 
-```text
-v2.2.2-rc.1 → FAILED
-v2.2.2-rc.2 → FAILED
-v2.2.2-rc.3 → PASSED
+``` text
+v2.2.2-rc.1 → ABANDONED (test failure; no build, no release)
+v2.2.2-rc.2 → ABANDONED (artifact verification failed; published release left unchanged)
+v2.2.2-rc.3 → VALIDATED
 ```
 
-Previously published candidates must remain unchanged.
+A validated candidate is frozen. It must not be modified before stable
+publication except for the version and release-note changes explicitly
+permitted by §7.1.
 
-A successful candidate must not receive additional code modifications before stable publication.
+## 5. Build and packaging requirements
 
----
+Every release that reaches the build stage must produce both required
+distributable artifacts. This includes stable releases and RCs that pass
+Stage 1.
 
-## 4. Testing Requirements
-
-Every release candidate must pass the complete automated test suite.
-
-Run tests from the repository root, ensuring no flakiness (no exact number of repeated tests is mandatory, the pusher is responsible for committing non-flaky tests):
-
-```bash
-PYTHONPATH=. python -m pytest -v -ra tests/
-```
-
-### 4.1. Test acceptance criteria
-
-A test suite is considered successful only when:
-
-- No unexpected test failures occur.
-- No unexpected test execution errors occur.
-- No unexplained skipped tests remain.
-- No unexpected `XPASS` results occur.
-- All expected failures (`XFAIL`) have documented reasons.
-- All intentional skips have documented reasons.
-- No test has been silently excluded from the release test configuration.
-
-Where possible, use strict XPASS handling:
-
-```ini
-[pytest]
-xfail_strict = true
-```
-
-A successful exit code alone must not replace inspection of the complete test report.
-
-### 4.2. Flaky tests
-
-A flaky test is a test whose outcome changes without a corresponding change in the tested implementation or environment.
-
-Potential causes include:
-
-- Race conditions.
-- Timing-dependent assertions.
-- Network latency.
-- Resource contention.
-- Environment-dependent behavior.
-- Incorrect timeout thresholds.
-
-Flaky tests must be investigated.
-
-A subsequent successful execution does not invalidate an earlier failure.
-
-Temporary exceptions require:
-
-- Identification of the affected test.
-- Documentation of the failure and its suspected cause.
-- A justification for the exception.
-- A defined remediation plan.
-
-Exceptions must never be used to conceal known failures.
-
-### 4.3. Test reproducibility
-
-Release validation should be performed in a consistent environment.
-
-Where possible:
-
-- Pin dependency versions.
-- Use the same Python version across equivalent test environments.
-- Record the Python version and operating system used.
-- Keep CI and local test configurations consistent.
-- Avoid tests that depend on external services without explicit control over their availability.
-
----
-
-## 5. Build & Packaging Requirements
-
-Every stable release must produce the following distributable artifacts.
+Candidate artifact names and embedded metadata must include
+`X.Y.Z-rc.N`; stable artifact names and metadata must include `X.Y.Z`.
 
 ### 5.1. Linux x86_64
 
 Required artifact:
 
-`Redoubt-X.Y.Z-x86_64.AppImage`
+-   Stable: `Redoubt-X.Y.Z-x86_64.AppImage`
+-   Candidate: `Redoubt-X.Y.Z-rc.N-x86_64.AppImage`
 
 Build requirements:
 
-- Build environment: Ubuntu 22.04.
-- glibc baseline: 2.35.
-- Python: 3.12.16 or earlier.
-- Architecture: x86_64.
+-   Build environment: Ubuntu 22.04.
+-   glibc baseline: 2.35.
+-   Python: 3.12.16 or earlier.
+-   Architecture: x86_64.
 
-The resulting AppImage must be tested on supported Linux environments.
+The AppImage must be tested on supported Linux environments.
 
 ### 5.2. Windows x86_64
 
 Required artifact:
 
-`Redoubt-X.Y.Z-windows-x86_64.zip`
+-   Stable: `Redoubt-X.Y.Z-windows-x86_64.zip`
+-   Candidate: `Redoubt-X.Y.Z-rc.N-windows-x86_64.zip`
 
 Build requirements:
 
-- Build environment: Windows 10 22H2.
-- Python: 3.12.10 or earlier.
-- Architecture: x86_64.
-- Packaging: PyInstaller `--onedir`.
+-   Build environment: Windows 10 22H2.
+-   Python: 3.12.10 or earlier.
+-   Architecture: x86_64.
+-   Packaging: PyInstaller `--onedir`.
 
 Expected archive structure:
 
-```text
+``` text
 Redoubt-X.Y.Z-windows-x86_64.zip
 └── redoubt/
     ├── Redoubt.exe
@@ -284,148 +327,193 @@ Redoubt-X.Y.Z-windows-x86_64.zip
         └── ...
 ```
 
-The archive must contain all required runtime dependencies.
-
-The executable must be tested on Windows before publication.
+The archive must contain all required runtime dependencies. The
+executable must be tested on Windows before the release is considered
+validated.
 
 ### 5.3. Artifact hygiene
 
-Before publication, verify that distributable archives do not contain unintended files.
+Distributable archives must not contain unintended files, including:
 
-Examples include:
+-   `__pycache__/`, `*.pyc`, or `.pytest_cache/`.
+-   Temporary build files.
+-   Local configuration files.
+-   Development-only dependencies.
+-   Unintended logs or debugging artifacts.
 
-- `__pycache__/`
-- `*.pyc`
-- `.pytest_cache/`
-- Temporary build files.
-- Local configuration files.
-- Development-only dependencies.
-- Unintended logs or debugging artifacts.
+Include only files required for distribution.
 
-Only files required for the distribution must be included.
+## 6. Artifact verification
 
----
+Passing the Python test suite does not establish that packaged
+applications work correctly.
 
-## 6. Artifact Verification
+Every release whose artifacts are built and published, whether an RC or
+stable release, must undergo independent verification. Verify the exact
+published assets, after confirming that their SHA-256 checksums match
+`SHA256SUMS`.
 
-Passing the Python test suite does not establish that packaged applications work correctly.
-
-Every release candidate must undergo independent artifact verification.
+Verification results do not carry over between releases. Stable
+artifacts are separate builds from candidate artifacts and must be
+verified independently.
 
 ### 6.1. Linux verification
 
-- Confirm that the AppImage exists and is executable.
-- Launch the AppImage.
-- Verify successful application initialization.
-- Verify core application functionality.
-- Verify encrypted storage operations.
-- Verify cryptographic operations.
-- Verify that required runtime dependencies are available.
+-   Confirm that the AppImage exists and is executable.
+-   Launch it and verify successful initialization.
+-   Verify core application functionality.
+-   Verify encrypted storage operations.
+-   Verify cryptographic operations.
+-   Verify that required runtime dependencies are available.
 
 ### 6.2. Windows verification
 
-- Extract the ZIP archive.
-- Launch `Redoubt.exe`.
-- Verify successful application initialization.
-- Verify core application functionality.
-- Verify encrypted storage operations.
-- Verify cryptographic operations.
-- Verify that all required runtime dependencies are bundled.
+-   Extract the ZIP archive.
+-   Launch `Redoubt.exe` and verify successful initialization.
+-   Verify core application functionality.
+-   Verify encrypted storage operations.
+-   Verify cryptographic operations.
+-   Verify that all required runtime dependencies are bundled.
 
----
+### 6.3. Verification outcome
 
-## 7. Stable Release Preparation & Promotion
+-   **RC:** failed verification abandons the candidate (§4.3). It is not
+    validated and cannot be promoted.
+-   **Stable:** verification occurs after publication. A failed check
+    makes the stable release **BROKEN** immediately. Change its GitHub
+    Release status to pre-release and clearly mark it `BROKEN` in the
+    title or description, including the failure reason. Do not move,
+    delete, recreate, or replace the tag or assets. If no GitHub Release
+    exists yet, create one for the consumed tag as a pre-release, with a
+    failure notice; attach only artifacts that have passed their required
+    validation. Record the broken version and failure in the next release
+    notes. Correct the issue through a new RC cycle and a higher version.
+
+## 7. Stable release preparation and promotion
 
 A stable release must be built from a dedicated stable-version commit.
+Its tag must not point to the RC commit: the final validated RC and the
+stable release must have different version identifiers in project
+metadata.
 
-The final validated release candidate and the stable release must have different version identifiers in the project metadata. Therefore, the stable tag must not reference the release candidate commit.
+The RC validates the application at its candidate version. After
+validation, create a separate commit that changes only the version
+declarations and release notes.
 
-The release candidate validates the application at its candidate version. After successful validation, a separate commit must remove the pre-release suffix from all project version references.
+### 7.1. Stable-version preparation
 
-### 7.1. Stable version preparation
+After the RC has passed all checks in §4.2, §4.3, and §6:
 
-After the final release candidate has passed all mandatory validation:
+1.  Change `__version__` in `redoubt/__init__.py` from `X.Y.Z-rc.N` to
+    `X.Y.Z`.
+2.  Change `version` in `pyproject.toml` from `X.Y.Z-rc.N` to `X.Y.Z`.
+3.  Update `RELEASE_NOTES.md` to describe changes since the previous
+    stable release.
+4.  Verify that no release-candidate suffix remains in any version
+    declaration.
+5.  Verify that the diff against the validated candidate contains only
+    the permitted changes.
+6.  Commit and push the stable-version changes to `main`.
 
-1. Update every project version reference from `X.Y.Z-rc.N` to `X.Y.Z`.
-2. Verify that no release-candidate suffix remains in application or packaging version metadata.
-3. Update the release notes for the stable release, describing changes since the previous stable release.
-4. Review the complete diff and verify that the only source changes are those required to prepare the stable version.
-5. Commit and push the stable-version changes to `main`.
+These are the only permitted changes between the validated RC tag and
+its associated stable tag:
 
-Example:
+-   `__version__` in `redoubt/__init__.py`.
+-   `version` in `pyproject.toml`.
+-   Release notes.
 
-```text
-Validated candidate: v2.3.0-rc.2
-Project version:     2.3.0-rc.2
-
-Stable preparation commit:
-Project version:     2.3.0
-```
-
-The stable preparation commit must not introduce application functionality changes, bug fixes, dependency changes, or build-configuration changes. If any such changes are necessary, a new release candidate must be created and fully validated first.
+Any other change---including application code, tests, dependencies,
+packaging or build configuration, CI/CD configuration, or
+documentation---requires a new version, a new RC, and full validation.
+This applies even to changes considered trivial.
 
 ### 7.2. Stable tag creation
 
-Create a new annotated stable tag pointing to the stable-version preparation commit:
+Create an annotated stable tag on the stable-version preparation commit:
 
-```bash
+``` bash
 git tag -a v2.3.0 -m "Release v2.3.0"
 git push origin v2.3.0
 ```
 
-The stable tag must reference the commit containing the stable version metadata (`X.Y.Z`), not the preceding release candidate commit (`X.Y.Z-rc.N`).
+The tag must reference the commit containing stable metadata (`X.Y.Z`),
+not the preceding RC commit (`X.Y.Z-rc.N`).
 
 Verify the tag and project version:
 
-```bash
+``` bash
 git show v2.3.0:pyproject.toml
 git show v2.3.0:redoubt/__init__.py
 git rev-parse v2.3.0^{commit}
+git diff --stat v2.2.2-rc.2 v2.3.0
 ```
 
-The stable tag must be immutable once pushed.
+The stable tag is immutable once pushed.
 
 ### 7.3. Stable build and publication
 
-Pushing the stable tag must immediately trigger the stable release CI/CD workflow.
+Every stable tag must result in a GitHub Release with its assets. Unlike
+an RC, a stable release has no early-abort publication path: pushing the
+stable tag must trigger the complete stable workflow.
 
 The workflow must independently:
 
-- Verify that the tag version matches all project version references.
-- Run the complete automated test suite.
-- Build the Linux and Windows stable artifacts using the required build environments.
-- Generate SHA-256 checksums.
-- Validate the generated artifacts.
-- Create the GitHub stable Release and upload the artifacts, checksums, and release notes after all mandatory jobs succeed.
+1.  Verify that the tag version matches `__version__` and
+    `pyproject.toml`.
+2.  Verify that the diff from the associated validated RC contains only
+    the changes permitted by §7.1.
+3.  Run the complete automated test suite.
+4.  Build Linux and Windows artifacts in the required environments (§5).
+5.  Generate SHA-256 checksums.
+6.  Validate the generated artifacts.
+7.  Create the stable GitHub Release and upload artifacts, checksums,
+    and release notes after all mandatory jobs succeed.
 
-Stable artifacts must be built from the exact commit referenced by the stable tag. They must not be relabelled or reused from the release candidate, because the candidate and stable builds have different embedded version identifiers.
+Stable artifacts must be built from the exact commit referenced by the
+stable tag. Do not relabel or reuse RC artifacts because stable and
+candidate builds have different embedded version identifiers.
 
-No commits or source modifications may be introduced between stable tag creation and GitHub Release publication. If the stable workflow fails because source changes are required, prepare and validate a new release candidate; do not move or recreate the published stable tag.
+After publication, verify the stable artifacts independently (§6). No
+commits or source modifications may be introduced between stable tag
+creation and GitHub Release publication.
 
-The GitHub Release must:
+**Promotion rule: zero failures.** A stable release is considered
+successfully promoted only when every mandatory check, build, publication,
+and independent artifact-verification step succeeds. A single failure,
+including a failure discovered after publication, immediately invalidates
+its stable status.
 
-- Use the corresponding stable Git tag.
-- Include the stable Linux and Windows artifacts.
-- Include the final release notes and SHA-256 checksums.
-- Be marked as a stable release, not a pre-release.
+On any failure, immediately mark the GitHub Release `BROKEN` and switch
+it to pre-release status. If the GitHub Release has not yet been created,
+create a pre-release entry for the already-pushed stable tag describing
+the failure; upload only artifacts that passed validation. Keep the tag
+and any already-published assets unchanged. The version identifier is
+consumed. Document the broken version and failure in the next release
+notes, then fix the issue through a new RC cycle and a higher version.
 
----
+## 8. GitHub Release publication
 
-## 8. GitHub Release Publication
+GitHub Releases are the official distribution mechanism for Redoubt
+binaries and release documentation.
 
-GitHub Releases are the official distribution mechanism for Redoubt binaries and release documentation.
+The release CI/CD workflow must create a GitHub Release automatically
+after the corresponding tag has passed all mandatory validation and
+build procedures.
 
-A GitHub Release must be created automatically by the release CI/CD workflow after the corresponding tag has passed all required validation procedures. Tag creation triggers the workflow; publication occurs immediately after all mandatory jobs succeed.
+### 8.1. Publication rules
 
-### 8.1. Release creation
+-   **Stable tag:** a stable GitHub Release with assets is always
+    required.
+-   **RC tag:** a GitHub pre-release is published only if Stage 1 and
+    Stage 2 succeed. An abandoned RC may have no release.
 
-Create the GitHub Release using the GitHub CLI (`gh`).
-
-The release workflow must create the GitHub Release after successful validation. The following commands illustrate the equivalent manual operation for diagnostic or recovery purposes; they are not a substitute for the automated workflow.
+Create releases using the GitHub CLI (`gh`). The following commands
+illustrate the equivalent manual operation for diagnostic or recovery
+purposes; they do not replace the automated workflow.
 
 Stable release:
 
-```bash
+``` bash
 gh release create v2.3.0 \
   Redoubt-2.3.0-x86_64.AppImage \
   Redoubt-2.3.0-windows-x86_64.zip \
@@ -436,7 +524,7 @@ gh release create v2.3.0 \
 
 Release candidate:
 
-```bash
+``` bash
 gh release create v2.3.0-rc.2 \
   Redoubt-2.3.0-rc.2-x86_64.AppImage \
   Redoubt-2.3.0-rc.2-windows-x86_64.zip \
@@ -446,141 +534,285 @@ gh release create v2.3.0-rc.2 \
   --prerelease
 ```
 
-### 8.2. Publication requirements
+### 8.2. Release requirements
 
 Every GitHub Release must:
 
-- Reference the corresponding existing Git tag.
-- Use the correct version in its title.
-- Include the Linux AppImage.
-- Include the Windows ZIP distribution.
-- Include accurate release notes.
-- Include SHA-256 checksums for all distributable artifacts.
+-   Reference the corresponding existing Git tag.
+-   Use the correct version in its title.
+-   Include the Linux AppImage.
+-   Include the Windows ZIP distribution.
+-   Include accurate release notes.
+-   Include SHA-256 checksums for all distributable artifacts.
 
-Release candidates must be explicitly marked as pre-releases using `--prerelease`.
+RCs must be marked as pre-releases (`--prerelease`). Stable releases
+must not use that flag.
 
-Stable releases must not use the `--prerelease` flag.
+The workflow must have the permissions required to publish releases,
+including `contents: write`. It must not publish a release if any
+mandatory validation or build job fails.
 
-The CI/CD workflow must have the permissions required to publish releases (including `contents: write`). The workflow must not publish a GitHub Release if any mandatory validation or build job fails.
+### 8.3. Release notes
 
-## 8.3. Release Notes
-
-Every release must include accurate and concise release notes.
+Every published release must include accurate and concise release notes
+stored in `RELEASE_NOTES.md`.
 
 Recommended structure:
 
-```md
+``` md
 # Redoubt vX.Y.Z
 
 ## Security
-
 - Security fixes and improvements.
 
 ## Improvements
-
 - New features and significant improvements.
 
 ## Bug Fixes
-
 - Corrected issues.
 
 ## Compatibility
-
 - Compatibility changes and supported environments.
 ```
 
-Only relevant sections should be included.
+Include only relevant sections.
 
-Security-related changes must describe, when appropriate:
+Security-related changes should describe, when appropriate:
 
-- The nature of the vulnerability.
-- Its potential impact.
-- Affected versions.
-- The version containing the correction.
+-   The nature of the vulnerability.
+-   Its potential impact.
+-   Affected versions.
+-   The version containing the correction.
 
-Do not classify every bug as a security vulnerability.
+Do not classify every bug as a security vulnerability. Release notes
+must describe changes actually introduced by that release. Stable
+release notes describe changes since the previous stable release, not
+merely since the last RC.
 
-Release notes must describe changes actually introduced by the corresponding release.
+## 9. CI/CD integrity and failure policy
 
----
+The release CI/CD pipeline is mandatory. It must validate RC and stable
+tags independently.
 
-## 9. CI/CD Integrity
-
-The release CI/CD pipeline is a mandatory component of the release process.
-
-It must validate release candidates and stable tags independently.
-
-### 9.1. Trigger requirements
+### 9.1. Required triggers
 
 The release workflow must support:
 
-- Release candidate tag pushes.
-- Stable release tag pushes.
-- Manual execution for diagnostic purposes.
+-   Release-candidate tag pushes.
+-   Stable-release tag pushes.
+-   Manual execution for diagnostic purposes.
 
-The workflow must validate that:
+### 9.2. Required validation
 
-- The tag format is correct.
-- The tag version matches the project version.
-- The tag references the intended commit.
-- The repository state is consistent with the release.
-- All mandatory tests and build operations complete successfully.
+The workflow must verify:
 
-### 9.2. Failure handling
+-   Correct tag format.
+-   Tag version matches `__version__` and `pyproject.toml` `version`.
+-   Tag references the intended commit.
+-   Repository state is consistent with the release.
+-   For stable tags, the diff against the associated validated RC
+    contains only the changes permitted by §7.1.
+-   All mandatory tests and build operations complete successfully.
 
-If a mandatory CI/CD job fails:
+A green CI status must correspond to the exact commit and artifacts
+intended for publication.
 
-- The release must be considered unvalidated.
-- The failure must be investigated.
-- The affected candidate must not be promoted.
-- A corrected candidate must be created when source changes are required.
+### 9.3. Failure policy
 
-A green CI status must correspond to the exact commit and artifacts intended for publication.
+Any mandatory failure invalidates the current release attempt. The
+failure must be investigated, and the affected tag must not be moved or
+deleted. Recovery depends on the tag type:
 
----
+| | Release candidate | Stable |
+|---|---|---|
+| Any mandatory failure | Abandon the candidate; no further pipeline steps are required | Immediately classify as `BROKEN`; mark/create the GitHub Release as a pre-release |
+| Tag and assets | Keep any existing tag/release/assets unchanged | Keep tag and existing assets unchanged; do not replace them |
+| Version identifier | RC number is consumed | Stable version is consumed |
+| Recovery | Correct and create the next `rc.N` | Correct through a new RC cycle with a higher stable version |
+| Release notes | Record relevant candidate failure as appropriate | Next release notes must explicitly identify the broken version and failure |
 
-## 10.1. Release candidate tag checklist
+A broken stable release must not be presented as a successful stable
+release. Its GitHub Release must be visibly labeled `BROKEN`, switched to
+pre-release status, and include the failure reason. If publication had
+not yet created a GitHub Release, create a pre-release record for the
+consumed tag; attach only validated artifacts.
 
-A release candidate tag may be created only when every requirement below is satisfied:
+The stable promotion criterion is **zero failures across the entire
+workflow**, including post-publication verification. A green CI status
+must correspond to the exact commit and artifacts intended for
+publication, and does not override a later verification failure.
 
-- [ ] All intended application and build changes are committed and pushed to `main`.
-- [ ] The working tree is clean.
-- [ ] All project version references contain the intended `X.Y.Z-rc.N` version.
-- [ ] Release notes for the candidate are prepared.
-- [ ] All required release assets can be built from the tagged commit.
 
-Only after these checks and the required builds are complete may the release candidate tag be created.
+## 10. Operational checklists
 
-Creating the tag immediately triggers the release candidate CI/CD workflow. No commits or source modifications may be introduced after the tag is created.
+These checklists are an operational index of §§1--9, not alternative
+definitions. The relevant section remains authoritative if a checklist
+and a section disagree. Every sub-item must be satisfied before its
+parent item is checked.
 
-## 10.2. Release candidate validation checklist
+### 10.1. Before creating an RC tag
 
-A release candidate is considered validated only when every mandatory requirement below is satisfied:
+-   [ ] **Version**
+    -   [ ] Correct major/minor/patch increment; identifier is not
+        reused or lower than a consumed version.
+    -   [ ] RC number is monotonic and the tag does not already exist.
+    -   [ ] `__version__` and `pyproject.toml` both equal `X.Y.Z-rc.N`.
+    -   [ ] No other file hard-codes the project version.
+-   [ ] **Implementation and repository**
+    -   [ ] Implementation is complete and reviewed; candidate
+        originates from `main`.
+    -   [ ] Temporary files, debug code, generated artifacts, and
+        unintended modifications are removed.
+    -   [ ] Dependencies and packaging configuration are verified.
+    -   [ ] Commits are logically distinct; published commits have not
+        been rewritten.
+    -   [ ] No generated files, caches, build directories, or local
+        configuration are committed.
+    -   [ ] Working tree is clean and intended commit is pushed to
+        `main`.
+-   [ ] **Local test readiness**
+    -   [ ] Relevant local tests pass.
+    -   [ ] `xfail_strict = true` is configured and not shadowed.
+    -   [ ] Known flaky tests are addressed or documented.
+-   [ ] **Release notes**
+    -   [ ] `RELEASE_NOTES.md` is updated and includes only relevant
+        sections.
+    -   [ ] Notes describe changes introduced by this release.
+    -   [ ] Security entries follow §8.3.
+-   [ ] **Tag**
+    -   [ ] Annotated tag points to the intended commit.
+    -   [ ] Remote tag points to the intended commit.
+    -   [ ] Tag will remain immutable; corrections will use a new
+        candidate.
 
-- [ ] Complete automated test suite passes.
-- [ ] Linux AppImage successfully built, launched, and tested.
-- [ ] Windows ZIP distribution successfully built, launched, and tested.
-- [ ] Core functionality verified on both platforms.
-- [ ] Encrypted storage and cryptographic operations verified.
-- [ ] Correct architecture and runtime dependencies verified.
-- [ ] No unintended files or generated artifacts included.
-- [ ] Build environments and versions recorded.
-- [ ] CI/CD validation succeeds for the exact candidate tag and commit.
+### 10.2. After pushing an RC tag
 
-## 10.3. Stable release checklist
+If any item fails, abandon the candidate and create the next RC;
+remaining checks need not be completed.
 
-A stable release may be published only when every mandatory requirement below is satisfied:
+-   [ ] **Stage 1 --- Gate**
+    -   [ ] Tag format and version declarations match.
+    -   [ ] Repository and version consistency checks pass.
+    -   [ ] Dependencies install successfully.
+    -   [ ] Full test suite passes for the exact tag and commit.
+    -   [ ] Full test report is inspected: no unexpected failures,
+        errors, or `XPASS`.
+    -   [ ] Every `XFAIL` and skip has a documented reason; no test is
+        silently excluded.
+    -   [ ] Flaky-test exceptions, if any, include the test, suspected
+        cause, justification, and remediation plan.
+    -   [ ] Python version and OS are recorded; CI and local
+        configurations are consistent.
+-   [ ] **Stage 2 --- Build and publication**
+    -   [ ] Linux build uses Ubuntu 22.04, glibc 2.35, Python ≤ 3.12.16,
+        x86_64.
+    -   [ ] Windows build uses Windows 10 22H2, Python ≤ 3.12.10,
+        x86_64, PyInstaller `--onedir`.
+    -   [ ] Artifact names and embedded metadata contain `X.Y.Z-rc.N`.
+    -   [ ] Artifact structure verification, SHA-256 generation, and
+        artifact validation pass.
+    -   [ ] GitHub pre-release exists with the correct title and
+        pre-release status.
+    -   [ ] Release contains AppImage, ZIP, `SHA256SUMS`, and release
+        notes.
+    -   [ ] Build environments and versions are recorded.
+-   [ ] **Artifact hygiene**
+    -   [ ] Neither artifact contains caches, logs, local configuration,
+        development dependencies, or temporary build files.
+-   [ ] **Published Linux AppImage**
+    -   [ ] Published asset checksum matches `SHA256SUMS`.
+    -   [ ] AppImage exists, is executable, launches, and initializes.
+    -   [ ] Core functionality, encrypted storage, and cryptographic
+        operations work.
+    -   [ ] Runtime dependencies are available; architecture is x86_64.
+    -   [ ] Tested on supported Linux environments.
+-   [ ] **Published Windows ZIP**
+    -   [ ] Published asset checksum matches `SHA256SUMS`.
+    -   [ ] ZIP extracts to `redoubt/Redoubt.exe` and `_internal/`.
+    -   [ ] Executable launches and initializes.
+    -   [ ] Core functionality, encrypted storage, and cryptographic
+        operations work.
+    -   [ ] Runtime dependencies are bundled; architecture is x86_64.
+-   [ ] **Candidate disposition**
+    -   [ ] Every check above passed on the exact candidate tag and
+        commit.
+    -   [ ] Published tag and assets remain unchanged.
+    -   [ ] Candidate is frozen; only the changes permitted by §7.1 may
+        follow.
 
-- [ ] Final `vX.Y.Z-rc.N` candidate has passed all mandatory validation.
-- [ ] All project version references have been changed from `X.Y.Z-rc.N` to `X.Y.Z`.
-- [ ] The stable-version preparation commit contains no application functionality, dependency, or build-configuration changes.
-- [ ] Stable release notes accurately describe changes since the latest stable release.
-- [ ] The working tree is clean and the stable preparation commit is pushed to `main`.
-- [ ] Stable tag `vX.Y.Z` references the stable-version preparation commit, not the RC commit.
-- [ ] Stable tag version matches all project version references.
-- [ ] Stable Linux and Windows artifacts are built from the exact stable tag commit.
-- [ ] Stable artifacts contain the stable `X.Y.Z` version, without an RC suffix.
-- [ ] GitHub Release is correctly marked as stable, not pre-release.
-- [ ] Published assets, checksums, tag, and release notes are verified.
+### 10.3. Stable release
 
-No commits or source modifications may occur between stable tag creation and GitHub Release publication. If source changes are required after tagging, the tag must not be moved or reused; the release process must be restarted with a new valid version identifier.
+**Before tagging**
+
+-   [ ] **Validated source RC**
+    -   [ ] Associated RC completed §10.2 in full.
+    -   [ ] Stable version is not previously used or consumed.
+-   [ ] **Stable preparation commit**
+    -   [ ] Only `redoubt/__init__.py`, `pyproject.toml`, and
+        `RELEASE_NOTES.md` differ from the validated RC.
+    -   [ ] The two version declarations contain `X.Y.Z`, with no RC
+        suffix.
+    -   [ ] Release notes describe changes since the previous stable
+        release.
+    -   [ ] `git merge-base --is-ancestor vX.Y.Z-rc.N <stable-commit>`
+        succeeds.
+    -   [ ] `git diff --stat vX.Y.Z-rc.N <stable-commit>` lists only the
+        three permitted files.
+    -   [ ]
+        `git diff vX.Y.Z-rc.N <stable-commit> -- . ':!RELEASE_NOTES.md'`
+        shows only the two version-line changes.
+    -   [ ] Any other required change stops promotion and requires a new
+        candidate cycle.
+    -   [ ] Commit is pushed to `main`; working tree is clean.
+-   [ ] **Stable tag**
+    -   [ ] Annotated `vX.Y.Z` tag points to the stable preparation
+        commit, not the RC commit.
+    -   [ ] `git show` confirms stable metadata in both version
+        declarations.
+    -   [ ] `git rev-parse vX.Y.Z^{commit}` matches the intended commit.
+    -   [ ] Tag is immutable; no commits are introduced before
+        publication.
+
+**After tagging**
+
+-   [ ] **Stable CI/CD**
+    -   [ ] Tag version matches both project version declarations.
+    -   [ ] Diff against the validated RC contains only permitted
+        changes.
+    -   [ ] Full test suite passes and meets §3.1 acceptance criteria.
+    -   [ ] Linux and Windows artifacts are built in the required
+        environments.
+    -   [ ] Artifacts come from the exact stable tag commit and are not
+        reused or relabelled RC assets.
+    -   [ ] Embedded metadata contains `X.Y.Z` without an RC suffix.
+    -   [ ] SHA-256 checksums are generated and artifacts are validated.
+    -   [ ] On workflow failure, tag is not moved, deleted, or
+        recreated; version is consumed and recovery uses a higher
+        version through a new RC cycle.
+-   [ ] **GitHub Release**
+    -   [ ] Workflow creates the release only after all mandatory jobs
+        succeed.
+    -   [ ] Release uses `vX.Y.Z`, title `Redoubt X.Y.Z`, and stable
+        status (not pre-release).
+    -   [ ] Release contains AppImage, ZIP, `SHA256SUMS`, and final
+        release notes.
+    -   [ ] Published checksums match the published assets.
+-   [ ] **Artifact hygiene and verification**
+    -   [ ] Neither stable artifact contains unintended files.
+    -   [ ] Published Linux AppImage checksum matches; it exists, is
+        executable, launches, initializes, and passes core, storage,
+        crypto, and runtime checks.
+    -   [ ] Published Windows ZIP checksum matches; it extracts
+        correctly, launches, initializes, and passes core, storage,
+        crypto, and dependency checks.
+    -   [ ] Any single stable failure immediately marks the release `BROKEN`
+        and switches it to pre-release status (or creates a pre-release
+        entry if publication had not occurred); tag and existing assets
+        remain unchanged.
+    -   [ ] The next release notes explicitly record the broken version
+        and failure; correction follows a new RC cycle with a higher version.
+
+No commits or source modifications may occur between stable tag creation
+and GitHub Release publication. If source changes are required after
+tagging, do not move or reuse the tag; restart the release process with
+a new valid version identifier.

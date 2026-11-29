@@ -25,3 +25,6 @@ redoubt = "redoubt.app:main"
 
 [tool.setuptools]
 packages = ["redoubt"]
+
+[tool.pytest.ini_options]
+xfail_strict = true
