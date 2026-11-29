@@ -1,11 +1,16 @@
 """CLI helpers and the entry point of app.py (the Textual UI itself is replaced by a stub)."""
+import os
 import socket
+import stat
 import sys
 import time
+import types
 
 import pytest
+from rich.text import Text
 
 from redoubt import app, crypto, identity as idmod, network, protocol as proto, storage as st, ui
+from redoubt import __version__
 
 from test_network_integration import Peer, free_port, wait_for, _silent_server, _add_silent_contact
 
@@ -246,6 +251,27 @@ def test_load_and_save_settings_roundtrip():
     assert ui.load_settings() == {}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+def test_settings_file_and_directory_are_private(monkeypatch, tmp_path):
+    settings = tmp_path / "sub" / "settings.json"
+    monkeypatch.setattr(ui, "SETTINGS_FILE", str(settings))
+    old_umask = os.umask(0o022)
+    try:
+        ui.save_settings({"a": 1})
+    finally:
+        os.umask(old_umask)
+    assert stat.S_IMODE(os.stat(settings).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(settings.parent).st_mode) == 0o700
+    assert ui.load_settings() == {"a": 1}
+
+
+@pytest.mark.parametrize("preview,unread", [("", 0), ("hi", 0), ("hi", 2)])
+def test_contact_name_is_not_interpreted_as_rich_markup(monkeypatch, preview, unread):
+    monkeypatch.setattr(ui.ContactItem, "app", types.SimpleNamespace(current_theme=types.SimpleNamespace(success="green")), raising=False)
+    item = ui.ContactItem("f" * 64, "[admin][/][b]x", preview=preview, preview_time="12:00", unread_count=unread)
+    assert "[admin][/][b]x" in Text.from_markup(item.format_label()).plain
+
+
 ## ---------------------------------------------------------------- entry point
 
 class StubApp:
@@ -292,7 +318,7 @@ def test_version_flag_exits_before_asking_for_the_vault_passphrase(run_env, caps
     argv("--version")
     with pytest.raises(SystemExit) as e:
         app._run()
-    assert e.value.code == 0 and "redoubt 2.3.0" in capsys.readouterr().out
+    assert e.value.code == 0 and f"redoubt {__version__}" in capsys.readouterr().out
     assert calls["loader"] == 0 and calls["core"] == 1               # core dumps disabled first, no passphrase prompt
 
 

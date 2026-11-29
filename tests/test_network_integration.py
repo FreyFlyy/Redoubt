@@ -7,6 +7,7 @@ import random
 import socket
 import threading
 import time
+import types
 
 import pytest
 
@@ -644,6 +645,65 @@ def test_unhandled_race_flush_on_a_destroyed_session_is_harmless(peers, monkeypa
     assert a.storage.get_pending_ids(b.fp) == {"m-race"}        # message not lost
 
 
+def test_ack_that_arrives_before_pending_acks_registration_does_not_leave_an_orphan_entry(peers):
+    a, b = peers
+    sa, sb = connect(a, b)
+    mid = proto.new_message_id()
+    original = sa.send
+
+    def send_then_wait_for_the_ack(packet):
+        original(packet)
+        if packet.get("type") == "MESSAGE":                       # emulate a preempted sender thread:
+            assert wait_for(lambda: mid in a.acked)               # the ACK is fully processed before send() returns
+    sa.send = send_then_wait_for_the_ack
+
+    a.net.send_text(b.fp, "raced", msg_id=mid)
+    assert wait_for(lambda: mid in a.acked)
+    assert wait_for(lambda: len(a.storage.get_history(b.fp)) == 1)
+    time.sleep(0.2)
+    assert mid not in a.net.pending_acks                          # delivered AND acked: nothing may still be pending
+
+
+def test_incoming_message_is_neither_acked_nor_consumed_when_the_db_write_fails(peers, fast_retransmit, monkeypatch):
+    a, b = peers
+    a.net.start_ack_watchdog()
+    connect(a, b)
+    real, calls = b.storage.store_message, {"n": 0}
+
+    def flaky(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("disk full")
+        return real(*args, **kwargs)
+    monkeypatch.setattr(b.storage, "store_message", flaky)
+
+    mid = a.net.send_text(b.fp, "survives a failed write")
+    assert wait_for(lambda: mid in a.acked, 10), "the retransmission must be decryptable and stored after the failure"
+    assert b.texts() == ["survives a failed write"]
+    assert calls["n"] >= 2
+    assert any("cannot store" in m for _, m in b.statusbar)
+
+
+def test_outgoing_db_failure_sends_nothing_and_consumes_no_ratchet_step(peers, monkeypatch):
+    a, b = peers
+    sa, _sb = connect(a, b)
+    real, calls = a.storage.store_message, {"n": 0}
+
+    def flaky(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("disk full")
+        return real(*args, **kwargs)
+    monkeypatch.setattr(a.storage, "store_message", flaky)
+
+    a.net.send_text(b.fp, "retried")
+    assert wait_for(lambda: calls["n"] >= 1)
+    time.sleep(0.3)
+    assert b.received == [] and sa.ratchet._ns == 0 and not a.net.pending_acks
+    a.net._flush_outbox_for(b.fp)                                # next flush: everything still intact
+    assert wait_for(lambda: b.texts() == ["retried"])
+
+
 ## ======================================================================= reconnection
 
 def test_message_queued_while_peer_is_down_is_delivered_when_it_comes_up(tmp_path, fast_kdf):
@@ -706,6 +766,13 @@ def test_simultaneous_connect_converges_to_a_working_session(tmp_path, fast_kdf,
         a.close(); b.close()
 
 
+def test_drop_contact_ends_the_reader_thread_smoke(peers):
+    a, b = peers
+    connect(a, b)
+    a.net.drop_contact(b.fp)
+    assert wait_for(lambda: (b.fp, "offline") in a.status, 5), "reader thread still blocked in recv()"
+
+
 ## ======================================================================= resource limits
 
 def test_listener_connection_flood_guard_drops_excess_connections(peers):
@@ -751,6 +818,8 @@ def test_session_byte_rate_limit_drops_excess_frames_then_recovers(tmp_path, fas
     frame_body = proto.MAX_FRAME_SIZE
     monkeypatch.setattr(network, "SESSION_MAX_BYTES_PER_WINDOW", 3 * frame_body)
     monkeypatch.setattr(network, "SESSION_WINDOW_SECONDS", 3)
+    skew = [0.0]    # fake clock offset for the limiters: sliding the window costs no real waiting
+    monkeypatch.setattr(ratelimit, "time", types.SimpleNamespace(monotonic=lambda: time.monotonic() + skew[0]))
     a, b = Peer(tmp_path, "alice"), Peer(tmp_path, "bob")
     a.add_contact(b); b.add_contact(a)
     try:
@@ -759,12 +828,29 @@ def test_session_byte_rate_limit_drops_excess_frames_then_recovers(tmp_path, fas
             sa.send(proto.add_padding(proto.build_presence("PRESENCE", a.fp, "offline")))
         time.sleep(0.8)
         assert [s for fp, s in b.status if fp == a.fp].count("offline") == 3
-        time.sleep(3.3)                                          # window slides: traffic is accepted again
+        skew[0] += 3.3                                           # window slides: traffic is accepted again
         sa.send(proto.add_padding(proto.build_presence("PRESENCE", a.fp, "offline")))
         assert wait_for(lambda: [s for fp, s in b.status if fp == a.fp].count("offline") == 4)
         assert sb.alive
     finally:
         a.close(); b.close()
+
+
+def test_handshakes_in_progress_count_towards_the_global_session_cap(peers):
+    a, b = peers
+    b.net._session_cap = ratelimit.GlobalSessionCap(1)
+    c1 = socket.create_connection(("127.0.0.1", b.port))
+    try:
+        assert wait_for(lambda: b.net._pending_handshakes == 1, 3)
+        c2 = socket.create_connection(("127.0.0.1", b.port))
+        c2.settimeout(3)
+        try:
+            assert c2.recv(1) == b""                            # refused pre-handshake: c1 is still handshaking
+        finally:
+            c2.close()
+    finally:
+        c1.close()
+    assert wait_for(lambda: b.net._pending_handshakes == 0, 5), "the slot must be released when the handshake ends"
 
 
 ## ======================================================================= presence fan-out (parallel, fire-and-forget)
@@ -861,26 +947,3 @@ def test_presence_roundtrip_sets_peer_online_on_both_sides(peers):
     a.net.broadcast_presence("online", wait=3)
     assert wait_for(lambda: (a.fp, "online") in b.status and (b.fp, "online") in a.status, 5)
     assert a.fp in b.net.peer_presence
-
-
-## ======================================================================= known defect (documented, strict xfail)
-
-@pytest.mark.xfail(strict=True, reason="race in _flush_outbox_for_locked: pending_acks is filled AFTER session.send(), so an ACK "
-                                       "that wins the race is lost and the entry stays forever (-> a redundant retransmission)")
-def test_ack_that_arrives_before_pending_acks_registration_does_not_leave_an_orphan_entry(peers):
-    a, b = peers
-    sa, sb = connect(a, b)
-    mid = proto.new_message_id()
-    original = sa.send
-
-    def send_then_wait_for_the_ack(packet):
-        original(packet)
-        if packet.get("type") == "MESSAGE":                       # emulate a preempted sender thread:
-            assert wait_for(lambda: mid in a.acked)               # the ACK is fully processed before send() returns
-    sa.send = send_then_wait_for_the_ack
-
-    a.net.send_text(b.fp, "raced", msg_id=mid)
-    assert wait_for(lambda: mid in a.acked)
-    assert wait_for(lambda: len(a.storage.get_history(b.fp)) == 1)
-    time.sleep(0.2)
-    assert mid not in a.net.pending_acks                          # delivered AND acked: nothing may still be pending

@@ -1,4 +1,5 @@
-import resource
+import os
+import subprocess
 import sys
 
 import pytest
@@ -48,5 +49,10 @@ def test_securebuffer_from_size():
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
 def test_disable_core_dumps():
-    sm.disable_core_dumps()
-    assert resource.getrlimit(resource.RLIMIT_CORE) == (0, 0)
+    # setrlimit lowers the HARD limit too, which an unprivileged process can never raise again: run it in a child
+    # process so the whole pytest session does not keep RLIMIT_CORE=(0, 0)
+    code = ("import resource;from redoubt import secure_memory as sm;sm.disable_core_dumps();"
+            "print(resource.getrlimit(resource.RLIMIT_CORE))")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         cwd=os.path.join(os.path.dirname(__file__), "..")).stdout.strip()
+    assert out == "(0, 0)"

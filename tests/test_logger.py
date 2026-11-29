@@ -1,5 +1,9 @@
 import logging
 import os
+import subprocess
+import sys
+
+import pytest
 
 from redoubt import logger as logger_mod
 
@@ -34,3 +38,13 @@ def test_debug_is_filtered_out():
         h.flush()
     with open(logger_mod.LOG_FILE, encoding="utf-8") as f:
         assert "should-not-appear-xyz" not in f.read()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+def test_log_file_and_directory_are_private(tmp_path):
+    code = ("import os,stat,sys;os.environ['HOME']=sys.argv[1];os.umask(0o022);"
+            "from redoubt import logger as l;l.get_logger('x');"
+            "print(oct(stat.S_IMODE(os.stat(l.LOG_FILE).st_mode)), oct(stat.S_IMODE(os.stat(l.LOG_DIR).st_mode)))")
+    out = subprocess.run([sys.executable, "-c", code, str(tmp_path / "home")], capture_output=True, text=True,
+                         cwd=os.path.join(os.path.dirname(__file__), "..")).stdout.split()
+    assert out == ["0o600", "0o700"]

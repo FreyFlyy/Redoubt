@@ -115,8 +115,9 @@ def zero_bytearray(buf: bytearray):
     """In-place zeroing of a bytearray"""
     if not isinstance(buf, bytearray):
         raise TypeError("zero_bytearray needs a mutable bytearray, not bytes")
-    for i in range(len(buf)):
-        buf[i] = 0
+    n = len(buf)
+    if n:   # one memset on the real buffer instead of n interpreted stores
+        ctypes.memset((ctypes.c_char * n).from_buffer(buf), 0, n)
 
 
 ## Secure buffer class
@@ -162,8 +163,7 @@ class SecureBuffer:
         """Zeroing of a piece of information in RAM"""
         if self._zeroed:
             return
-        for i in range(self._size):
-            self._buf[i] = 0
+        zero_bytearray(self._buf)
         self._zeroed = True
         if self._locked:
             _unlock_memory(self._addr(), self._size)

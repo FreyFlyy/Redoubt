@@ -1,0 +1,171 @@
+"""
+install.sh against a fake `curl` (no network): latest-release resolution, assets taken from the release tag,
+SHA-256 verification of the AppImage and its failure modes.
+"""
+
+import hashlib
+import os
+import shutil
+import stat
+import subprocess
+import sys
+
+import pytest
+
+INSTALL_SH = os.path.join(os.path.dirname(__file__), "..", "packaging", "install.sh")
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32" or shutil.which("sh") is None, reason="POSIX sh needed")
+
+# Minimal curl: the "server" is a directory tree, MOCK_LATEST_TAG answers /releases/latest, MOCK_SUMS tunes the SHA256SUMS answer
+FAKE_CURL = r"""#!/bin/sh
+out=""; fmt=""; fail=0; url=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o) out="$2"; shift ;;
+        -w) fmt="$2"; shift ;;
+        --proto|--tlsv1.2) [ "$1" = "--proto" ] && shift ;;
+        -*f*) case "$1" in -f*|-*f*) fail=1 ;; esac ;;
+        https://*) url="$1" ;;
+    esac
+    shift
+done
+echo "$url" >> "$MOCK_LOG"
+case "$url" in
+    */releases/latest)
+        [ "$fmt" = '%{url_effective}' ] && printf '%s' "https://github.com/FreyFlyy/Redoubt/releases/tag/$MOCK_LATEST_TAG"
+        exit 0 ;;
+    */SHA256SUMS)
+        case "${MOCK_SUMS:-ok}" in
+            error) [ -n "$fmt" ] && printf '000'; exit 7 ;;
+            missing) [ -n "$fmt" ] && printf '404'; exit 0 ;;
+        esac ;;
+esac
+path="$MOCK_ROOT/$(printf '%s' "$url" | sed -e 's#^https://##' -e 's/%20/ /g')"
+if [ -f "$path" ]; then
+    [ -n "$out" ] && cp "$path" "$out"
+    [ -n "$fmt" ] && printf '200'
+    exit 0
+fi
+[ -n "$fmt" ] && printf '404'
+[ "$fail" = 1 ] && exit 22
+exit 0
+"""
+
+TAG = "v9.9.9"
+APP = "Redoubt-9.9.9-x86_64.AppImage"
+BINARY = b"#!/bin/sh\necho fake appimage\n"
+
+
+def _put(root, url_path, data):
+    full = os.path.join(root, url_path)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "wb") as f:
+        f.write(data)
+
+
+@pytest.fixture
+def env(tmp_path):
+    root, home, bindir = tmp_path / "server", tmp_path / "home", tmp_path / "bin"
+    for d in (root, home, bindir):
+        d.mkdir()
+    curl = bindir / "curl"
+    curl.write_text(FAKE_CURL)
+    curl.chmod(curl.stat().st_mode | stat.S_IEXEC)
+
+    rel = f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}"
+    _put(root, f"{rel}/{APP}", BINARY)
+    _put(root, f"{rel}/SHA256SUMS", f"{hashlib.sha256(BINARY).hexdigest()}  {APP}\n".encode())
+    _put(root, f"raw.githubusercontent.com/FreyFlyy/Redoubt/{TAG}/packaging/redoubt.png", b"png")
+    for font in ("Regular", "Bold", "Italic", "Bold Italic"):
+        _put(root, f"raw.githubusercontent.com/FreyFlyy/Redoubt/{TAG}/packaging/fonts/MesloLGS NF {font}.ttf", b"ttf")
+
+    e = dict(os.environ, HOME=str(home), PATH=f"{bindir}:{os.environ['PATH']}", MOCK_ROOT=str(root),
+             MOCK_LOG=str(tmp_path / "curl.log"), MOCK_LATEST_TAG=TAG)
+    for k in ("REDOUBT_VERSION", "REDOUBT_REQUIRE_CHECKSUM", "MOCK_SUMS"):
+        e.pop(k, None)
+    return e, root, home, tmp_path / "curl.log"
+
+
+def _run(e):
+    return subprocess.run(["sh", INSTALL_SH], env=e, capture_output=True, text=True, timeout=60)
+
+
+def test_installs_latest_release_and_verifies_checksum(env):
+    e, _root, home, log = env
+    r = _run(e)
+    assert r.returncode == 0, r.stderr
+    assert "SHA-256 OK" in r.stdout
+    app = home / ".redoubt" / APP
+    assert app.read_bytes() == BINARY and os.access(app, os.X_OK)
+    assert not (home / ".redoubt" / (APP + ".part")).exists()
+    assert APP in (home / ".local/share/applications/Redoubt.desktop").read_text()
+    urls = log.read_text().split()
+    assert not any("/main/" in u for u in urls), "auxiliary files must come from the release tag, not from main"
+    assert any(f"/{TAG}/packaging/redoubt.png" in u for u in urls)
+
+
+def test_checksum_mismatch_aborts_and_leaves_no_binary(env):
+    e, root, home, _ = env
+    _put(root, f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}/{APP}", b"tampered")
+    r = _run(e)
+    assert r.returncode != 0 and "mismatch" in r.stderr
+    assert not (home / ".redoubt" / APP).exists()
+    assert not (home / ".redoubt" / (APP + ".part")).exists()
+
+
+def test_failed_install_keeps_the_previous_binary(env):
+    e, root, home, _ = env
+    old = home / ".redoubt" / APP
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"previous working install")
+    _put(root, f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}/{APP}", b"tampered")
+    assert _run(e).returncode != 0
+    assert old.read_bytes() == b"previous working install"
+
+
+def test_sums_without_entry_for_the_asset_is_refused(env):
+    e, root, home, _ = env
+    _put(root, f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}/SHA256SUMS", f"{'0' * 64}  other-file\n".encode())
+    r = _run(e)
+    assert r.returncode != 0 and "no entry" in r.stderr
+    assert not (home / ".redoubt" / APP).exists()
+
+
+def test_missing_sums_warns_but_installs_by_default(env):
+    e, _root, home, _ = env
+    e["MOCK_SUMS"] = "missing"
+    r = _run(e)
+    assert r.returncode == 0 and "could NOT be verified" in r.stderr
+    assert (home / ".redoubt" / APP).exists()
+
+
+def test_missing_sums_is_fatal_when_checksum_is_required(env):
+    e, _root, home, _ = env
+    e.update(MOCK_SUMS="missing", REDOUBT_REQUIRE_CHECKSUM="1")
+    r = _run(e)
+    assert r.returncode != 0
+    assert not (home / ".redoubt" / APP).exists()
+
+
+def test_sums_download_error_is_never_treated_as_missing(env):
+    e, _root, home, _ = env
+    e["MOCK_SUMS"] = "error"     # e.g. an attacker blocking the checksum file: must NOT downgrade to "unverified"
+    r = _run(e)
+    assert r.returncode != 0 and "refusing" in r.stderr
+    assert not (home / ".redoubt" / APP).exists()
+
+
+def test_explicit_version_overrides_latest(env):
+    e, _root, _home, log = env
+    e.update(REDOUBT_VERSION="9.9.9", MOCK_LATEST_TAG="v1.0.0")
+    assert _run(e).returncode == 0
+    assert not any(u.endswith("/releases/latest") for u in log.read_text().split())
+
+
+@pytest.mark.parametrize("bad", ["v1.0;rm -rf ~", "latest", "../x", "v1 0"])
+def test_hostile_or_malformed_tags_are_rejected(env, bad):
+    e, _root, home, _ = env
+    e["MOCK_LATEST_TAG"] = bad
+    r = _run(e)
+    assert r.returncode != 0
+    assert not list((home / ".redoubt").glob("*")) if (home / ".redoubt").exists() else True

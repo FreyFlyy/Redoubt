@@ -4,7 +4,7 @@ import stat
 import pytest
 from cryptography.exceptions import InvalidTag
 
-from redoubt import identity
+from redoubt import identity, migration
 
 
 @pytest.fixture(autouse=True)
@@ -43,6 +43,10 @@ def test_wrong_passphrase_rejected():
         identity.load_identity("passphrase-124")
 
 
+def test_wrong_passphrase_error_is_both_invalid_tag_and_value_error():
+    assert issubclass(migration.WrongPassphraseError, InvalidTag) and issubclass(migration.WrongPassphraseError, ValueError)
+
+
 def test_wipe_makes_vault_key_unavailable():
     ident = identity.create_identity("passphrase-123")
     ident.wipe()
@@ -71,11 +75,13 @@ def test_interactive_rejects_mismatch(monkeypatch):
     assert not identity.identity_exists()
 
 
-def test_interactive_wrong_passphrase_exits(monkeypatch):
+def test_interactive_wrong_passphrase_exits(monkeypatch, capsys):
     identity.create_identity("passphrase-123")
     monkeypatch.setattr(identity.getpass, "getpass", lambda prompt="": "wrong-passphrase")
     with pytest.raises(SystemExit):
         identity.load_or_create_identity_interactive()
+    out = capsys.readouterr().out
+    assert "Wrong passphrase" in out and "System Error" not in out     # not reported as a system failure
 
 
 ## ---------------------------------------------------------------- migration tests

@@ -52,9 +52,14 @@ def load_settings() -> dict:
 def save_settings(data: dict):
     """Save current settings"""
     try:
-        os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
-        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+        os.makedirs(os.path.dirname(SETTINGS_FILE), mode=0o700, exist_ok=True)
+        fd = os.open(SETTINGS_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # 0o600 from the first byte (no umask window)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f)
+        try:
+            os.chmod(SETTINGS_FILE, 0o600)  # also tightens a file created by an older version
+        except OSError:
+            pass    # best-effort on Windows, where chmod has limited effect
     except OSError:
         logger.exception(f"Cannot save current settings ({SETTINGS_FILE})")
 
@@ -133,17 +138,17 @@ class ContactItem(ListItem):
                 spaces_needed = max(1, max_line_width - raw_len)
                 spaces = " " * spaces_needed
                 return (
-                    f"[{dot_color}]{dot}[/] [b]{self.contact_name}[/]{unreceived_badge}\n"
+                    f"[{dot_color}]{dot}[/] [b]{escape(self.contact_name)}[/]{unreceived_badge}\n"
                     f"   {left_side_formatted}{spaces}{bubble}"
                 )
             else:
                 return (
-                    f"[{dot_color}]{dot}[/] [b]{self.contact_name}[/]\n"
+                    f"[{dot_color}]{dot}[/] [b]{escape(self.contact_name)}[/]\n"
                     f"   [dim]{left_side}[/]"
                 )
 
         # if no messages were ever sent / cleared chat, only return first line
-        return f"[{dot_color}]{dot}[/] [b]{self.contact_name}[/]{unreceived_badge}"
+        return f"[{dot_color}]{dot}[/] [b]{escape(self.contact_name)}[/]{unreceived_badge}"
 
     def set_status(self, status):
         """Sets offline/online status for the contact"""
@@ -1505,7 +1510,7 @@ class RedoubtApp(App):
                     log.write(f"[dim][{ts}][/] [bold {primary}]You:[/] {escape(m['text'])}")
             else:   # show message as "THEIR_NAME: ..."
                 name = self._items[fingerprint].contact_name
-                log.write(f"[dim][{ts}][/] [bold {secondary}]{name}[/]: {escape(m['text'])}")
+                log.write(f"[dim][{ts}][/] [bold {secondary}]{escape(name)}[/]: {escape(m['text'])}")
 
 
     ## Textbox

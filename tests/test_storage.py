@@ -1,10 +1,13 @@
 import glob
+import json
 import os
+import threading
 import time
 
 import pytest
+from sqlcipher3 import dbapi2 as sqlcipher
 
-from redoubt import storage as st
+from redoubt import migration, storage as st
 
 FP1, FP2 = "1" * 64, "2" * 64
 SECRET_NAME = "zzz-very-secret-name"
@@ -68,14 +71,19 @@ def test_unread_counter(db):
 
 def test_outbox_lifecycle(db):
     db.enqueue_outbox("o1", FP1, "hello")
-    time.sleep(1.1)  # created_at has 1s resolution
-    db.enqueue_outbox("o2", FP1, "world")
+    db.enqueue_outbox("o2", FP1, "world")   # same second as o1: insertion order (rowid) must decide
     assert db.has_pending(FP1) and not db.has_pending(FP2)
     assert db.pending_for(FP1) == [("o1", "hello"), ("o2", "world")]
     assert db.get_pending_ids(FP1) == {"o1", "o2"}
     db.bump_attempts("o1")
     db.delete_outbox("o1")
     assert db.get_pending_ids(FP1) == {"o2"}
+
+
+def test_outbox_keeps_insertion_order_inside_the_same_second(db):
+    for i in range(30):
+        db.enqueue_outbox(f"o{i:02d}", FP1, f"t{i}")
+    assert [t for _, t in db.pending_for(FP1)] == [f"t{i}" for i in range(30)]
 
 
 def test_delete_contact_cascades(db):
@@ -123,3 +131,63 @@ def test_no_plaintext_on_disk(tmp_path, vault_key):
     assert b"SQLite format 3" not in blobs[:16]
     assert SECRET_NAME.encode() not in blobs
     assert SECRET_TEXT.encode() not in blobs
+
+
+def test_history_keeps_insertion_order_inside_the_same_millisecond(db):
+    for i in range(30):
+        db.store_message(f"m{i:02d}", FP1, "in", 1000, f"t{i}")
+    assert [m["text"] for m in db.get_history(FP1)] == [f"t{i}" for i in range(30)]
+    assert db.get_last_message(FP1)["text"] == "t29"
+
+
+def test_concurrent_readers_and_writers_do_not_corrupt_the_shared_connection(db):
+    errors, stop = [], threading.Event()
+
+    def writer(n):
+        i = 0
+        while not stop.is_set():
+            try:
+                db.store_message(f"w{n}-{i}", FP1, "in", i, "x")
+                db.enqueue_outbox(f"o{n}-{i}", FP1, "x")
+                db.delete_outbox(f"o{n}-{i}")
+            except Exception as e:
+                errors.append(e)
+            i += 1
+
+    def reader():
+        while not stop.is_set():
+            try:
+                db.get_history(FP1, 50); db.count_unread_messages(FP1); db.has_pending(FP1)
+                db.message_exists("w0-1"); db.get_last_message(FP1); db.list_contacts()
+            except Exception as e:
+                errors.append(e)
+
+    ts = [threading.Thread(target=writer, args=(n,)) for n in range(2)] + [threading.Thread(target=reader) for _ in range(3)]
+    for t in ts:
+        t.start()
+    stop.wait(1.5)
+    stop.set()
+    for t in ts:
+        t.join()
+    assert errors == []
+
+
+def test_migration_reports_records_it_cannot_decrypt(tmp_path, monkeypatch, capsys):
+    db_file = str(tmp_path / "redoubt.db")
+    monkeypatch.setattr(migration, "_get_db_file", lambda: db_file)
+    master, old_key = os.urandom(32), os.urandom(32)
+    conn = sqlcipher.connect(db_file, check_same_thread=False)
+    conn.execute(f"PRAGMA key = \"x'{old_key.hex()}'\"")
+    conn.executescript(st.SCHEMA)
+    good = migration._vault_encrypt(old_key, json.dumps({"name": "n", "ip": "1.1.1.1", "port": 1, "public_key_b64": "k"}).encode())
+    conn.execute("INSERT INTO contacts VALUES (?,?,?)", (FP1, "1.1.1.1", good))
+    conn.execute("INSERT INTO contacts VALUES (?,?,?)", (FP2, "2.2.2.2", b"garbage" * 10))
+    conn.execute("INSERT INTO messages VALUES ('m1',?,'in',1,?,0)", (FP1, b"garbage" * 10))
+    conn.commit()
+
+    skipped = migration._migrate_database(conn, old_key, master)
+
+    assert skipped == {"contacts": 1, "messages": 1, "outbox": 0}
+    err = capsys.readouterr().err
+    assert "WARNING" in err and "1 contact(s)" in err and ".pre-migration-backup" in err
+    assert os.path.exists(db_file + ".pre-migration-backup")   # the untouched original is kept

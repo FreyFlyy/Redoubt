@@ -105,7 +105,7 @@ class Storage:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
 
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()  # serializes EVERY access to self.conn (shared across threads, check_same_thread=False)
         self.conn.executescript(SCHEMA)
         self.conn.commit()
 
@@ -176,8 +176,9 @@ class Storage:
 
     def get_contact(self, fingerprint):
         """Get contact from Fingerprint"""
-        cur = self.conn.execute("SELECT fingerprint, encrypted_blob FROM contacts WHERE fingerprint = ?", (fingerprint,))
-        row = cur.fetchone()
+        with self._lock:
+            cur = self.conn.execute("SELECT fingerprint, encrypted_blob FROM contacts WHERE fingerprint = ?", (fingerprint,))
+            row = cur.fetchone()
         if row is None:
             return None
         fp, blob = row
@@ -185,18 +186,18 @@ class Storage:
 
     def get_last_message(self, contact_fingerprint):
         """Get last message from a contact"""
-        cur = self.conn.execute(
-            """
-            SELECT direction, timestamp, encrypted_blob
-            FROM messages
-            WHERE contact_fingerprint = ?
-            ORDER BY timestamp DESC
-            LIMIT 1
-            """,
-            (contact_fingerprint,),
-        )
-
-        row = cur.fetchone()
+        with self._lock:
+            cur = self.conn.execute(
+                """
+                SELECT direction, timestamp, encrypted_blob
+                FROM messages
+                WHERE contact_fingerprint = ?
+                ORDER BY timestamp DESC, rowid DESC
+                LIMIT 1
+                """,
+                (contact_fingerprint,),
+            )
+            row = cur.fetchone()
         if row is None: # no messages
             return None
 
@@ -211,21 +212,24 @@ class Storage:
 
     def list_contacts(self):
         """List all contacts"""
-        cur = self.conn.execute("SELECT fingerprint, encrypted_blob FROM contacts")
-        rows = [self._decrypt_contact(fp, blob) for fp, blob in cur.fetchall()]
+        with self._lock:
+            fetched = self.conn.execute("SELECT fingerprint, encrypted_blob FROM contacts").fetchall()
+        rows = [self._decrypt_contact(fp, blob) for fp, blob in fetched]
         rows.sort(key=lambda row: (row[1].lower(), contact_validation.is_onion_contact_id(row[0])))   # same name: IPv4 contact first
         return rows
 
     def get_contact_by_ip(self, ip):
         """Get all contact rows matching an IP (can be >1 in LANs and special NATs)"""
-        cur = self.conn.execute("SELECT fingerprint, encrypted_blob FROM contacts WHERE ip = ?", (ip,))
-        return [self._decrypt_contact(fp, blob) for fp, blob in cur.fetchall()]
+        with self._lock:
+            fetched = self.conn.execute("SELECT fingerprint, encrypted_blob FROM contacts WHERE ip = ?", (ip,)).fetchall()
+        return [self._decrypt_contact(fp, blob) for fp, blob in fetched]
 
     def get_onion_contacts(self):
         """Get every onion contact (an inbound onion connection carries no source address: the sender is found among all of them)"""
-        cur = self.conn.execute("SELECT fingerprint, encrypted_blob FROM contacts WHERE fingerprint LIKE ?",
-                                ("%" + contact_validation.ONION_CID_SUFFIX,))
-        return [self._decrypt_contact(fp, blob) for fp, blob in cur.fetchall()]
+        with self._lock:
+            fetched = self.conn.execute("SELECT fingerprint, encrypted_blob FROM contacts WHERE fingerprint LIKE ?",
+                                        ("%" + contact_validation.ONION_CID_SUFFIX,)).fetchall()
+        return [self._decrypt_contact(fp, blob) for fp, blob in fetched]
 
 
     ## Secrets (additional encryption on top of SQLCipher, same as the sensitive fields above)
@@ -239,7 +243,8 @@ class Storage:
 
     def get_secret(self, name: str):
         """The stored secret, or None if there is none (or it cannot be authenticated)"""
-        row = self.conn.execute("SELECT encrypted_blob FROM secrets WHERE name = ?", (name,)).fetchone()
+        with self._lock:
+            row = self.conn.execute("SELECT encrypted_blob FROM secrets WHERE name = ?", (name,)).fetchone()
         if row is None:
             return None
         try:
@@ -263,8 +268,9 @@ class Storage:
 
     def count_unread_messages(self, contact_fingerprint) -> int:
         """Returns the number of unread messages by us sent by a contact"""
-        cur = self.conn.execute("SELECT COUNT(*) FROM messages WHERE contact_fingerprint = ? AND unreceived = 1", (contact_fingerprint,))
-        return cur.fetchone()[0]
+        with self._lock:
+            cur = self.conn.execute("SELECT COUNT(*) FROM messages WHERE contact_fingerprint = ? AND unreceived = 1", (contact_fingerprint,))
+            return cur.fetchone()[0]
 
     def mark_messages_as_read(self, contact_fingerprint):
         """Set as received all pending messages of a contact"""
@@ -286,17 +292,19 @@ class Storage:
 
     def message_exists(self, msg_id) -> bool:
         """Returns True if the same message already exists (using ID not text), else False"""
-        cur = self.conn.execute("SELECT 1 FROM messages WHERE id = ? LIMIT 1", (msg_id,))
-        return cur.fetchone() is not None
+        with self._lock:
+            cur = self.conn.execute("SELECT 1 FROM messages WHERE id = ? LIMIT 1", (msg_id,))
+            return cur.fetchone() is not None
 
     def get_history(self, contact_fingerprint, limit=200):
         """Get message history for a specific contact (last N messages, oldest first)"""
-        cur = self.conn.execute(    # get in descending order (to get last 200)
-            "SELECT id, direction, timestamp, encrypted_blob FROM messages "
-            "WHERE contact_fingerprint = ? ORDER BY timestamp DESC LIMIT ?",
-            (contact_fingerprint, limit),
-        )
-        rows = cur.fetchall()
+        with self._lock:
+            cur = self.conn.execute(    # get in descending order (to get last 200); rowid breaks ties inside the same millisecond
+                "SELECT id, direction, timestamp, encrypted_blob FROM messages "
+                "WHERE contact_fingerprint = ? ORDER BY timestamp DESC, rowid DESC LIMIT ?",
+                (contact_fingerprint, limit),
+            )
+            rows = cur.fetchall()
         out = []
         for mid, direction, ts, blob in reversed(rows): # reverse to mantain timestamp order
             text, peer_ip = self._decrypt_message(blob)
@@ -325,13 +333,14 @@ class Storage:
 
     def pending_for(self, contact_fingerprint):
         """Get "pending" messages for a specific contact (a row exists in outbox <=> it's pending)"""
-        cur = self.conn.execute(
-            "SELECT id, message_at_rest FROM outbox "
-            "WHERE contact_fingerprint = ? ORDER BY created_at ASC",
-            (contact_fingerprint,),
-        )
+        with self._lock:
+            fetched = self.conn.execute(    # created_at has 1-second resolution: rowid keeps the insertion order inside the same second
+                "SELECT id, message_at_rest FROM outbox "
+                "WHERE contact_fingerprint = ? ORDER BY created_at ASC, rowid ASC",
+                (contact_fingerprint,),
+            ).fetchall()
         out = []
-        for mid, blob in cur.fetchall():
+        for mid, blob in fetched:
             text = crypto.vault_decrypt(self.db_key, blob).decode("utf-8")
             out.append((mid, text))
         return out
@@ -350,10 +359,12 @@ class Storage:
 
     def has_pending(self, contact_fingerprint) -> bool:
         """Check for pending messages for a specific contact"""
-        cur = self.conn.execute("SELECT COUNT(*) FROM outbox WHERE contact_fingerprint = ?", (contact_fingerprint,))
-        return cur.fetchone()[0] > 0
+        with self._lock:
+            cur = self.conn.execute("SELECT COUNT(*) FROM outbox WHERE contact_fingerprint = ?", (contact_fingerprint,))
+            return cur.fetchone()[0] > 0
 
     def get_pending_ids(self, contact_fingerprint) -> set:
         """Return the set of message IDs for a contact still awaiting an ACK (still present in outbox, no decryption needed)"""
-        cur = self.conn.execute("SELECT id FROM outbox WHERE contact_fingerprint = ?", (contact_fingerprint,))
-        return {row[0] for row in cur.fetchall()}
+        with self._lock:
+            cur = self.conn.execute("SELECT id FROM outbox WHERE contact_fingerprint = ?", (contact_fingerprint,))
+            return {row[0] for row in cur.fetchall()}

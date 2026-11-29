@@ -1,35 +1,62 @@
-# Redoubt v2.3.0
+# Redoubt v2.3.1-rc.1
 
-## Improvements
+## Bug Fixes
 
-### Tor / onion network support (opt-in, off by default)
+### Message delivery and data integrity
 
-- Added communication via Tor v3 onion services (`.onion` addresses), without opening inbound ports and without using the system Tor service.
-- The feature is **off by default**: while off, Redoubt never looks for, installs, or starts Tor.
-- New `redoubt/onion.py`: v3 onion address validation/normalization, onion service key generation and address derivation, minimal SOCKS5 client (name resolved by Tor, never locally), Tor extended error codes.
-- New `redoubt/tor_manager.py`: private Tor instance (dedicated `~/.redoubt/tor` DataDirectory, random SOCKS/Control ports, client only, never the system Tor service). The onion service private key is created by Redoubt and passed to Tor via `ADD_ONION` (`ED25519-V3`), so it is never written to disk by Tor. The Tor process is bound to Redoubt's lifecycle (`__OwningControllerProcess`): it terminates with Redoubt, even on crash.
-- New `redoubt/onion_service.py`: orchestrates turning the feature on/off (`tor` lookup, encrypted vault key storage, loopback listener `127.0.0.1`, Tor startup, service publication with address verification, bootstrap wait).
-- `redoubt/network.py`: outbound connections to IPv4 contacts (direct TCP) or `.onion` contacts via Tor's SOCKS proxy; dedicated loopback listener; longer onion timeouts; separate onion flood guard; `OnionUnavailable` exception when Tor is off.
-- `redoubt/contact_validation.py` and `redoubt/storage.py`: contacts are identified by a contact id (fingerprint for IPv4, fingerprint + `-onion` for onion), allowing the same person to be saved once per transport with separate chats, Double Ratchet sessions, and outboxes. Onion contacts are shown with the `(On)` prefix.
-- `redoubt/app.py` and `redoubt/ui.py`: new "Use Tor/Onion network" setting in Settings; identity card shows the onion address once created; adding a contact accepts an IPv4 address or a v3 `.onion` address; contact removal handles the same fingerprint saved as both IP and onion contact.
+- `redoubt/network.py`: a message is now persisted **before** the irreversible steps. On send, `store_message` runs before the Double Ratchet advances and before the socket write; on receive, decrypt, then store, then `commit()` of the ratchet. If the database write fails, no ratchet step is consumed and no `MESSAGE_ACK` is sent, so the sender's retransmission can be decrypted and stored again.
+- `redoubt/network.py`: `pending_acks` is registered **before** `session.send()` (and removed if the send fails). A fast `MESSAGE_ACK` can no longer leave an orphan entry that causes a redundant retransmission.
+- `redoubt/network.py`: an outbox message larger than `MAX_MESSAGE_BYTES` is dropped before consuming a ratchet step (the UI already refuses such messages).
+- `redoubt/storage.py`: outbox messages queued within the same second are now sent in insertion order (`created_at` has 1-second resolution; `rowid` breaks ties). `get_history` and `get_last_message` break same-millisecond ties the same way.
+- `redoubt/storage.py`: every read now takes the same lock as writes. The SQLCipher connection is shared by the UI, network, watchdog and presence threads (`check_same_thread=False`); the lock is now an `RLock`.
+
+### Connection handling
+
+- `redoubt/network.py`: inbound connections whose handshake is still running now count towards the global session cap, so a burst of simultaneous connections can no longer all pass the pre-handshake check. `_handle_inbound` is split into `_handle_inbound` and `_accept_inbound`.
+- `redoubt/network.py`: `drop_contact` calls `shutdown()` on the socket before closing it.
+- `redoubt/network.py`: parameters, variables and `pending_acks` keys that hold the contact id (fingerprint, or fingerprint + `-onion`) are renamed from `contact_fingerprint` to `contact_id`. No behaviour change. The database column and `Storage` parameters keep the old name (changing the column would need a schema migration).
+
+### Protocol validation
+
+- `redoubt/protocol.py`: `validate_packet` now checks the exact decoded size of `identity_pub` (32 bytes), `session_nonce` (16), `nonce` (12), `ciphertext` (at least the 16-byte GCM tag) and `dh` (32). Malformed packets are rejected at the protocol layer instead of failing later in the handshake or decryption.
+- `redoubt/protocol.py`: `add_padding` raises `InvalidPacket` if a packet exceeds the padding block, instead of silently producing a frame the peer would refuse. `unb64` raises `ValueError` for non-ASCII input.
+
+### Migration
+
+- `redoubt/migration.py`: a wrong passphrase now raises `WrongPassphraseError` (both an `InvalidTag` and a `ValueError`). Before, the interactive loader reported it as a "System Error" because the text check on the error message never matched.
+- `redoubt/migration.py`: if some contacts, messages or pending messages cannot be decrypted during the database migration, their number is now logged and printed as a warning, with the path of the untouched original (`redoubt.db.pre-migration-backup`). Backups were already created before migration; skipped records were previously only logged.
+
+### UI
+
+- `redoubt/ui.py`: contact names are escaped in the contact list and in the chat log, so a name such as `[admin]` is shown literally instead of being parsed as Rich markup.
+
+### Installer
+
+- `packaging/install.sh`: installs the **latest stable release** (resolved at run time) instead of a hard-coded version. A specific version can be requested with `REDOUBT_VERSION=2.3.0`.
+- `packaging/install.sh`: icon and fonts are downloaded from the release tag, not from `main`. All downloads are HTTPS-only. The AppImage is downloaded to a temporary name and moved into place only after verification, so a failed download never replaces a working installation.
+- `packaging/install.sh`: the AppImage is verified against the release `SHA256SUMS` when the release publishes it. A mismatch, a missing entry or a failure to fetch the file aborts the installation. If the release has no `SHA256SUMS` (404), the installer warns and continues, unless `REDOUBT_REQUIRE_CHECKSUM=1` is set.
+- `packaging/install.ps1` is unchanged.
 
 ### Tests
 
-- Added `tests/test_onion.py`, `tests/test_onion_contacts_and_service.py`, `tests/test_onion_network.py`, `tests/test_onion_ui.py`, `tests/test_tor_manager.py`; updated `tests/test_app.py`.
+- Added `tests/test_install_sh.py` (installer against a fake `curl`, no network).
+- New tests in `tests/test_network_integration.py` (database failures on send and receive, `pending_acks` race, handshakes counted in the session cap, `drop_contact`), `tests/test_storage.py` (ordering, concurrent access, migration report), `tests/test_protocol.py` (field sizes, padding overflow), `tests/test_identity.py`, `tests/test_app.py` and `tests/test_logger.py`.
+- The strict `xfail` test that documented the `pending_acks` race is now a regular test.
+- Removed fixed sleeps from `tests/test_storage.py` and from the byte-rate-limit test. `test_disable_core_dumps` now runs in a subprocess, so the whole pytest session no longer keeps `RLIMIT_CORE=(0, 0)`.
 
 ## Security
 
-No known vulnerability fixes. New security considerations for the optional Tor/onion support:
+No known exploited vulnerability fixes. Hardening:
 
-- Tor hides *where* you are, not *that* you use Tor, nor traffic timing.
-- Anyone who knows your `.onion` address can open connections to it (they cannot authenticate without a contact key, but can consume CPU: inbound onion connections share one rate-limit bucket).
-- The onion service key lives in the encrypted database, but the Tor process is only as trustworthy as the `tor` package on your system.
-- IP contacts still connect directly and reveal your IP even with Tor on.
+- `~/.redoubt/redoubt.log` and `~/.redoubt/settings.json` are now created with mode `0600`, and `~/.redoubt` with `0700`; existing files and the directory are tightened at startup. Before, they followed the default `umask` and could be readable by other local users (log metadata such as IP addresses and Tor events). Best effort on Windows.
+- `zero_bytearray` and `SecureBuffer.zero()` use `ctypes.memset` on the real buffer instead of a Python loop. Key material held in immutable `bytes` objects can still remain in memory until garbage collection; this is a Python limitation and is not changed.
+- `install.sh` can verify the AppImage checksum (see above). The checksum comes from the same GitHub release as the binary: it detects corruption or a tampered single asset, but not a compromise of the release itself. Signed releases are not provided.
+- Stricter packet field validation and the handshake-aware session cap reduce what a malformed or flooding peer can make Redoubt do before the handshake completes.
 
 ## Compatibility
 
-**Full backward compatibility with 2.1.X versions**
+**Full backward compatibility with 2.3.0**
 
-- IPv4 contacts saved in v2.2.1 keep working unchanged (contact id remains the fingerprint).
-- Database schema gains a `secrets` table for the encrypted onion service key.
-- Onion support requires Tor >= 0.3.5.0 (first stable series with v3 onion services via `ADD_ONION` `ED25519-V3`).
+- No database schema change and no wire format change. Validation only enforces the sizes that Redoubt already uses for the fields listed above.
+- Existing installations: `~/.redoubt`, `redoubt.log` and `settings.json` have their permissions restricted on the next start.
+- Installer: with `install.sh`, a release published without `SHA256SUMS` installs with a warning. Publishing `SHA256SUMS` with each release (already described in `RELEASE_WORKFLOW.md`, but missing from v2.3.0) enables the verification.

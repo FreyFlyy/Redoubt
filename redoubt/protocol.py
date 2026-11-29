@@ -21,6 +21,10 @@ WIRE_NONCE_SIZE = 12  # nonce AES-GCM standard (96 bit)
 PACKET_PADDING_BLOCK = 4096 # static padding for every message
 MAX_FRAME_SIZE = WIRE_NONCE_SIZE + PACKET_PADDING_BLOCK + 16    # max frame size (4096 padded ciphertext + 12 nonce + 16 tag)
 MAX_MESSAGE_BYTES = 2500  # max plaintext bytes per message (keeps padded packet within PACKET_PADDING_BLOCK, avoids a 2nd PADMÉ bracket); UI should warn/block past this
+IDENTITY_PUB_SIZE = 32  # raw Ed25519 public key
+SESSION_NONCE_SIZE = 16  # handshake nonce (os.urandom(16) in network.py)
+RATCHET_KEY_SIZE = 32  # raw X25519 ratchet public key
+GCM_TAG_SIZE = 16   # smallest possible AES-GCM ciphertext is the bare tag
 MAX_CHAIN_SKIP = 200  # max consecutive lost/dropped messages tolerated before killing the session (fast-forward DoS guard)
 
 
@@ -39,8 +43,12 @@ def b64(data: bytes) -> str:
 
 
 def unb64(s: str) -> bytes:
-    """Return raw bytes from a base64 string"""
-    return base64.b64decode(s.encode("ascii"))
+    """Return raw bytes from a base64 string. Malformed input (non-ASCII included) always raises ValueError"""
+    try:
+        raw = s.encode("ascii")
+    except UnicodeEncodeError:
+        raise ValueError("base64 string is not ASCII") from None
+    return base64.b64decode(raw)
 
 
 def new_message_id() -> str:
@@ -122,6 +130,8 @@ def add_padding(packet: dict) -> dict:
     target_len = PACKET_PADDING_BLOCK
 
     needed = target_len - base_len
+    if needed < 0:  # the peer would refuse the frame (MAX_FRAME_SIZE) and drop the session: fail loudly on OUR side instead
+        raise InvalidPacket(f"Packet is {base_len} bytes, larger than the {PACKET_PADDING_BLOCK}-byte padding block")
     padded["padding"] = _padding_string(needed)
     return padded
 
@@ -149,11 +159,13 @@ def validate_packet(packet: dict):
         for field in ("identity_pub", "fingerprint", "session_nonce", "name", "listen_port"):
             if field not in packet:
                 raise InvalidPacket(f"Missing field in {t}: {field}")
-        try:    # verify base64 integrity
-            unb64(packet["identity_pub"])
-            unb64(packet["session_nonce"])
+        try:    # verify base64 integrity and exact decoded sizes
+            if len(unb64(packet["identity_pub"])) != IDENTITY_PUB_SIZE:
+                raise ValueError("identity key length")
+            if len(unb64(packet["session_nonce"])) != SESSION_NONCE_SIZE:
+                raise ValueError("session nonce length")
         except Exception:
-            raise InvalidPacket(f"Invalid base64 in {t}")
+            raise InvalidPacket(f"Invalid base64 or field size in {t}")
         if not _is_hex_fingerprint(packet["fingerprint"]):
             raise InvalidPacket("Invalid Fingerprint (expected 64 hex SHA256 chars)")
         if not isinstance(packet["name"], str) or len(packet["name"]) > 128:
@@ -165,13 +177,15 @@ def validate_packet(packet: dict):
         for field in ("id", "sender", "timestamp", "chain_index", "dh", "pn", "nonce", "ciphertext"):
             if field not in packet:
                 raise InvalidPacket(f"Missing field in {t}: {field}")
-        try:    # verify base64 integrity
-            unb64(packet["nonce"])
-            unb64(packet["ciphertext"])
-            if len(unb64(packet["dh"])) != 32:
+        try:    # verify base64 integrity and exact decoded sizes
+            if len(unb64(packet["nonce"])) != WIRE_NONCE_SIZE:   # AES-GCM nonce
+                raise ValueError("nonce length")
+            if len(unb64(packet["ciphertext"])) < GCM_TAG_SIZE:
+                raise ValueError("ciphertext shorter than the GCM tag")
+            if len(unb64(packet["dh"])) != RATCHET_KEY_SIZE:
                 raise ValueError("ratchet key length")
         except Exception:
-            raise InvalidPacket(f"Invalid base64 in {t}")
+            raise InvalidPacket(f"Invalid base64 or field size in {t}")
         if not isinstance(packet["id"], str) or len(packet["id"]) > 64:
             raise InvalidPacket("Invalid id field")
         if not _is_hex_fingerprint(packet["sender"]):

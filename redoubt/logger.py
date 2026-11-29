@@ -33,7 +33,17 @@ def _configure_root():
     if _configured:
         return
 
-    os.makedirs(LOG_DIR, exist_ok=True)
+    os.makedirs(LOG_DIR, mode=0o700, exist_ok=True)
+    try:    # logs and identity.enc/redoubt.db live here: no other local user has any business in it
+        os.chmod(LOG_DIR, 0o700)
+    except OSError:
+        pass    # best-effort on Windows, where chmod has limited effect
+
+    try:    # create the log 0o600 BEFORE logging opens it (default umask would make it world-readable); also tightens an old one
+        os.close(os.open(LOG_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
+        os.chmod(LOG_FILE, 0o600)
+    except OSError:
+        pass
 
     handler = logging.FileHandler(LOG_FILE, encoding="utf-8")
     handler.setFormatter(logging.Formatter(

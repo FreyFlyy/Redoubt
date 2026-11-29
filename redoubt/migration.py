@@ -27,6 +27,11 @@ from . import secure_memory
 from . import logger as logger_mod
 logger = logger_mod.get_logger(__name__)
 
+class WrongPassphraseError(InvalidTag, ValueError):
+    """Wrong passphrase or corrupted identity file. Both an InvalidTag (what the interactive loader catches to print the
+    right message) and a ValueError (what existing callers and tests of migrate_if_needed expect): no text parsing needed"""
+
+
 # Argon2id parameters for legacy (v2.1.0 and earlier) - MUST match original values
 ARGON2ID_LEGACY_TIME_COST = 3
 ARGON2ID_MEMORY_COST_KIB = 262144
@@ -287,6 +292,8 @@ def _migrate_database(old_conn, old_db_key, master_vault_key: bytes):
     from .storage import SCHEMA
     new_conn.executescript(SCHEMA)
 
+    skipped = {"contacts": 0, "messages": 0, "outbox": 0}
+
     # Migrate contacts
     old_cur = old_conn.execute("SELECT fingerprint, ip, encrypted_blob FROM contacts")
     for fp, ip, blob in old_cur.fetchall():
@@ -295,6 +302,7 @@ def _migrate_database(old_conn, old_db_key, master_vault_key: bytes):
             data = json.loads(_vault_decrypt(old_db_key, blob).decode("utf-8"))
         except Exception as e:
             logger.exception(f"Failed to decrypt contact {fp[:12]}... during migration: {e}")
+            skipped["contacts"] += 1
             continue
         # Re-encrypt with new key
         new_blob = _vault_encrypt(new_db_key, json.dumps(data).encode("utf-8"))
@@ -310,6 +318,7 @@ def _migrate_database(old_conn, old_db_key, master_vault_key: bytes):
             data = json.loads(_vault_decrypt(old_db_key, blob).decode("utf-8"))
         except Exception as e:
             logger.exception(f"Failed to decrypt message {mid} during migration: {e}")
+            skipped["messages"] += 1
             continue
         new_blob = _vault_encrypt(new_db_key, json.dumps(data).encode("utf-8"))
         new_conn.execute(
@@ -324,6 +333,7 @@ def _migrate_database(old_conn, old_db_key, master_vault_key: bytes):
             text = _vault_decrypt(old_db_key, blob).decode("utf-8")
         except Exception as e:
             logger.exception(f"Failed to decrypt outbox message {mid} during migration: {e}")
+            skipped["outbox"] += 1
             continue
         new_blob = _vault_encrypt(new_db_key, text.encode("utf-8"))
         new_conn.execute(
@@ -343,6 +353,14 @@ def _migrate_database(old_conn, old_db_key, master_vault_key: bytes):
     os.rename(new_db_path, db_file)
 
     logger.info("Migrated redoubt.db to new key-separated format")
+
+    total_skipped = sum(skipped.values())
+    if total_skipped:   # never lose data silently: the untouched original stays in backup_path
+        msg = (f"{skipped['contacts']} contact(s), {skipped['messages']} message(s) and {skipped['outbox']} "
+               f"pending message(s) could NOT be decrypted and were NOT migrated. The original database is kept at: {backup_path}")
+        logger.error(f"Migration skipped records: {msg}")
+        print(f"\n[WARNING] {msg}\n", file=sys.stderr)
+    return skipped
 
 
 def _create_legacy_backups(identity_file: str, db_file: str) -> tuple[str, str]:
@@ -601,7 +619,7 @@ def migrate_if_needed(vault_passphrase: str) -> tuple[bool, bytes]:
 
         return True, master_vault_key_current
 
-    raise ValueError("Incorrect passphrase or corrupted identity file")
+    raise WrongPassphraseError("Incorrect passphrase or corrupted identity file")
 
 def load_identity_with_migration(vault_passphrase: str):
     """
@@ -616,10 +634,6 @@ def load_identity_with_migration(vault_passphrase: str):
         # No identity file - this shouldn't happen in normal flow
         # but tests might call this directly
         raise InvalidTag("Identity file not found")
-    except ValueError as e:
-        if "Wrong passphrase" in str(e):
-            raise InvalidTag("Wrong passphrase")
-        raise
 
     # Now load with new format (guaranteed to work after migration)
     identity_file = _get_identity_file()

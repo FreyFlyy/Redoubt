@@ -36,6 +36,11 @@ def test_base64_roundtrip():
     assert p.unb64(p.b64(raw)) == raw
 
 
+def test_unb64_rejects_non_ascii_with_a_value_error():
+    with pytest.raises(ValueError):
+        p.unb64("\u00e9")
+
+
 @pytest.mark.parametrize("packet", valid_packets(), ids=lambda x: x["type"])
 def test_valid_packets_pass_validation(packet):
     p.validate_packet(packet)
@@ -82,6 +87,28 @@ def _msg(**over):
 def test_invalid_packets_rejected(packet):
     with pytest.raises(p.InvalidPacket):
         p.validate_packet(packet)
+
+
+@pytest.mark.parametrize("over", [
+    {"identity_pub": p.b64(b"x" * 31)}, {"identity_pub": p.b64(b"x" * 33)},
+    {"session_nonce": p.b64(b"n" * 15)}, {"session_nonce": p.b64(b"n" * 17)},
+    {"session_nonce": "\u00e9"}, {"identity_pub": "not base64!!"},
+])
+def test_hello_field_sizes_are_enforced(over):
+    pkt = p.build_hello("HELLO", b"x" * 32, FP, b"n" * 16, "bob", 60717)
+    pkt.update(over)
+    with pytest.raises(p.InvalidPacket):
+        p.validate_packet(pkt)
+
+
+@pytest.mark.parametrize("over", [
+    {"nonce": p.b64(b"n" * 11)}, {"nonce": p.b64(b"n" * 13)},
+    {"ciphertext": p.b64(b"c" * 15)}, {"ciphertext": ""},
+    {"dh": p.b64(DH[:31])}, {"nonce": "\u00e9"},
+])
+def test_message_field_sizes_are_enforced(over):
+    with pytest.raises(p.InvalidPacket):
+        p.validate_packet(_msg(**over))
 
 
 @pytest.mark.parametrize("field", ["id", "sender", "timestamp", "chain_index", "dh", "pn", "nonce", "ciphertext"])
@@ -159,6 +186,12 @@ def test_max_size_message_still_fits_padding_block():
     packet = p.build_message("a" * 36, FP, 2**41, os.urandom(12), ct, 2**31 - 1, os.urandom(32), 2**31 - 1)
     padded = p.add_padding(packet)
     assert len(json.dumps(padded, separators=(",", ":")).encode()) == p.PACKET_PADDING_BLOCK
+
+
+def test_padding_overflow_is_refused_on_our_side():
+    # the peer would refuse the oversized frame and drop the session: fail loudly before sending instead
+    with pytest.raises(p.InvalidPacket):
+        p.add_padding(_msg(ciphertext=p.b64(b"c" * 4000)))
 
 
 def test_all_frames_have_identical_wire_size():
