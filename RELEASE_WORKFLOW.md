@@ -650,168 +650,215 @@ definitions. The relevant section remains authoritative if a checklist
 and a section disagree. Every sub-item must be satisfied before its
 parent item is checked.
 
-### 10.1. Before creating an RC tag
+### 10.1. Release candidate (RC)
 
--   [ ] **Version**
-    -   [ ] Correct major/minor/patch increment; identifier is not
-        reused or lower than a consumed version.
-    -   [ ] RC number is monotonic and the tag does not already exist.
-    -   [ ] `__version__` and `pyproject.toml` both equal `X.Y.Z-rc.N`.
-    -   [ ] No other file hard-codes the project version.
--   [ ] **Implementation and repository**
-    -   [ ] Implementation is complete and reviewed; candidate
-        originates from `main`.
-    -   [ ] Temporary files, debug code, generated artifacts, and
+#### 10.1.1. Pre-tag: source preparation
+
+- [ ] **Version**
+    - [ ] Correct major/minor/patch increment; identifier is not reused
+        or lower than a consumed version.
+    - [ ] RC number is monotonic and the tag does not already exist.
+    - [ ] `__version__` and `pyproject.toml` both equal `X.Y.Z-rc.N`.
+    - [ ] No other file hard-codes the project version.
+
+- [ ] **Implementation**
+    - [ ] Implementation is complete and reviewed.
+    - [ ] Candidate originates from `main`.
+    - [ ] Dependencies and packaging configuration are verified.
+    - [ ] Temporary files, debug code, generated artifacts, and
         unintended modifications are removed.
-    -   [ ] Dependencies and packaging configuration are verified.
-    -   [ ] Commits are logically distinct; published commits have not
+
+- [ ] **Repository**
+    - [ ] Commits are logically distinct; published commits have not
         been rewritten.
-    -   [ ] No generated files, caches, build directories, or local
+    - [ ] No generated files, caches, build directories, or local
         configuration are committed.
-    -   [ ] Working tree is clean and intended commit is pushed to
-        `main`.
--   [ ] **Local test readiness**
-    -   [ ] Relevant local tests pass.
-    -   [ ] `xfail_strict = true` is configured and not shadowed.
-    -   [ ] Known flaky tests are addressed or documented.
--   [ ] **Release notes**
-    -   [ ] `RELEASE_NOTES.md` is updated and includes only relevant
+    - [ ] Working tree is clean.
+    - [ ] Intended commit is pushed to `main`.
+
+- [ ] **Local test readiness**
+    - [ ] Relevant local tests pass.
+    - [ ] `xfail_strict = true` is configured and not shadowed.
+    - [ ] Known flaky tests are addressed or documented.
+
+- [ ] **Release notes**
+    - [ ] `RELEASE_NOTES.md` is updated and includes only relevant
         sections.
-    -   [ ] Notes describe changes introduced by this release.
-    -   [ ] Security entries follow §8.3.
--   [ ] **Tag**
-    -   [ ] Annotated tag points to the intended commit.
-    -   [ ] Remote tag points to the intended commit.
-    -   [ ] Tag will remain immutable; corrections will use a new
-        candidate.
+    - [ ] Notes describe changes introduced by this release (even coming from another RC).
+    - [ ] Security entries follow §8.3.
 
-### 10.2. After pushing an RC tag
+- [ ] **Tag**
+    - [ ] Annotated tag points to the intended commit.
+    - [ ] Remote tag points to the intended commit.
+    - [ ] Tag is immutable; corrections will use a new candidate.
 
-If any item fails, abandon the candidate and create the next RC;
-remaining checks need not be completed.
+#### 10.1.2. Post-tag / pre-releasing
 
--   [ ] **Stage 1 --- Gate**
-    -   [ ] Tag format and version declarations match.
-    -   [ ] Repository and version consistency checks pass.
-    -   [ ] Dependencies install successfully.
-    -   [ ] Full test suite passes for the exact tag and commit.
-    -   [ ] Full test report is inspected: no unexpected failures,
+If any mandatory check fails, abandon the candidate and create the
+next RC. Do not publish a candidate that has not passed validation.
+
+- [ ] **Stage 1 --- Gate**
+    - [ ] Tag format and version declarations match.
+    - [ ] Repository and version consistency checks pass.
+    - [ ] Dependencies install successfully.
+    - [ ] Full test suite passes for the exact tag and commit.
+    - [ ] Full test report is inspected: no unexpected failures,
         errors, or `XPASS`.
-    -   [ ] Every `XFAIL` and skip has a documented reason; no test is
+    - [ ] Every `XFAIL` and skip has a documented reason; no test is
         silently excluded.
-    -   [ ] Flaky-test exceptions, if any, include the test, suspected
+    - [ ] Flaky-test exceptions, if any, include the test, suspected
         cause, justification, and remediation plan.
-    -   [ ] Python version and OS are recorded; CI and local
+    - [ ] Python version and OS are recorded; CI and local
         configurations are consistent.
--   [ ] **Stage 2 --- Build and publication**
-    -   [ ] Linux build uses Ubuntu 22.04, glibc 2.35, Python ≤ 3.12.16,
+
+- [ ] **Stage 2 --- Build**
+    - [ ] Linux build uses Ubuntu 22.04, glibc 2.35, Python ≤ 3.12.16,
         x86_64.
-    -   [ ] Windows build uses Windows 10 22H2, Python ≤ 3.12.10,
+    - [ ] Windows build uses Windows 10 22H2, Python ≤ 3.12.10,
         x86_64, PyInstaller `--onedir`.
-    -   [ ] Artifact names and embedded metadata contain `X.Y.Z-rc.N`.
-    -   [ ] Artifact structure verification, SHA-256 generation, and
-        artifact validation pass.
-    -   [ ] GitHub pre-release exists with the correct title and
-        pre-release status.
-    -   [ ] Release contains AppImage, ZIP, `SHA256SUMS`, and release
-        notes.
-    -   [ ] Build environments and versions are recorded.
--   [ ] **Artifact hygiene**
-    -   [ ] Neither artifact contains caches, logs, local configuration,
+    - [ ] Artifacts are built from the exact candidate tag commit.
+    - [ ] Artifact names and embedded metadata contain `X.Y.Z-rc.N`.
+    - [ ] Build environments and versions are recorded.
+
+- [ ] **Stage 3 --- Artifact validation**
+    - [ ] Artifact structure verification passes.
+    - [ ] SHA-256 checksums are generated.
+    - [ ] Artifact validation passes.
+    - [ ] Neither artifact contains caches, logs, local configuration,
         development dependencies, or temporary build files.
--   [ ] **Published Linux AppImage**
-    -   [ ] Published asset checksum matches `SHA256SUMS`.
-    -   [ ] AppImage exists, is executable, launches, and initializes.
-    -   [ ] Core functionality, encrypted storage, and cryptographic
+
+- [ ] **Linux AppImage**
+    - [ ] AppImage exists and is executable.
+    - [ ] AppImage launches and initializes.
+    - [ ] Core functionality, encrypted storage, and cryptographic
         operations work.
-    -   [ ] Runtime dependencies are available; architecture is x86_64.
-    -   [ ] Tested on supported Linux environments.
--   [ ] **Published Windows ZIP**
-    -   [ ] Published asset checksum matches `SHA256SUMS`.
-    -   [ ] ZIP extracts to `redoubt/Redoubt.exe` and `_internal/`.
-    -   [ ] Executable launches and initializes.
-    -   [ ] Core functionality, encrypted storage, and cryptographic
+    - [ ] Runtime dependencies are available; architecture is x86_64.
+    - [ ] Tested on supported Linux environments.
+
+- [ ] **Windows ZIP**
+    - [ ] ZIP extracts to `redoubt/Redoubt.exe` and `_internal/`.
+    - [ ] Executable launches and initializes.
+    - [ ] Core functionality, encrypted storage, and cryptographic
         operations work.
-    -   [ ] Runtime dependencies are bundled; architecture is x86_64.
--   [ ] **Candidate disposition**
-    -   [ ] Every check above passed on the exact candidate tag and
-        commit.
-    -   [ ] Published tag and assets remain unchanged.
-    -   [ ] Candidate is frozen; only the changes permitted by §7.1 may
-        follow.
+    - [ ] Runtime dependencies are bundled; architecture is x86_64.
 
-### 10.3. Stable release
+- [ ] **Publication**
+    - [ ] GitHub pre-release uses the correct title and pre-release
+        status.
+    - [ ] Release contains AppImage, ZIP, `SHA256SUMS`, and release
+        notes.
+    - [ ] Published asset checksums match `SHA256SUMS`.
 
-**Before tagging**
+#### 10.1.3. Post-release: candidate disposition
 
--   [ ] **Validated source RC**
-    -   [ ] Associated RC completed §10.2 in full.
-    -   [ ] Stable version is not previously used or consumed.
--   [ ] **Stable preparation commit**
-    -   [ ] Only `redoubt/__init__.py`, `pyproject.toml`, and
+- [ ] Every mandatory check in §10.1.2 passed on the exact candidate
+    tag, commit, and published assets.
+- [ ] Published tag and assets remain unchanged.
+- [ ] Candidate is frozen; only the changes permitted by §7.1 may
+    follow.
+- [ ] Candidate is eligible for stable promotion only after completing
+    the full RC validation process.
+
+### 10.2. Stable release
+
+#### 10.2.1. Pre-tag: promotion preparation
+
+- [ ] **Validated source RC**
+    - [ ] Associated RC completed §10.1.2 in full.
+    - [ ] Stable version is not previously used or consumed.
+
+- [ ] **Stable preparation commit**
+    - [ ] Only `redoubt/__init__.py`, `pyproject.toml`, and
         `RELEASE_NOTES.md` differ from the validated RC.
-    -   [ ] The two version declarations contain `X.Y.Z`, with no RC
+    - [ ] The two version declarations contain `X.Y.Z`, with no RC
         suffix.
-    -   [ ] Release notes describe changes since the previous stable
+    - [ ] Release notes describe changes since the previous stable
         release.
-    -   [ ] `git merge-base --is-ancestor vX.Y.Z-rc.N <stable-commit>`
+    - [ ] `git merge-base --is-ancestor vX.Y.Z-rc.N <stable-commit>`
         succeeds.
-    -   [ ] `git diff --stat vX.Y.Z-rc.N <stable-commit>` lists only the
+    - [ ] `git diff --stat vX.Y.Z-rc.N <stable-commit>` lists only the
         three permitted files.
-    -   [ ]
-        `git diff vX.Y.Z-rc.N <stable-commit> -- . ':!RELEASE_NOTES.md'`
+    - [ ] `git diff vX.Y.Z-rc.N <stable-commit> -- . ':!RELEASE_NOTES.md'`
         shows only the two version-line changes.
-    -   [ ] Any other required change stops promotion and requires a new
+    - [ ] Any other required change stops promotion and requires a new
         candidate cycle.
-    -   [ ] Commit is pushed to `main`; working tree is clean.
--   [ ] **Stable tag**
-    -   [ ] Annotated `vX.Y.Z` tag points to the stable preparation
+    - [ ] Commit is pushed to `main`; working tree is clean.
+
+- [ ] **Stable tag**
+    - [ ] Annotated `vX.Y.Z` tag points to the stable preparation
         commit, not the RC commit.
-    -   [ ] `git show` confirms stable metadata in both version
+    - [ ] `git show` confirms stable metadata in both version
         declarations.
-    -   [ ] `git rev-parse vX.Y.Z^{commit}` matches the intended commit.
-    -   [ ] Tag is immutable; no commits are introduced before
+    - [ ] `git rev-parse vX.Y.Z^{commit}` matches the intended commit.
+    - [ ] Tag is immutable; no commits are introduced before
         publication.
 
-**After tagging**
+#### 10.2.2. Post-tag / pre-releasing
 
--   [ ] **Stable CI/CD**
-    -   [ ] Tag version matches both project version declarations.
-    -   [ ] Diff against the validated RC contains only permitted
+- [ ] **CI gate**
+    - [ ] Tag version matches both project version declarations.
+    - [ ] Diff against the validated RC contains only permitted
         changes.
-    -   [ ] Full test suite passes and meets §3.1 acceptance criteria.
-    -   [ ] Linux and Windows artifacts are built in the required
-        environments.
-    -   [ ] Artifacts come from the exact stable tag commit and are not
-        reused or relabelled RC assets.
-    -   [ ] Embedded metadata contains `X.Y.Z` without an RC suffix.
-    -   [ ] SHA-256 checksums are generated and artifacts are validated.
-    -   [ ] On workflow failure, tag is not moved, deleted, or
-        recreated; version is consumed and recovery uses a higher
-        version through a new RC cycle.
--   [ ] **GitHub Release**
-    -   [ ] Workflow creates the release only after all mandatory jobs
-        succeed.
-    -   [ ] Release uses `vX.Y.Z`, title `Redoubt X.Y.Z`, and stable
-        status (not pre-release).
-    -   [ ] Release contains AppImage, ZIP, `SHA256SUMS`, and final
-        release notes.
-    -   [ ] Published checksums match the published assets.
--   [ ] **Artifact hygiene and verification**
-    -   [ ] Neither stable artifact contains unintended files.
-    -   [ ] Published Linux AppImage checksum matches; it exists, is
-        executable, launches, initializes, and passes core, storage,
-        crypto, and runtime checks.
-    -   [ ] Published Windows ZIP checksum matches; it extracts
-        correctly, launches, initializes, and passes core, storage,
-        crypto, and dependency checks.
-    -   [ ] Any single stable failure immediately marks the release `BROKEN`
-        and switches it to pre-release status (or creates a pre-release
-        entry if publication had not occurred); tag and existing assets
-        remain unchanged.
-    -   [ ] The next release notes explicitly record the broken version
-        and failure; correction follows a new RC cycle with a higher version.
+    - [ ] Full test suite passes and meets §3.1 acceptance criteria.
+    - [ ] No unexpected failures, errors, or `XPASS` are present.
+    - [ ] Every `XFAIL` and skip has a documented reason.
 
+- [ ] **Build**
+    - [ ] Linux and Windows artifacts are built in the required
+        environments.
+    - [ ] Artifacts come from the exact stable tag commit and are not
+        reused or relabelled RC assets.
+    - [ ] Embedded metadata contains `X.Y.Z` without an RC suffix.
+    - [ ] Build environments and versions are recorded.
+
+- [ ] **Artifact validation**
+    - [ ] Artifact structure verification passes.
+    - [ ] SHA-256 checksums are generated.
+    - [ ] Neither artifact contains unintended files.
+    - [ ] Linux AppImage passes launch, initialization, core,
+        storage, crypto, and runtime checks.
+    - [ ] Windows ZIP passes extraction, launch, initialization,
+        core, storage, crypto, and dependency checks.
+    - [ ] Published checksums will match the validated assets.
+
+- [ ] **Publication gate**
+    - [ ] All mandatory CI, build, and artifact validation jobs pass.
+    - [ ] Workflow creates the GitHub Release only after all mandatory
+        jobs succeed.
+    - [ ] Release uses `vX.Y.Z`, title `Redoubt X.Y.Z`, and stable
+        status (not pre-release).
+    - [ ] Release contains AppImage, ZIP, `SHA256SUMS`, and final
+        release notes.
+
+- [ ] **Failure handling**
+    - [ ] On workflow failure, tag is not moved, deleted, or
+        recreated.
+    - [ ] Version is consumed; recovery uses a higher version through
+        a new RC cycle.
+
+#### 10.2.3. Post-release: stable verification and disposition
+
+- [ ] **Published asset verification**
+    - [ ] Published Linux AppImage checksum matches `SHA256SUMS`.
+    - [ ] Published Windows ZIP checksum matches `SHA256SUMS`.
+    - [ ] Published Linux AppImage exists, is executable, launches,
+        initializes, and passes core, storage, crypto, and runtime
+        checks.
+    - [ ] Published Windows ZIP extracts correctly, launches,
+        initializes, and passes core, storage, crypto, and dependency
+        checks.
+
+- [ ] **Release disposition**
+    - [ ] Stable release remains valid only if every mandatory
+        verification passes.
+    - [ ] Any single stable failure immediately marks the release
+        `BROKEN` and switches it to pre-release status (or creates a
+        pre-release entry if publication had not occurred).
+    - [ ] Tag and existing assets remain unchanged.
+    - [ ] The next release notes explicitly record the broken version
+        and failure.
+    - [ ] Correction follows a new RC cycle with a higher version.
+     
 No commits or source modifications may occur between stable tag creation
 and GitHub Release publication. If source changes are required after
 tagging, do not move or reuse the tag; restart the release process with
