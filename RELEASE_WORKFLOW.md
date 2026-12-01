@@ -1387,6 +1387,7 @@ Complete this checklist only after the associated candidate reaches
     -   [ ] Working tree is clean.
     -   [ ] Stable preparation commit is pushed to `main`.
     -   [ ] Remote `main` contains the intended commit.
+-   [ ] **All local tests pass** ([Section 4](#4-testing-requirements))
 
 **Stable tag creation**
 
@@ -1394,8 +1395,6 @@ Complete this checklist only after the associated candidate reaches
     and 7.3)
     -   [ ] Tag is annotated.
     -   [ ] Tag points to the stable preparation commit.
-    -   [ ] Tag message contains the `Validated-RC` trailer.
-    -   [ ] Trailer identifies the validated candidate.
     -   [ ] Stable version declarations match the tag.
     -   [ ] Tag is pushed and remains immutable.
 
