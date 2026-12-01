@@ -38,6 +38,31 @@ The application uses a terminal-based interface powered by Textual and a modular
 - **Terminal interface:** Interactive TUI built with Textual.
 - **Optional update check:** Off by default; when enabled, compares the installed version with the latest GitHub release at launch.
 
+## Redoubt vs. other messaging platforms
+
+| Property | Redoubt | WhatsApp | Signal | Matrix |
+|---|---|---|---|---|
+| Architecture | **Direct peer-to-peer** | *Fully centralized* | Centralized | Federated |
+| Message routing | **Direct connection between peers** | *Entirely dependent on Meta infrastructure* | *Through Signal infrastructure* | Through homeservers |
+| Central messaging server | **Not required** | *Mandatory; operated by Meta* | *Required* | **Not required by the protocol** |
+| Infrastructure ownership | **No messaging infrastructure controlled by a provider** | *Entirely controlled by Meta* | *Signal Foundation-controlled* | Homeserver operator-controlled |
+| Identity model | **User-generated cryptographic identity; no real-world identity binding** | *Phone-number-based account managed by Meta* | *Phone-number-based account* | Homeserver-based account |
+| Peer authentication | **Static public-key authentication with out-of-band fingerprint verification for guaranteed confidentiality** | *Service-managed identity; users rely on Meta's account and key-management infrastructure* | Safety numbers and identity keys | Device and user identity verification |
+| End-to-end encryption | Yes | Yes, using the Signal Protocol | Yes, using the Signal Protocol | Yes, for supported encrypted conversations |
+| Network metadata | **Only IP addresses and communication patterns may be exposed** | *Metadata is processed by Meta; users must trust its handling and retention practices* | Designed to minimize retained metadata | Depends on homeserver operators and federation |
+| Traffic padding | **Fixed-size 4096-byte packet framing to reduce information leaked through packet lengths** | Implementation-dependent | Protocol-dependent | Not a general protocol guarantee |
+| Anonymous connectivity | **Optional Tor / onion transport** | No native P2P onion transport | No native P2P onion transport | Depends on client and infrastructure |
+| Trust model | **Users independently verify each other's cryptographic identities** | *Trust in Meta's centralized infrastructure, account management, identity distribution and metadata handling* | *Trust in Signal's infrastructure and identity-verification mechanisms* | *Trust distributed across homeservers and device verification* |
+
+**What makes Redoubt different**
+
+- **No messaging intermediary:** messages are exchanged directly between peers instead of being routed through a centralized messaging service.
+- **No provider-managed identity:** users generate their own cryptographic identities. A public key identifies a peer, but does not establish their real-world identity.
+- **User-controlled trust:** contacts must verify each other's fingerprints out of band. Redoubt does not rely on a provider to establish identity.
+- **No centralized offline storage:** Redoubt does not provide a provider-operated message queue. Direct communication requires reachable peers.
+- **Optional onion connectivity:** users can communicate through Tor v3 onion services without exposing their IP addresses to the remote onion peer.
+- **Traffic-size reduction:** fixed-size packet framing reduces information exposed through packet lengths, but does not conceal timing or communication patterns.
+
 ## Architecture
 
 Redoubt separates its functionality into independent modules:
