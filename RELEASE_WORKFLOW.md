@@ -148,7 +148,7 @@ A later success never erases this record.
   - [ ] Check the RC number is free in the same output: `vX.Y.Z-rc.N` must not appear. `N` is a positive integer, one higher than the last candidate of this cycle.
   - [ ] If the intended stable version changes after an RC, start a new cycle with the new `X.Y.Z` and `rc.1`.
 
-- [ ] **1.2 Set the RC version in both files.**
+- [ ] **1.2 Set the RC version in both files.** -> **Automation:** `./developers/verify_versions.sh X.Y.Z-rc.N` (exits with 0 if correct)
   - [ ] `redoubt/__init__.py`: `__version__ = "X.Y.Z-rc.N"`
   - [ ] `pyproject.toml`: `version = "X.Y.Z-rc.N"` under `[project]`
   - [ ] They are identical. Check: `grep -n "__version__" redoubt/__init__.py` and `grep -n "^version" pyproject.toml`.
@@ -239,7 +239,7 @@ A later success never erases this record.
   ```
   - Why `-a`: lightweight tags are not allowed.
   - Mistake before the `push`? Delete the local tag (`git tag -d vX.Y.Z-rc.N`) and redo. **After** the push it is permanent.
-- [ ] **2.3 Verify the remote tag (Procedure P6).**
+- [ ] **2.3 Verify the remote tag (Procedure P6).** -> **Automation:** `./developers/p6_verify_tag.sh vX.Y.Z-rc.N <commit-sha>` (exits `0` if the tag is annotated, the remote is consistent, and the peeled commit is the expected one).
   ```bash
   git ls-remote origin refs/tags/vX.Y.Z-rc.N 'refs/tags/vX.Y.Z-rc.N^{}'
   INTENDED=$(git rev-parse HEAD)
@@ -311,8 +311,8 @@ Pushing the tag starts the release workflow. Watch it: `gh run list --limit 10`,
 *Goal: prove that what users can download works. Local build output is not enough: use the published assets.*
 
 - [ ] **6.1 Download** the Linux asset, the Windows asset and `SHA256SUMS` from the Pre-release into one empty folder (browser, or `gh release download vX.Y.Z-rc.N --dir ./dl`).
-- [ ] **6.2 Run Procedure P1** (checksums). Must pass **before** you launch anything.
-- [ ] **6.3 Run Procedure P2** (static checks on the AppImage) and **P3** (run it on glibc 2.35 and record the result).
+- [ ] **6.2 Run Procedure P1** (checksums). Must pass **before** you launch anything. -> **Automation:** `./developers/p1_checksums.sh SHA256SUMS Redoubt-X.Y.Z-rc.N-x86_64.AppImage Redoubt-X.Y.Z-rc.N-windows-x86_64.zip` (exits `0` if all checksums match).
+- [ ] **6.3 Run Procedure P2** (static checks on the AppImage) and **P3** (run it on glibc 2.35 and record the result). -> **Automation P2:** `./developers/p2_appimage.sh Redoubt-X.Y.Z-rc.N-x86_64.AppImage [MAX_GLIBC]` (checks x86_64 arch, hygiene, and that the highest `GLIBC_*` symbol is ≤ `MAX_GLIBC`, default `2.35`; exits `0` if OK).
 - [ ] **6.4 Run Procedure P4** (static checks on the Windows ZIP) and **P5** (run it on Windows).
 - [ ] **6.5** Asset names and versions are right; the assets are the same ones the CI checked.
 - [ ] **6.6** Any check failed or could not be completed → **F1**.
@@ -482,8 +482,9 @@ Pushing the tag starts the release workflow. Watch it: `gh run list --limit 10`,
   - [ ] Status is draft.
   - Optional read-only: `gh release view vX.Y.Z`.
 - [ ] **11.2 Download the draft assets** into an empty folder.
-- [ ] **11.3 Run P1** (checksums). **Write down the three checksums** (AppImage, ZIP, `SHA256SUMS`): you will compare them in phase 13.
+- [ ] **11.3 Run P1** (checksums). **Write down the three checksums** (AppImage, ZIP, `SHA256SUMS`): you will compare them in phase 13. -> **Automation:** `./developers/p1_checksums.sh SHA256SUMS Redoubt-X.Y.Z.AppImage Redoubt-X.Y.Z-windows-x86_64.zip` (exits `0` if all checksums match).
 - [ ] **11.4 Run P2 and P3** (Linux), **P4 and P5** (Windows) on the draft assets. P3 must use glibc 2.35 (or the oldest supported environment with equal or older glibc); record the distribution and glibc version.
+  - [ ] **Automation for P2:** `./developers/p2_appimage.sh Redoubt-X.Y.Z-x86_64.AppImage` (checks x86_64 arch, hygiene, and glibc ceiling ≤ 2.35; exits `0` if OK). 
 - [ ] **11.5 Build integrity:**
   - [ ] File names carry the stable version; embedded metadata is correct (the About screen shows `X.Y.Z`).
   - [ ] No unexpected files or directories.
@@ -507,9 +508,10 @@ Pushing the tag starts the release workflow. Watch it: `gh run list --limit 10`,
 
 - [ ] **13.1** The release is visible to users; required assets and release notes are present.
 - [ ] **13.2** Download the **published** AppImage, ZIP and `SHA256SUMS` into a fresh empty folder.
-- [ ] **13.3 Run P1.** Also confirm the three checksums equal those you wrote down in step 11.3 (no asset replaced or modified).
+- [ ] **13.3 Run P1.** Also confirm the three checksums equal those you wrote down in step 11.3 (no asset replaced or modified) -> **Automation:** `./developers/p1_checksums.sh SHA256SUMS Redoubt-X.Y.Z.AppImage Redoubt-X.Y.Z-windows-x86_64.zip` (exits `0` if all checksums match and equal those from phase 11).
 - [ ] **13.4** Asset names and versions are correct; the assets correspond to the verified draft assets.
 - [ ] **13.5 Run P2, P3, P4, P5** again on the published files. (Identical checksums do not replace this: pre-publication checks never substitute post-publication checks.)
+  - [ ] **Automation for P2:** `./developers/p2_appimage.sh Redoubt-X.Y.Z-x86_64.AppImage` (checks x86_64 arch, hygiene, and glibc ceiling ≤ 2.35; exits `0` if OK).
 - [ ] **13.6 Verdict.**
   - [ ] **All passed → record `VERIFIED`**, only if every condition holds: stable tag valid and immutable; stable workflow passed; the release was a draft before publication; the draft passed inspection; you published it; the release is visible with its assets and notes; you downloaded the exact published assets; checksums match `SHA256SUMS`; post-publication checks passed; no unresolved mandatory failure.
   - Never call it VERIFIED before this step is completed.
@@ -569,6 +571,8 @@ A failed test, or a failed source/config/build/packaging/checksum/compatibility/
 # PROCEDURES (referenced above)
 
 These are defined once so the phases do not repeat them. The commands are suggested tools; any equivalent method that gives the same evidence is acceptable. Run each on the **exact files downloaded from the release** (draft or published), in an empty working folder.
+
+**Automation:** repeatable checks are also available as scripts in `developers/` (alternative to manual commands, same logic, exits `0` if all OK): `verify_versions.sh` (phase 1.2), `p6_verify_tag.sh` (P6), `p1_checksums.sh` (P1), `p2_appimage.sh` (P2).
 
 ## P1 — Verify checksums (always before launching anything)
 
