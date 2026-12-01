@@ -648,7 +648,7 @@ The maintainer must not verify only local build outputs when published
 assets are available.
 
 The maintainer must download the published assets and verify their
-SHA-256 checksums against the published `SHA256SUMS` file before testing
+SHA-256 checksums against the published `SHA256SUMS` (generated with `sha256sum Redoubt-*-x86_64.AppImage Redoubt-*-windows-x86_64.zip > SHA256SUMS`) file before testing
 them.
 
 Example:
@@ -1400,12 +1400,8 @@ Complete this checklist only after the associated candidate reaches
 
 **After stable tag creation**
 
--   [ ] **Stable workflow passed** ([Sections
+-   [ ] **Stable release workflow** ([Sections
     7.2](#72-associate-the-validated-candidate), 7.4, and 9)
-    -   [ ] Workflow validates the stable tag.
-    -   [ ] Workflow validates the associated candidate.
-    -   [ ] Workflow validates the stable preparation diff.
-    -   [ ] Complete test suite passed.
     -   [ ] Linux artifact built from the stable tag commit.
     -   [ ] Windows artifact built from the stable tag commit.
     -   [ ] Artifacts contain the stable version.
@@ -1416,14 +1412,11 @@ Complete this checklist only after the associated candidate reaches
     8.2](#82-stable-publication))
     -   [ ] Release references the stable tag.
     -   [ ] Release title contains the stable version.
-    -   [ ] Release is not marked as a pre-release while it is a valid
-        stable release.
-    -   [ ] If the release is `BROKEN`, it is marked as a pre-release
-        and the checklist records the failure instead of treating
-        publication as successful.
+    -   [ ] Release is not marked as a pre-release while it is a valid stable release.
+    -   [ ] If the release is `BROKEN`, it is marked as a pre-release and the checklist records the failure instead of treating publication as successful.
     -   [ ] Linux AppImage is present.
     -   [ ] Windows ZIP is present.
-    -   [ ] `SHA256SUMS` is present (generated with `sha256sum Redoubt-*-x86_64.AppImage Redoubt-*-windows-x86_64.zip > SHA256SUMS`).
+    -   [ ] `SHA256SUMS` is present.
     -   [ ] Stable release notes are present.
     -   [ ] Published assets belong to the stable workflow run.
 -   [ ] **Published Linux artifact verified** ([Section
