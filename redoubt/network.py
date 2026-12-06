@@ -52,6 +52,7 @@ SESSION_WINDOW_SECONDS = 10     # sliding time window to calculate max bytes rec
 # Intervals
 PRESENCE_INTERVAL = 15      # seconds between PRESENCE packets to all peers
 ACK_WATCHDOG_INTERVAL = 1   # seconds between scans for new online peers to send "pending" messages (i.e. sent but not received)
+OUTBOX_RETRY_INTERVAL = 30  # seconds between outbox re-flushes for contacts with a live session (safety net: a flush can be skipped, see _flush_outbox_for)
 
 # Adaptive RTO - keeps both ultrafast LAN environments and cross-ocean correctly tuned
 RTO_MIN = 1.0       # floor: avoids pointless retries even on sub-ms LAN RTT
@@ -176,6 +177,7 @@ class NetworkManager:
         # Outbox flushing
         self._flush_locks: dict = {}
         self._flush_locks_guard = threading.Lock()
+        self._outbox_state_lock = threading.RLock()     # serializes clear_chat() with the check+store+encrypt+register step of a flush (never held during network I/O)
 
         # Pending messages
         self.pending_acks: dict = {}
@@ -788,6 +790,15 @@ class NetworkManager:
         t.start()
         return t
 
+    @staticmethod
+    def _safe_callback(callback, *args):
+        """Call a UI callback without letting its exceptions reach the network threads: a UI error (e.g. a closed screen
+        during shutdown) must not kill a reader thread and leave a half-dead session behind"""
+        try:
+            callback(*args)
+        except Exception:
+            logger.exception(f"UI callback {getattr(callback, '__name__', callback)!r} raised, ignored")
+
     def _handle_presence(self, session, packet, reply=True):
         """Handle presence response to inform the peer of our presence by acknowledging its PRESENCE packet"""
 
@@ -799,7 +810,7 @@ class NetworkManager:
 
         # Save presence
         self.peer_presence[fp] = time.time()
-        self.on_status(fp, packet["status"])
+        self._safe_callback(self.on_status, fp, packet["status"])
 
         if packet["status"] == "online":    # if online, send all pending messages
             self._flush_if_online(fp)
@@ -867,6 +878,18 @@ class NetworkManager:
 
 
     ## Contact revocation
+
+    def clear_chat(self, contact_id: str):
+        """
+        Clear the chat of a contact: history AND outbox, and stop every retransmission of its unacknowledged messages.
+        Whatever was never delivered is NOT sent (again). A message already on the wire may still reach the peer once;
+        the peer's ratchet tolerates the gap (skipped keys). Safe to call from any thread, never does network I/O.
+        """
+        with self._outbox_state_lock:
+            self.storage.clear_history(contact_id)    # messages + outbox in one transaction
+            with self.pending_acks_lock:    # no more retransmissions for this contact
+                for mid in [m for m, e in self.pending_acks.items() if e["contact_id"] == contact_id]:
+                    del self.pending_acks[mid]
 
     def drop_contact(self, contact_id: str):
         """
@@ -1014,12 +1037,36 @@ class NetworkManager:
         session.seen_msg_ids.add(msg_id)    # only mark seen once actually decrypted, so a failed attempt can be retried
 
         # Put in UI the recieval
-        self.on_message(session.contact_id, plaintext, packet["timestamp"])
+        self._safe_callback(self.on_message, session.contact_id, plaintext, packet["timestamp"])  # already stored+committed: the ACK below must go out anyway
 
         try:    # send message ACK
             session.send(proto.add_padding(proto.build_message_ack(msg_id, self.identity.fingerprint)))
         except OSError:
             logger.exception("OS error in _handle_incoming_message: session.send(proto.add_padding(proto.build_message_ack(msg_id, self.identity.fingerprint)))")
+
+    def _dispatch_packet(self, session: Session, packet: dict, peer_ip: str) -> bool:
+        """Handle one packet of a session. Returns False when the session must be closed"""
+        if packet["type"] == "MESSAGE": # message, handle with function
+            self._handle_incoming_message(session, packet, peer_ip)
+        elif packet["type"] == "MESSAGE_ACK":   # ack to message, pop from pending and delete from outbox
+            if packet["sender"] != session.peer_fingerprint:    # corrupted or MITM
+                return True
+            self._safe_callback(self.on_statusbar_message, session.contact_id, f"ack:{packet['id']}")
+            with self.pending_acks_lock:
+                entry = self.pending_acks.pop(packet["id"], None)
+            if entry is not None and entry["retries"] == 0:    # Karn: only sample RTT from sends that were never retransmitted (unambiguous timing)
+                session.update_rtt(time.time() - entry["sent_at"])
+            self.storage.delete_outbox(packet["id"])
+            self._safe_callback(self.on_ack, session.contact_id, packet["id"])
+        elif packet["type"] == "CLOSE": # close session
+            if packet["sender"] != session.peer_fingerprint:    # corrupted or MITM
+                return True
+            return False
+        elif packet["type"] == "PRESENCE":  # presence, reply with PRESENCE_ACK
+            self._handle_presence(session, packet, reply=True)
+        elif packet["type"] == "PRESENCE_ACK":  # presence ack, set online
+            self._handle_presence(session, packet, reply=False)
+        return True
 
     def _read_loop(self, session: Session, peer_ip: str):
         """Reading loop for a session"""
@@ -1040,26 +1087,12 @@ class NetworkManager:
                 logger.warning(f"Rate limit exceeded by {session.contact_id[:16]}..., packet type {packet['type']} dropped")
                 continue
 
-            if packet["type"] == "MESSAGE": # message, handle with function
-                self._handle_incoming_message(session, packet, peer_ip)
-            elif packet["type"] == "MESSAGE_ACK":   # ack to message, pop from pending and delete from outbox
-                if packet["sender"] != session.peer_fingerprint:    # corrupted or MITM
-                    continue
-                self.on_statusbar_message(session.contact_id, f"ack:{packet['id']}")
-                with self.pending_acks_lock:
-                    entry = self.pending_acks.pop(packet["id"], None)
-                if entry is not None and entry["retries"] == 0:    # Karn: only sample RTT from sends that were never retransmitted (unambiguous timing)
-                    session.update_rtt(time.time() - entry["sent_at"])
-                self.storage.delete_outbox(packet["id"])
-                self.on_ack(session.contact_id, packet["id"])
-            elif packet["type"] == "CLOSE": # close session
-                if packet["sender"] != session.peer_fingerprint:    # corrupted or MITM
-                    continue
+            try:
+                if not self._dispatch_packet(session, packet, peer_ip):
+                    break
+            except Exception:   # never let the reader thread die silently: leave the loop so the cleanup below always runs
+                logger.exception(f"Unexpected error handling a {packet.get('type')} packet from {session.contact_id[:16]}..., closing session")
                 break
-            elif packet["type"] == "PRESENCE":  # presence, reply with PRESENCE_ACK
-                self._handle_presence(session, packet, reply=True)
-            elif packet["type"] == "PRESENCE_ACK":  # presence ack, set online
-                self._handle_presence(session, packet, reply=False)
 
         # If session isn't alive, end all sessions with peer and set peer as offline
         session.alive = False
@@ -1067,7 +1100,7 @@ class NetworkManager:
         with self.sessions_lock:
             if self.sessions.get(session.contact_id) is session:
                 del self.sessions[session.contact_id]
-        self.on_status(session.contact_id, "offline")
+        self._safe_callback(self.on_status, session.contact_id, "offline")
 
         try:
             session.sock.close()
@@ -1102,7 +1135,8 @@ class NetworkManager:
         lock = self._get_flush_lock(contact_id)
         acquired = lock.acquire(timeout=(ONION_CONNECT_TIMEOUT if cv.is_onion_contact_id(contact_id) else CONNECT_TIMEOUT) + 10)
         if not acquired:
-            self.on_statusbar_message(contact_id, "Failed to flush outbox, lock is too busy. The worker will retry later")
+            logger.warning(f"Flush lock timeout for {contact_id[:16]}...: another flush is still running, the outbox is retried automatically")
+            self.on_statusbar_message(contact_id, "Failed to flush outbox, lock is too busy: messages stay queued and are retried automatically")
             return
         try:
             self._flush_outbox_for_locked(contact_id)
@@ -1140,28 +1174,31 @@ class NetworkManager:
                 self.storage.delete_outbox(msg_id)
                 continue
 
-            timestamp = proto.now_ms()
-            try:    # persist BEFORE the irreversible steps (ratchet advance + socket write): a DB error leaves everything untouched and retryable
-                self.storage.store_message(msg_id, contact_id, "out", timestamp, text)
-            except Exception as e:
-                logger.exception(f"Cannot store outgoing message {msg_id}: {e}")
-                self.on_statusbar_message(contact_id, f"Cannot store message, will retry: {e}")
-                break
+            with self._outbox_state_lock:   # atomic w.r.t. clear_chat(): either it ran before (message gone, skipped) or it runs after (and discards what is registered here)
+                if not self.storage.outbox_has(msg_id):     # cleared (or acknowledged) after the outbox was listed: never store/send it
+                    continue
 
-            # Get send key
-            try:
-                mk, header = session.next_send_key()
-            except ratchet_mod.RatchetError:    # session destroyed under us (peer closed / shutdown): message stays in the outbox
-                session.alive = False
-                break
-            # Construct packet
-            partial = {"type": "MESSAGE", "id": msg_id, "sender": self.identity.fingerprint, "timestamp": timestamp,
-                       "chain_index": header.n, "dh": proto.b64(header.dh), "pn": header.pn}
-            aad = proto.message_aad(partial)
-            nonce, ct = crypto.encrypt_message(mk, text, aad)
-            packet = proto.build_message(msg_id, self.identity.fingerprint, timestamp, nonce, ct, header.n, header.dh, header.pn)
-            packet = proto.add_padding(packet)
-            try:    # try to send packet
+                timestamp = proto.now_ms()
+                try:    # persist BEFORE the irreversible steps (ratchet advance + socket write): a DB error leaves everything untouched and retryable
+                    self.storage.store_message(msg_id, contact_id, "out", timestamp, text)
+                except Exception as e:
+                    logger.exception(f"Cannot store outgoing message {msg_id}: {e}")
+                    self.on_statusbar_message(contact_id, f"Cannot store message, will retry: {e}")
+                    break
+
+                # Get send key
+                try:
+                    mk, header = session.next_send_key()
+                except ratchet_mod.RatchetError:    # session destroyed under us (peer closed / shutdown): message stays in the outbox
+                    session.alive = False
+                    break
+                # Construct packet
+                partial = {"type": "MESSAGE", "id": msg_id, "sender": self.identity.fingerprint, "timestamp": timestamp,
+                           "chain_index": header.n, "dh": proto.b64(header.dh), "pn": header.pn}
+                aad = proto.message_aad(partial)
+                nonce, ct = crypto.encrypt_message(mk, text, aad)
+                packet = proto.build_message(msg_id, self.identity.fingerprint, timestamp, nonce, ct, header.n, header.dh, header.pn)
+                packet = proto.add_padding(packet)
                 session.sent_msg_ids.add(msg_id)    # set before send so no concurrent flush can encrypt it again
                 with self.pending_acks_lock:    # register BEFORE send(): an ACK that wins the race must find its entry (no orphan, no needless retransmission)
                     self.pending_acks[msg_id] = {
@@ -1171,6 +1208,7 @@ class NetworkManager:
                         "session": session,
                         "retries": 0,
                     }
+            try:    # try to send packet (outside the lock: socket I/O can block)
                 session.send(packet)
             except OSError as e:
                 with self.pending_acks_lock:    # not sent after all: nothing to wait an ACK for
@@ -1191,17 +1229,17 @@ class NetworkManager:
             self.pending_acks.pop(msg_id, None)
         self.on_statusbar_message(contact_id, "connection lost waiting for message ack: message back in pending_acks")
 
-    def _ack_watchdog_loop(self):
-        """Loop for message ack watchdog. Uses each session's adaptive RTO"""
-        while not self._stop.is_set():  # if not stopped
-            now = time.time()
-            with self.pending_acks_lock:    # define "due" packets as ones without acks sent more than this session's backed-off RTO ago
-                due = [
-                    (mid, dict(entry)) for mid, entry in self.pending_acks.items()
-                    if now - entry["sent_at"] >= entry["session"].current_rto() * (2 ** min(entry["retries"], RTO_BACKOFF_CAP))
-                ]
+    def _ack_watchdog_tick(self):
+        """One scan of pending_acks: resend every message whose ACK is overdue"""
+        now = time.time()
+        with self.pending_acks_lock:    # define "due" packets as ones without acks sent more than this session's backed-off RTO ago
+            due = [
+                (mid, dict(entry)) for mid, entry in self.pending_acks.items()
+                if now - entry["sent_at"] >= entry["session"].current_rto() * (2 ** min(entry["retries"], RTO_BACKOFF_CAP))
+            ]
 
-            for mid, entry in due:  # for every message to send again
+        for mid, entry in due:  # for every message to send again
+            try:    # one bad entry must not starve the others
                 session = entry["session"]
                 if not session.alive:   # session dies
                     self._requeue_unacked(mid, entry["contact_id"])
@@ -1212,12 +1250,35 @@ class NetworkManager:
                         if mid in self.pending_acks:    # edit last sent timestamp and retries
                             self.pending_acks[mid]["sent_at"] = time.time()
                             self.pending_acks[mid]["retries"] += 1
-                    self.on_statusbar_message(entry["contact_id"], f"message not confirmed (rto={session.current_rto():.2f}s), re-sent (try {entry['retries'] + 1})")
+                    self._safe_callback(self.on_statusbar_message, entry["contact_id"], f"message not confirmed (rto={session.current_rto():.2f}s), re-sent (try {entry['retries'] + 1})")
                 except OSError as e:
                     logger.warning(f"OS Error: retry for message {mid} failed: {e}")
                     session.alive = False
                     self._requeue_unacked(mid, entry["contact_id"])
+            except Exception:
+                logger.exception(f"ACK watchdog: unexpected error retrying message {mid}, will try again")
 
+    def _retry_outbox_for_live_sessions(self):
+        """Safety net: re-flush the outbox of every contact with a live session. A flush can be skipped (lock timeout) or
+        miss a message enqueued after it listed the outbox, and nothing else would trigger one until the next presence"""
+        with self.sessions_lock:
+            live = [cid for cid, s in self.sessions.items() if s.alive]
+        for cid in live:
+            if self._get_flush_lock(cid).locked():  # a flush is already running for this contact
+                continue
+            self._flush_if_online(cid)
+
+    def _ack_watchdog_loop(self):
+        """Loop for message ack watchdog. Uses each session's adaptive RTO. Never exits on an error: if it died, retransmissions would stop for good"""
+        next_outbox_retry = time.time() + OUTBOX_RETRY_INTERVAL
+        while not self._stop.is_set():  # if not stopped
+            try:
+                self._ack_watchdog_tick()
+                if time.time() >= next_outbox_retry:
+                    next_outbox_retry = time.time() + OUTBOX_RETRY_INTERVAL
+                    self._retry_outbox_for_live_sessions()
+            except Exception:
+                logger.exception("ACK watchdog iteration failed, continuing")
             time.sleep(ACK_WATCHDOG_INTERVAL)   # wait before re-scanning
 
     def start_ack_watchdog(self):

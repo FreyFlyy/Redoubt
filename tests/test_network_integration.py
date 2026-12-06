@@ -957,3 +957,172 @@ def test_presence_roundtrip_sets_peer_online_on_both_sides(peers):
     a.net.broadcast_presence("online", wait=3)
     assert wait_for(lambda: (a.fp, "online") in b.status and (b.fp, "online") in a.status, 5)
     assert a.fp in b.net.peer_presence
+
+
+## Thread robustness / outbox safety net
+
+def test_ui_callback_exception_keeps_session_alive_and_still_acks(peers):
+    """A UI callback that raises (e.g. closed screen) must not kill the reader thread nor skip the ACK."""
+    a, b = peers
+    sa, sb = connect(a, b)
+
+    def boom(*args):
+        raise RuntimeError("UI is gone")
+
+    b.net.on_message = boom
+    a.net.on_ack = boom
+    mid = a.net.send_text(b.fp, "hello")
+    assert wait_for(lambda: b.storage.message_exists(mid)), "message not stored"
+    assert wait_for(lambda: not a.storage.has_pending(b.fp)), "ACK was skipped because the UI callback raised"
+    assert sa.alive and sb.alive
+    assert b.net.sessions[a.fp] is sb and a.net.sessions[b.fp] is sa
+
+
+def test_unexpected_error_in_packet_handling_runs_session_cleanup(peers, monkeypatch):
+    """Any unexpected exception while handling a packet must end the loop through the normal cleanup (no zombie session)."""
+    a, b = peers
+    sa, sb = connect(a, b)
+
+    def broken(session, packet, peer_ip):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(b.net, "_dispatch_packet", broken)
+    a.net.send_text(b.fp, "trigger")
+    assert wait_for(lambda: a.fp not in b.net.sessions), "zombie session left in sessions"
+    assert not sb.alive
+    assert sb.ratchet._destroyed                                # key material released by the cleanup
+    assert (a.fp, "offline") in b.status
+    assert a.storage.has_pending(b.fp)                          # not acked: the message stays queued, nothing is lost
+
+
+def test_ack_watchdog_survives_an_exception_and_keeps_retransmitting(peers, fast_retransmit):
+    a, b = peers
+    sa, sb = connect(a, b)
+    original = a.net._ack_watchdog_tick
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) <= 2:
+            raise RuntimeError("watchdog hiccup")
+        return original()
+
+    a.net._ack_watchdog_tick = flaky
+    a.net.start_ack_watchdog()
+    m1 = proto.new_message_id()
+    lose_first_transmission(sa, [m1])
+    a.net.send_text(b.fp, "needs-retransmit", msg_id=m1)
+    assert wait_for(lambda: "needs-retransmit" in b.texts(), 10), "watchdog died after the exception"
+    assert len(calls) > 2
+    assert wait_for(lambda: not a.storage.has_pending(b.fp))
+
+
+def test_outbox_is_retried_periodically_on_a_live_session(peers, fast_retransmit, monkeypatch):
+    """A message left in the outbox without any flush (lock timeout / enqueue race) is delivered by the safety net."""
+    monkeypatch.setattr(network, "OUTBOX_RETRY_INTERVAL", 0.3)
+    a, b = peers
+    connect(a, b)
+    mid = proto.new_message_id()
+    a.storage.enqueue_outbox(mid, b.fp, "stuck")                # no send_text(): nobody triggers a flush
+    time.sleep(0.5)
+    assert "stuck" not in b.texts()                             # watchdog not started yet: nothing happens
+    a.net.start_ack_watchdog()
+    assert wait_for(lambda: "stuck" in b.texts(), 10), "outbox never retried"
+    assert wait_for(lambda: mid in a.acked)
+    assert b.texts().count("stuck") == 1                        # no duplicate
+
+
+def test_outbox_retry_skips_contacts_without_live_session(peers, monkeypatch):
+    a, b = peers
+    flushed = []
+    monkeypatch.setattr(a.net, "_flush_if_online", flushed.append)
+    a.storage.enqueue_outbox(proto.new_message_id(), b.fp, "offline-peer")
+    a.net._retry_outbox_for_live_sessions()
+    assert flushed == []                                        # periodic retry never dials by itself
+    connect(a, b)
+    flushed.clear()                                             # the handshake itself also flushes
+    a.net._retry_outbox_for_live_sessions()
+    assert flushed == [b.fp]
+
+
+def test_flush_lock_timeout_is_logged_and_keeps_the_message_queued(peers, monkeypatch):
+    a, b = peers
+    monkeypatch.setattr(network, "CONNECT_TIMEOUT", -9.9)       # lock wait = CONNECT_TIMEOUT + 10 = 0.1 s
+    warnings = []
+    monkeypatch.setattr(network.logger, "warning", lambda msg, *args, **kw: warnings.append(msg))
+    a.storage.enqueue_outbox(proto.new_message_id(), b.fp, "waiting")
+    lock = a.net._get_flush_lock(b.fp)
+    with lock:
+        a.net._flush_outbox_for(b.fp)
+    assert any("Flush lock timeout" in w for w in warnings)
+    assert any("retried automatically" in m for _, m in a.statusbar)
+    assert a.storage.has_pending(b.fp)
+
+
+## ---------------------------------------------------------------- clear chat (Ctrl+L) also discards the outbox
+
+def test_clear_chat_discards_unacked_messages_and_stops_their_retransmission(peers, fast_retransmit):
+    a, b = peers
+    a.net.start_ack_watchdog()
+    sa, sb = connect(a, b)
+    m1 = proto.new_message_id()
+    lose_first_transmission(sa, [m1])                           # sent on the wire but lost: no ACK will come
+    a.net.send_text(b.fp, "lost-then-cleared", msg_id=m1)
+    assert wait_for(lambda: m1 in a.net.pending_acks)
+    a.net.clear_chat(b.fp)
+    assert not a.storage.has_pending(b.fp) and a.storage.get_history(b.fp) == []
+    assert not any(e["contact_id"] == b.fp for e in a.net.pending_acks.values())
+    time.sleep(1.5)                                             # several RTO periods: a retransmission would show up here
+    assert "lost-then-cleared" not in b.texts()
+    assert not a.storage.has_pending(b.fp)
+    assert sa.alive and sb.alive
+    send_and_wait(a, b, "chat works after clear")               # a gap in b's chain is tolerated through the skipped keys
+    send_and_wait(b, a, "and in the other direction")
+
+
+def test_clear_chat_discards_messages_queued_for_an_unreachable_peer(peers):
+    a, b = peers
+    a.storage.delete_contact(b.fp)
+    port = free_port()                                          # nothing listens here
+    a.storage.add_contact(b.fp, b.name, "127.0.0.1", port, proto.b64(b.ident.public_key_raw))
+    a.net.send_text(b.fp, "queued-1")
+    a.net.send_text(b.fp, "queued-2")
+    assert wait_for(lambda: len(a.storage.pending_for(b.fp)) == 2)
+    a.net.clear_chat(b.fp)
+    assert not a.storage.has_pending(b.fp)
+    a.storage.delete_contact(b.fp)                              # peer becomes reachable again
+    a.add_contact(b)
+    connect(a, b)
+    send_and_wait(a, b, "fresh")
+    assert b.texts() == ["fresh"]                               # the cleared messages never arrive
+
+
+def test_flush_skips_a_message_cleared_after_the_outbox_was_listed(peers, monkeypatch):
+    """Race: the flush already holds its snapshot of the outbox when the chat is cleared."""
+    a, b = peers
+    connect(a, b)
+    mid = proto.new_message_id()
+    a.storage.enqueue_outbox(mid, b.fp, "cleared-in-the-race")
+    original = a.storage.pending_for
+
+    def snapshot_then_clear(contact_id):
+        snapshot = original(contact_id)
+        a.net.clear_chat(contact_id)                            # the user presses Ctrl+L right now
+        return snapshot
+
+    monkeypatch.setattr(a.storage, "pending_for", snapshot_then_clear)
+    a.net._flush_outbox_for(b.fp)
+    time.sleep(0.5)
+    assert "cleared-in-the-race" not in b.texts()
+    assert a.storage.get_history(b.fp) == []                    # not re-inserted into the history either
+    assert mid not in a.net.pending_acks and not a.storage.has_pending(b.fp)
+
+
+def test_clear_chat_only_affects_the_given_contact(peers):
+    a, b = peers
+    other = "9" * 64
+    a.storage.add_contact(other, "Other", "127.0.0.1", free_port(), proto.b64(b.ident.public_key_raw))
+    a.storage.enqueue_outbox("keep-me", other, "other contact queue")
+    a.storage.enqueue_outbox("drop-me", b.fp, "this chat")
+    a.net.clear_chat(b.fp)
+    assert a.storage.outbox_has("keep-me") and not a.storage.outbox_has("drop-me")

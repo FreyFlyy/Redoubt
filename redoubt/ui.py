@@ -44,24 +44,31 @@ def load_settings() -> dict:
     """Load saved settings"""
     try:
         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError):
+            data = json.load(f)
+    except (OSError, ValueError):   # unreadable, invalid JSON or invalid UTF-8 (JSONDecodeError and UnicodeDecodeError are ValueErrors)
         return {}
+    return data if isinstance(data, dict) else {}   # a valid JSON that is not an object (list, string...) is not a settings file
 
 
 def save_settings(data: dict):
-    """Save current settings"""
+    """Save current settings (atomic: a failure never leaves a truncated settings.json)"""
+    tmp_file = SETTINGS_FILE + ".tmp"
     try:
         os.makedirs(os.path.dirname(SETTINGS_FILE), mode=0o700, exist_ok=True)
-        fd = os.open(SETTINGS_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # 0o600 from the first byte (no umask window)
+        fd = os.open(tmp_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # 0o600 from the first byte (no umask window)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f)
         try:
-            os.chmod(SETTINGS_FILE, 0o600)  # also tightens a file created by an older version
+            os.chmod(tmp_file, 0o600)  # also tightens a leftover temp file created by an older run
         except OSError:
             pass    # best-effort on Windows, where chmod has limited effect
-    except OSError:
+        os.replace(tmp_file, SETTINGS_FILE)     # atomic rename: readers see the old or the new file, never a partial one
+    except (OSError, TypeError, ValueError):    # TypeError/ValueError: data is not JSON-serializable
         logger.exception(f"Cannot save current settings ({SETTINGS_FILE})")
+        try:
+            os.remove(tmp_file)
+        except OSError:
+            pass
 
 
 ## Contact item class
@@ -219,7 +226,7 @@ class ConfirmClearScreen(ModalScreen):
     def compose(self) -> ComposeResult:
         """Compose the popup"""
         with Vertical(id="dialog"):
-            yield Label("[b]Warning![/]\n\nDo you really want to clear all chat history for this contact?")
+            yield Label("[b]Warning![/]\n\nDo you really want to clear all chat history for this contact?\n\nMessages not yet delivered will be discarded and will not be sent.")
             with Horizontal(id="buttons_row"):
                 # avoid highlighting the "dangerous" button
                 yield Button("Yes", id="yes", classes="neutral")
@@ -1371,8 +1378,16 @@ class RedoubtApp(App):
         if not confirmed:
             return
 
-        # Clear all messages
-        self.storage.clear_history(self.current_contact)
+        # Clear all messages AND the outbox (messages never acknowledged will not be sent), stop their retransmissions
+        clear = getattr(self.network, "clear_chat", None)
+        if callable(clear):
+            try:
+                clear(self.current_contact)
+            except Exception:
+                logger.exception("network.clear_chat failed, clearing storage only")
+                self.storage.clear_history(self.current_contact)
+        else:
+            self.storage.clear_history(self.current_contact)
 
         # Clear UI
         item = self._items.get(self.current_contact)

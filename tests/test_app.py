@@ -265,6 +265,91 @@ def test_settings_file_and_directory_are_private(monkeypatch, tmp_path):
     assert ui.load_settings() == {"a": 1}
 
 
+def _clear_chat_app(ident, store, monkeypatch, network):
+    app = ui.RedoubtApp(ident, store, network)
+    monkeypatch.setattr(app, "render_history", lambda fp: None)     # no mounted widgets in this unit test
+    store.add_contact("1" * 64, "Bob", "10.0.0.7", 60717, "k")
+    store.store_message("m1", "1" * 64, "out", 1, "sent, never acked")
+    store.enqueue_outbox("m1", "1" * 64, "sent, never acked")
+    app.current_contact = "1" * 64
+    return app
+
+
+def test_clear_chat_goes_through_the_network_manager(ident, store, monkeypatch):
+    calls = []
+
+    class Net(_FakeNetwork):
+        def clear_chat(self, cid):
+            calls.append(cid)
+            store.clear_history(cid)
+
+    app = _clear_chat_app(ident, store, monkeypatch, Net())
+    app.clear_chat_confirmed(True)
+    assert calls == ["1" * 64]
+    assert store.get_history("1" * 64) == [] and not store.has_pending("1" * 64)
+
+
+def test_clear_chat_not_confirmed_changes_nothing(ident, store, monkeypatch):
+    app = _clear_chat_app(ident, store, monkeypatch, _FakeNetwork())
+    app.clear_chat_confirmed(False)
+    assert store.has_pending("1" * 64) and store.get_history("1" * 64)
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_clear_chat_falls_back_to_storage_when_network_cannot_clear(ident, store, monkeypatch, broken):
+    class Net(_FakeNetwork):
+        def clear_chat(self, cid):
+            raise RuntimeError("boom")
+
+    app = _clear_chat_app(ident, store, monkeypatch, Net() if broken else _FakeNetwork())
+    app.clear_chat_confirmed(True)
+    assert store.get_history("1" * 64) == [] and not store.has_pending("1" * 64)     # outbox cleared in any case
+
+
+@pytest.mark.parametrize("content", [b"[1, 2]", b'"text"', b"42", b"null", b"true", b"\xff\xfe not utf-8"])
+def test_load_settings_ignores_content_that_is_not_a_json_object(monkeypatch, tmp_path, content):
+    settings = tmp_path / "settings.json"
+    settings.write_bytes(content)
+    monkeypatch.setattr(ui, "SETTINGS_FILE", str(settings))
+    assert ui.load_settings() == {}
+    assert ui.load_settings().get(ui.SETTING_USE_TOR) is not True   # callers can always .get()
+
+
+def test_save_settings_failure_keeps_the_previous_file_intact(monkeypatch, tmp_path):
+    settings = tmp_path / "settings.json"
+    monkeypatch.setattr(ui, "SETTINGS_FILE", str(settings))
+    ui.save_settings({"theme": "nord", ui.SETTING_USE_TOR: True})
+    ui.save_settings({"theme": "python", "bad": object()})      # json.dump fails halfway: used to leave a truncated file
+    assert ui.load_settings() == {"theme": "nord", ui.SETTING_USE_TOR: True}
+    assert os.listdir(tmp_path) == ["settings.json"]            # no temp file left behind
+
+
+def test_save_settings_replace_failure_keeps_the_previous_file_and_cleans_up(monkeypatch, tmp_path):
+    settings = tmp_path / "settings.json"
+    monkeypatch.setattr(ui, "SETTINGS_FILE", str(settings))
+    ui.save_settings({"a": 1})
+
+    def broken_replace(src, dst):
+        raise OSError("disk error")
+
+    monkeypatch.setattr(ui.os, "replace", broken_replace)
+    ui.save_settings({"a": 2})
+    assert ui.load_settings() == {"a": 1}
+    assert os.listdir(tmp_path) == ["settings.json"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+def test_save_settings_tightens_a_leftover_temp_file_and_result_is_private(monkeypatch, tmp_path):
+    settings = tmp_path / "settings.json"
+    monkeypatch.setattr(ui, "SETTINGS_FILE", str(settings))
+    leftover = tmp_path / "settings.json.tmp"
+    leftover.write_text("stale")
+    os.chmod(leftover, 0o644)
+    ui.save_settings({"a": 1})
+    assert stat.S_IMODE(os.stat(settings).st_mode) == 0o600
+    assert not leftover.exists()
+
+
 @pytest.mark.parametrize("preview,unread", [("", 0), ("hi", 0), ("hi", 2)])
 def test_contact_name_is_not_interpreted_as_rich_markup(monkeypatch, preview, unread):
     monkeypatch.setattr(ui.ContactItem, "app", types.SimpleNamespace(current_theme=types.SimpleNamespace(success="green")), raising=False)

@@ -193,6 +193,15 @@ Ratchet state is not persistently maintained across separate TCP sessions.
 
 Unconfirmed outbox messages are re-encrypted using the new session ratchet after reconnection. Within an established session, retransmissions reuse the already-encrypted packet rather than consuming additional ratchet steps.
 
+**Delivery guarantee and failure handling (`network.py`)**
+
+- A message is removed from the outbox only when its `MESSAGE_ACK` arrives (or the user deletes it before that). Retransmission on a live session has **no retry limit by design**: only the backoff grows (capped by `RTO_BACKOFF_CAP`), so a silent but connected peer is retried until the session ends, after which the message is re-encrypted on the next session.
+- Outbox safety net: every `OUTBOX_RETRY_INTERVAL` the ACK watchdog re-flushes the outbox of each contact with a live session (never dials by itself). It covers a flush skipped because the per-contact flush lock timed out, or a message enqueued after a running flush had already listed the outbox. Already-sent messages are skipped, so it does not duplicate.
+- A UI callback (`on_message`, `on_ack`, `on_status`, retransmission status) that raises is logged and ignored: it does not stop the reader thread and does not prevent the `MESSAGE_ACK` of an already stored message.
+- Any other unexpected exception while handling a packet closes that session through the normal cleanup (ratchet destroyed, session removed, contact reported offline). The queued messages stay in the outbox.
+- The ACK watchdog never exits on an error: an exception is logged and the next scan runs.
+- **Clear chat (`Ctrl+L`)** is the only user action that discards undelivered messages. `NetworkManager.clear_chat()` deletes the contact's history **and its whole outbox** in one transaction and drops its `pending_acks`, so nothing sent-but-never-acknowledged or still queued is sent (or retransmitted) afterwards. The contact is kept. It is serialized with the store/encrypt/register step of a flush by `_outbox_state_lock` (held only for database and CPU work, never during socket I/O), and a flush re-checks that each message is still in the outbox before storing or sending it, so a flush that listed the outbox just before the clear cannot resurrect a message. Limits: a message already on the wire when the chat is cleared may still reach the peer once (it is neither retransmitted nor stored locally); if the peer never received a message that had already been encrypted, its ratchet sees a gap in the chain, which the skipped-key mechanism tolerates (`MAX_CHAIN_SKIP`).
+
 The ratchet protects message traffic, not historical messages stored in the local database. Database confidentiality continues to depend on the vault key.
 
 A compromise of the complete live ratchet state can expose the current communication window until fresh DH material is introduced.
@@ -261,12 +270,16 @@ Everything here is inert unless *Use Tor/Onion network* is on (`settings.json`, 
 | `CONNECT_TIMEOUT` | 10s | Outbound TCP connection timeout |
 | `HANDSHAKE_TIMEOUT` / `WIRE_KEY_EXCHANGE_TIMEOUT` | 10s | Timeout to complete the handshake and ephemeral key exchange |
 | `PRESENCE_INTERVAL` | 15s | Cadence of online/offline presence broadcast to every contact |
+| `ACK_WATCHDOG_INTERVAL` | 1s | Cadence of the scan for overdue `MESSAGE_ACK`s |
+| `OUTBOX_RETRY_INTERVAL` | 30s | Cadence of the outbox re-flush for contacts with a live session |
 | `CONN_MAX_PER_IP` / `CONN_WINDOW_SECONDS` | 5 / 10s | Limit on inbound connections per source IP |
 | `MAX_GLOBAL_SESSIONS` | 200 | Global cap on concurrently active sessions |
 | `SESSION_MAX_BYTES_PER_WINDOW` / `SESSION_WINDOW_SECONDS` | 1 MB / 10s | Byte budget per established session |
 | `RTO_MIN` / `RTO_MAX` / `INITIAL_RTO` / `RTO_BACKOFF_CAP` | 1s / 60s / 5s / 6 | Bounds of the adaptive retransmission timeout |
 | `MAX_CHAIN_SKIP` | 200 | Maximum tolerated ratchet gap before closing the session |
 | `MAX_SKIPPED_KEYS` | 1000 | Global skipped-message-key storage limit |
+
+**Settings file.** `~/.redoubt/settings.json` is written atomically (temp file created with mode `0600`, then renamed over the old one), so a failed write leaves the previous file intact. Content that is not a JSON object (or not valid UTF-8/JSON) is treated as empty settings.
 
 ---
 

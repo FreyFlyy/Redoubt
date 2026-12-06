@@ -104,6 +104,21 @@ def test_clear_history_keeps_contact(db):
     assert db.get_contact(FP1) is not None
 
 
+def test_clear_history_also_empties_the_outbox_of_that_contact_only(db):
+    db.add_contact(FP1, "Bob", "1.1.1.1", 1, "k")
+    db.add_contact(FP2, "Eve", "2.2.2.2", 2, "k")
+    db.store_message("m1", FP1, "out", 1, "sent, never acked")
+    db.enqueue_outbox("m1", FP1, "sent, never acked")
+    db.enqueue_outbox("m2", FP1, "never sent")
+    db.enqueue_outbox("m3", FP2, "other contact")
+    db.clear_history(FP1)
+    assert db.get_history(FP1) == []
+    assert not db.has_pending(FP1) and db.pending_for(FP1) == []
+    assert not db.outbox_has("m1") and not db.outbox_has("m2")
+    assert db.outbox_has("m3") and db.has_pending(FP2)           # other contacts untouched
+    assert db.get_contact(FP1) is not None
+
+
 def test_reopen_with_same_key_and_reject_wrong_key(tmp_path, vault_key):
     path = str(tmp_path / "t.db")
     s = st.Storage(vault_key, path)

@@ -312,9 +312,11 @@ class Storage:
         return out
 
     def clear_history(self, contact_fingerprint):
-        """Clear message history for a specific contact"""
+        """Clear message history AND outbox of a specific contact (one transaction): messages sent but never
+        acknowledged are discarded too, so they will not be sent (again). The contact itself is kept"""
         with self._lock:
             self.conn.execute("DELETE FROM messages WHERE contact_fingerprint = ?", (contact_fingerprint,))
+            self.conn.execute("DELETE FROM outbox WHERE contact_fingerprint = ?", (contact_fingerprint,))
             self.conn.commit()
 
 
@@ -350,6 +352,12 @@ class Storage:
         with self._lock:
             self.conn.execute("DELETE FROM outbox WHERE id = ?", (msg_id,))
             self.conn.commit()
+
+    def outbox_has(self, msg_id) -> bool:
+        """True if the message is still in the outbox (not acknowledged and not discarded)"""
+        with self._lock:
+            cur = self.conn.execute("SELECT 1 FROM outbox WHERE id = ? LIMIT 1", (msg_id,))
+            return cur.fetchone() is not None
 
     def bump_attempts(self, msg_id):
         """Increase retransmission attempts by one for a specific message"""
