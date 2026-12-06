@@ -79,7 +79,7 @@ class Peer:
     def close(self):
         self.net.stop()
         try:
-            self.storage.conn.close()
+            self.storage.close()
         except Exception:
             pass
 

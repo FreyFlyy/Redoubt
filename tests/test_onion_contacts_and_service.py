@@ -17,7 +17,7 @@ def ident(vault_key):
 def store(tmp_path, vault_key):
     s = st.Storage(vault_key, str(tmp_path / "o.db"))
     yield s
-    s.conn.close()
+    s.close()
 
 
 def card():
@@ -112,9 +112,9 @@ def test_secrets_roundtrip_are_encrypted_and_bound_to_their_name(store):
 
 def test_secrets_survive_reopening_the_database(tmp_path, vault_key):
     path = str(tmp_path / "r.db")
-    a = st.Storage(vault_key, path); a.set_secret("s", b"v"); a.conn.close()
+    a = st.Storage(vault_key, path); a.set_secret("s", b"v"); a.close()
     b = st.Storage(vault_key, path)
-    assert b.get_secret("s") == b"v"; b.conn.close()
+    assert b.get_secret("s") == b"v"; b.close()
 
 
 ## ---------------------------------------------------------------- CLI

@@ -28,7 +28,7 @@ def ident(vault_key):
 def store(tmp_path, vault_key):
     s = st.Storage(vault_key, str(tmp_path / "cli.db"))
     yield s
-    s.conn.close()
+    s.close()
 
 
 def port_is_free(port):

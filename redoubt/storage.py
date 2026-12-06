@@ -166,6 +166,17 @@ class Storage:
             )
             self.conn.commit()
 
+    def close(self):
+        """Close the database connection. ALWAYS use this instead of `storage.conn.close()`: the connection is shared by
+        several threads (check_same_thread=False) and closing it while another thread is inside a query crashes the
+        interpreter (segmentation fault in SQLCipher). Taking the same lock as every query serializes the two: a query
+        that starts afterwards fails with a normal sqlite error instead. Idempotent"""
+        with self._lock:
+            try:
+                self.conn.close()
+            except Exception:
+                logger.exception("Error closing the database")
+
     def delete_contact(self, fingerprint):
         """Remove contact by passing its Fingerprint"""
         with self._lock:

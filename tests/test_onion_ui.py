@@ -52,7 +52,7 @@ def env(tmp_path, vault_key):
     ident = idmod.Identity(crypto.generate_x25519_keypair(), vault_key)
     store = st.Storage(vault_key, str(tmp_path / "ui.db"))
     yield ident, store
-    store.conn.close(); ident.wipe()
+    store.close(); ident.wipe()
 
 
 def run(coro):

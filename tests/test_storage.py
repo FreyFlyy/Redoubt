@@ -19,7 +19,7 @@ SECRET_IP = "203.0.113.77"
 def db(tmp_path, vault_key):
     s = st.Storage(vault_key, str(tmp_path / "t.db"))
     yield s
-    s.conn.close()
+    s.close()
 
 
 def test_contact_crud(db):
@@ -119,14 +119,56 @@ def test_clear_history_also_empties_the_outbox_of_that_contact_only(db):
     assert db.get_contact(FP1) is not None
 
 
+def test_close_is_idempotent_and_later_queries_fail_cleanly(tmp_path, vault_key):
+    s = st.Storage(vault_key, str(tmp_path / "c.db"))
+    s.close()
+    s.close()                                                    # second close: no error
+    with pytest.raises(sqlcipher.ProgrammingError):              # a normal exception, not a crash
+        s.get_onion_contacts()
+
+
+_CLOSE_RACE_SCRIPT = """
+import os, sys, tempfile, threading
+sys.path.insert(0, {root!r})
+from redoubt import storage as st
+d = tempfile.mkdtemp()
+for i in range(150):
+    s = st.Storage(bytes(range(32)), os.path.join(d, "t%d.db" % i))
+    stop = threading.Event()
+    def worker():
+        while not stop.is_set():
+            try:
+                s.get_onion_contacts()
+            except Exception:
+                return
+    ts = [threading.Thread(target=worker, daemon=True) for _ in range(4)]
+    [t.start() for t in ts]
+    s.close()
+    stop.set()
+    [t.join() for t in ts]
+print("ok")
+"""
+
+
+def test_close_while_other_threads_query_does_not_crash_the_interpreter():
+    """Regression: `conn.close()` without the storage lock while a thread was inside a query segfaulted SQLCipher
+    (seen as a random crash of the test suite when a handshake thread outlived its test). Runs in a subprocess because
+    a failure here is a segmentation fault, which would kill pytest itself."""
+    import subprocess
+    import sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    r = subprocess.run([sys.executable, "-c", _CLOSE_RACE_SCRIPT.format(root=root)], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.strip() == "ok", f"rc={r.returncode}\n{r.stderr[-800:]}"
+
+
 def test_reopen_with_same_key_and_reject_wrong_key(tmp_path, vault_key):
     path = str(tmp_path / "t.db")
     s = st.Storage(vault_key, path)
     s.add_contact(FP1, "Bob", "1.1.1.1", 1, "k")
-    s.conn.close()
+    s.close()
     s2 = st.Storage(vault_key, path)
     assert s2.get_contact(FP1)[1] == "Bob"
-    s2.conn.close()
+    s2.close()
     with pytest.raises(ValueError):
         st.Storage(os.urandom(32), path)
 
@@ -142,7 +184,7 @@ def test_no_plaintext_on_disk(tmp_path, vault_key):
     for f in glob.glob(path + "*"):  # db + wal + shm
         with open(f, "rb") as fh:
             blobs += fh.read()
-    s.conn.close()
+    s.close()
     assert b"SQLite format 3" not in blobs[:16]
     assert SECRET_NAME.encode() not in blobs
     assert SECRET_TEXT.encode() not in blobs

@@ -26,6 +26,10 @@
 - `save_settings` truncated `settings.json` before writing, so a failed write (e.g. disk full) left a corrupted file that was then read as empty settings. It no longer touches the old file until the new one is complete.
 - `load_settings` returned any valid JSON, so a `settings.json` containing a list, string or number crashed the Settings screen with `AttributeError`. A file that is not a JSON object, or is not valid UTF-8, is now treated as empty settings.
 
+### Testing / storage
+
+- New `Storage.close()`: closes the shared SQLCipher connection under the same lock as every query. Closing it with `storage.conn.close()` while another thread was inside a query crashed the interpreter (segmentation fault in `sqlite3_column_decltype`). It showed up as a random crash of the test suite when a handshake thread outlived its test (reported on Python 3.14 with the system `sqlcipher3`). Test teardowns now use `Storage.close()`; a subprocess regression test reproduces the crash. The application itself never closed the connection while running, so users were not affected.
+
 ## Compatibility
 
 **Full backward compatibility with 2.3.1**

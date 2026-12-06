@@ -279,6 +279,8 @@ Everything here is inert unless *Use Tor/Onion network* is on (`settings.json`, 
 | `MAX_CHAIN_SKIP` | 200 | Maximum tolerated ratchet gap before closing the session |
 | `MAX_SKIPPED_KEYS` | 1000 | Global skipped-message-key storage limit |
 
+**Database connection.** One SQLCipher connection (`check_same_thread=False`) is shared by the UI, network, watchdog and presence threads; every access goes through `Storage._lock`. It must be closed with `Storage.close()` (same lock), never with `storage.conn.close()`: closing it while another thread is inside a query is undefined behaviour in SQLCipher and crashes the process.
+
 **Settings file.** `~/.redoubt/settings.json` is written atomically (temp file created with mode `0600`, then renamed over the old one), so a failed write leaves the previous file intact. Content that is not a JSON object (or not valid UTF-8/JSON) is treated as empty settings.
 
 ---
