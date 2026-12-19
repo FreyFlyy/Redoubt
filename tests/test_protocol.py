@@ -2,6 +2,7 @@ import json
 import os
 import socket
 import struct
+import time
 
 import pytest
 
@@ -41,6 +42,18 @@ def test_unb64_rejects_non_ascii_with_a_value_error():
         p.unb64("\u00e9")
 
 
+@pytest.mark.parametrize("bad", ["!!!!", "QUJD!", "QUJ", "QUJD===="])
+def test_unb64_rejects_malformed_base64(bad):
+    with pytest.raises(ValueError):
+        p.unb64(bad)
+
+
+def test_unb64_tolerates_pasted_whitespace():
+    raw = b"hello world"
+    b64 = p.b64(raw)
+    assert p.unb64(" \n" + b64[:4] + "\t" + b64[4:] + "\r\n") == raw
+
+
 @pytest.mark.parametrize("packet", valid_packets(), ids=lambda x: x["type"])
 def test_valid_packets_pass_validation(packet):
     p.validate_packet(packet)
@@ -52,12 +65,25 @@ def _msg(**over):
     return base
 
 
+@pytest.mark.parametrize("timestamp,valid", [
+    (0, True), (2**42, True), (2**42 + 1, False), (10**18, False),
+])
+def test_message_timestamp_is_capped(timestamp, valid):
+    pkt = _msg(timestamp=timestamp)
+    if valid:
+        p.validate_packet(pkt)
+    else:
+        with pytest.raises(p.InvalidPacket):
+            p.validate_packet(pkt)
+
+
 @pytest.mark.parametrize("packet", [
     "not a dict",
     {"type": "NOPE"},
     {},
     _msg(timestamp=True),
     _msg(timestamp=-1),
+    _msg(timestamp=2**42 + 1),
     _msg(chain_index=2**31),
     _msg(chain_index=-1),
     _msg(chain_index=True),
@@ -295,6 +321,58 @@ def test_recv_exact_returns_none_on_timeout(sockpair):
     _a, b = sockpair
     assert p.recv_exact(b, 4, timeout=0.2) is None
     assert b.gettimeout() is None
+
+
+class _RecordingSock:
+    """Fake socket: records settimeout calls and returns queued chunks before timing out"""
+    def __init__(self, chunks=()):
+        self.chunks = list(chunks)
+        self.timeouts = []
+
+    def settimeout(self, value):
+        self.timeouts.append(value)
+
+    def recv(self, n):
+        if not self.chunks:
+            raise TimeoutError()
+        return self.chunks.pop(0)
+
+
+def test_read_packet_default_timeouts_are_unchanged():
+    sock = _RecordingSock()
+    assert p.read_packet(sock, os.urandom(32)) == (None, None)
+    assert sock.timeouts == [60, None]
+
+
+def test_read_packet_injected_timeout_applies_to_length_and_body():
+    sock = _RecordingSock([struct.pack(">I", 10)])
+    assert p.read_packet(sock, os.urandom(32), timeout=7.5) == (None, None)
+    assert sock.timeouts == [7.5, None, 7.5, None]
+
+
+def test_read_packet_injected_timeout_bounds_a_stalled_socket(sockpair):
+    _a, b = sockpair
+    t0 = time.monotonic()
+    assert p.read_packet(b, os.urandom(32), timeout=0.2) == (None, None)
+    elapsed = time.monotonic() - t0
+    assert 0.1 <= elapsed < 5.0
+    assert b.gettimeout() is None
+
+
+def test_recv_exact_ignores_oserror_resetting_timeout():
+    class ClosedDuringRecv:
+        def __init__(self):
+            self.calls = 0
+
+        def settimeout(self, value):
+            self.calls += 1
+            if value is None:
+                raise OSError(9, "Bad file descriptor")
+
+        def recv(self, n):
+            return b"abcd"
+
+    assert p.recv_exact(ClosedDuringRecv(), 4, timeout=1) == b"abcd"
 
 
 def test_body_timeout_returns_none(sockpair, monkeypatch):

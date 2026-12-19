@@ -99,7 +99,9 @@ def _open_db_with_migration(master_vault_key: bytes, db_path: str):
 
 class Storage:
     def __init__(self, master_vault_key: bytes, db_path: str = DB_FILE):
-        os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        parent = os.path.dirname(db_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         self.conn, self.db_key = _open_db_with_migration(master_vault_key, db_path)
 
         self.conn.execute("PRAGMA journal_mode=WAL")
@@ -369,6 +371,12 @@ class Storage:
         with self._lock:
             cur = self.conn.execute("SELECT 1 FROM outbox WHERE id = ? LIMIT 1", (msg_id,))
             return cur.fetchone() is not None
+
+    def outbox_contact(self, msg_id):
+        """Contact id owning an outbox message, or None if it is not in the outbox"""
+        with self._lock:
+            row = self.conn.execute("SELECT contact_fingerprint FROM outbox WHERE id = ? LIMIT 1", (msg_id,)).fetchone()
+        return row[0] if row else None
 
     def bump_attempts(self, msg_id):
         """Increase retransmission attempts by one for a specific message"""

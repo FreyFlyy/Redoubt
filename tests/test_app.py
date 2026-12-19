@@ -375,6 +375,7 @@ class StubApp:
 def run_env(tmp_path, ident, monkeypatch, vault_key):
     calls = {"loader": 0, "core": 0}
     real_storage = st.Storage
+    calls["storage_cls"] = real_storage
     priv = ident.private_key
 
     def loader():
@@ -457,6 +458,37 @@ def test_normal_run_starts_and_stops_the_network(run_env, capsys):
     out = capsys.readouterr().out
     assert "Starting..." in out and "Closing..." in out
     assert wait_for(lambda: port_is_free(port), 3)                     # port released
+
+
+@pytest.mark.parametrize("failing", [False, True])
+def test_storage_is_closed_once_before_identity_wipe_on_exit(run_env, ident, monkeypatch, failing):
+    calls, argv, _port, _ = run_env
+    real_storage = calls["storage_cls"]
+    real_close = real_storage.close
+    closed, key_still_available = [], []
+
+    def spy_close(self):
+        closed.append(self)
+        try:
+            _ = ident.vault_key
+            key_still_available.append(True)
+        except ValueError:
+            key_still_available.append(False)
+        return real_close(self)
+
+    monkeypatch.setattr(real_storage, "close", spy_close)
+    if failing:
+        def hook(_app):
+            raise RuntimeError("UI crashed")
+        StubApp.hook = hook
+    argv()
+    if failing:
+        with pytest.raises(RuntimeError, match="UI crashed"):
+            app._run()
+    else:
+        assert app._run() == 0
+    assert len(closed) == 1
+    assert key_still_available == [True]    # closed BEFORE ident.wipe()
 
 
 def test_port_already_in_use_is_reported_and_exit_code_is_1(run_env, capsys):

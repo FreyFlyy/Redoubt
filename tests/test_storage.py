@@ -119,6 +119,20 @@ def test_clear_history_also_empties_the_outbox_of_that_contact_only(db):
     assert db.get_contact(FP1) is not None
 
 
+def test_bare_relative_db_filename_in_current_directory(tmp_path, vault_key, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    store = st.Storage(vault_key, "tmp_test.db")
+    try:
+        store.add_contact(FP1, "Bob", "10.0.0.2", 60717, "cHVi")
+        assert store.get_contact(FP1)[1] == "Bob"
+    finally:
+        store.close()
+        for suffix in ("", "-wal", "-shm"):
+            path = tmp_path / ("tmp_test.db" + suffix)
+            if path.exists():
+                path.unlink()
+
+
 def test_close_is_idempotent_and_later_queries_fail_cleanly(tmp_path, vault_key):
     s = st.Storage(vault_key, str(tmp_path / "c.db"))
     s.close()

@@ -45,10 +45,11 @@ def b64(data: bytes) -> str:
 def unb64(s: str) -> bytes:
     """Return raw bytes from a base64 string. Malformed input (non-ASCII included) always raises ValueError"""
     try:
-        raw = s.encode("ascii")
+        s.encode("ascii")
     except UnicodeEncodeError:
         raise ValueError("base64 string is not ASCII") from None
-    return base64.b64decode(raw)
+    cleaned = "".join(s.split())    # tolerate pasted base64 with internal whitespace / newlines
+    return base64.b64decode(cleaned, validate=True)
 
 
 def new_message_id() -> str:
@@ -190,7 +191,7 @@ def validate_packet(packet: dict):
             raise InvalidPacket("Invalid id field")
         if not _is_hex_fingerprint(packet["sender"]):
             raise InvalidPacket("Invalid sender field")
-        if isinstance(packet["timestamp"], bool) or not isinstance(packet["timestamp"], int) or packet["timestamp"] < 0:
+        if isinstance(packet["timestamp"], bool) or not isinstance(packet["timestamp"], int) or not (0 <= packet["timestamp"] <= 2**42):
             raise InvalidPacket("Invalid timestamp field")
         if isinstance(packet["chain_index"], bool) or not isinstance(packet["chain_index"], int) or not (0 <= packet["chain_index"] < 2**31):
             raise InvalidPacket("Invalid chain_index field")
@@ -258,12 +259,19 @@ def recv_exact(sock, n, timeout=None):
 
     finally:
         if timeout is not None:
-            sock.settimeout(None)   # reset timeout if changed
+            try:
+                sock.settimeout(None)   # reset timeout if changed
+            except OSError:
+                pass    # socket closed concurrently by another thread: nothing to reset
 
-def read_packet(sock, wire_key: bytes):
-    """Reads an opaque frame from the socket, decrypts it using the session wire key, and validates the resulting structure"""
+def read_packet(sock, wire_key: bytes, timeout=None):
+    """Reads an opaque frame from the socket, decrypts it using the session wire key, and validates the resulting structure.
+    timeout: if given, used for both the length and the body read; None keeps the legacy 60s/30s limits"""
+    length_timeout = 60 if timeout is None else timeout
+    body_timeout = 30 if timeout is None else timeout
+
     # receive length
-    raw_len = recv_exact(sock, 4, timeout=60)
+    raw_len = recv_exact(sock, 4, timeout=length_timeout)
     if raw_len is None: # no length
         return (None, None)
 
@@ -273,7 +281,7 @@ def read_packet(sock, wire_key: bytes):
         raise InvalidPacket("Packet exceeds the maximum allowed size")
 
     # receive body
-    raw = recv_exact(sock, length, timeout=30)
+    raw = recv_exact(sock, length, timeout=body_timeout)
     if raw is None: # no body
         return (None, None)
 

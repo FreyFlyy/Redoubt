@@ -362,6 +362,7 @@ class ControlConnection:
                 self._sock.sendall(command.encode("utf-8") + b"\r\n")
                 reply = self._replies.get(timeout=timeout)
             except queue.Empty:
+                self.close()    # poisoned: a late reply must never be consumed by the next command
                 raise TorError("Tor did not answer on the control port in time") from None
             except OSError as e:
                 raise TorError(f"Tor control connection failed: {e}") from e
@@ -387,10 +388,16 @@ class ControlConnection:
             raise TorError(f"Tor refused the authentication: {reply.text}")
 
     def close(self):
+        self.closed.set()
         try:
             self._sock.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
+        if self._file is not None:
+            try:
+                self._file.close()      # release the file descriptor now, not when the GC collects it
+            except (OSError, ValueError):
+                pass
         try:
             self._sock.close()
         except OSError:

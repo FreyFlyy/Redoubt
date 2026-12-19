@@ -137,6 +137,7 @@ def _run() -> int:
     ident = identity_mod.load_or_create_identity_interactive()
     network = None
     onion = None
+    storage = None
     network_running = False
 
     try:
@@ -179,6 +180,11 @@ def _run() -> int:
             network.stop()
         if onion is not None:
             onion.disable()     # stops Tor (it would exit by itself anyway: it is bound to this process)
+        if storage is not None:
+            try:
+                storage.close()
+            except Exception as e:
+                print(f"[ERROR] Error closing database: {e}")
         ident.wipe()
         print("Closing...")
 

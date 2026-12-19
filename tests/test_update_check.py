@@ -26,6 +26,20 @@ def test_classify():
     assert uc.classify("2.9.0", "2.10.0") == "update"    # numeric, not lexicographic
 
 
+def test_classify_local_prerelease_compares_its_base_version():
+    assert uc.classify("2.3.2-rc.1", "2.3.2") is None
+    assert uc.classify("2.3.2-rc.1", "2.3.3") == "update"
+    assert uc.classify("2.3.2-rc.1", "2.3.1") == "regression"
+    assert uc.classify("2.3.2-rc.1", "2.4.0") == "update"
+
+
+def test_classify_still_rejects_a_prerelease_remote_version():
+    with pytest.raises(uc.UpdateCheckError):
+        uc.classify("2.3.2", "2.3.3-rc.1")
+    with pytest.raises(uc.UpdateCheckError):
+        uc.classify("2.3.2-rc.1", "2.3.3-rc.1")
+
+
 def _urlopen_returning(body: bytes):
     return mock.patch("urllib.request.urlopen", return_value=io.BytesIO(body))
 

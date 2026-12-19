@@ -197,6 +197,69 @@ def test_request_after_the_connection_dropped_fails_cleanly():
         conn.request("GETINFO version")
 
 
+class DelayedReplyControl:
+    """Answers the first command only when told to, so the client can time out and leave a late reply behind"""
+    def __init__(self):
+        self.srv = socket.socket(); self.srv.bind(("127.0.0.1", 0)); self.srv.listen(1)
+        self.port = self.srv.getsockname()[1]
+        self.first_line = threading.Event()
+        self.release_late = threading.Event()
+        self.late_done = threading.Event()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        try:
+            c, _ = self.srv.accept()
+            f = c.makefile("rwb", buffering=0)
+            line = f.readline()
+            if not line:
+                return
+            self.first_line.set()
+            self.release_late.wait(5)
+            try:
+                f.write(b"250 ADD_ONION-RESPONSE ServiceID=stale\r\n")
+            except OSError:
+                pass
+            finally:
+                self.late_done.set()
+        except OSError:
+            pass
+
+
+def test_request_timeout_poisons_the_connection_instead_of_leaking_a_stale_reply():
+    fc = DelayedReplyControl()
+    conn = tm.ControlConnection("127.0.0.1", fc.port)
+    result = {}
+
+    def do_request():
+        try:
+            result["reply"] = conn.request("ADD_ONION NEW:ED25519-V3 x", timeout=0.2)
+        except Exception as e:
+            result["error"] = e
+
+    t = threading.Thread(target=do_request)
+    t.start()
+    assert fc.first_line.wait(5)
+    t.join(5)
+    assert not t.is_alive()
+    assert isinstance(result.get("error"), tm.TorError) and "in time" in str(result["error"])
+    assert conn.closed.is_set()
+
+    fc.release_late.set()
+    assert fc.late_done.wait(5)
+    with pytest.raises(tm.TorError):
+        conn.request("DEL_ONION stale", timeout=2.0)    # must not return the late ADD_ONION reply
+
+
+def test_close_releases_the_file_descriptor():
+    fc = FakeControl()
+    conn = tm.ControlConnection("127.0.0.1", fc.port)
+    conn.close()
+    assert conn._sock.fileno() == -1
+    assert conn._file.closed
+    conn.close()                                        # idempotent
+
+
 ## ---------------------------------------------------------------- manager without tor
 
 def test_start_without_tor_raises_not_installed_and_leaves_state_failed(tmp_path, monkeypatch):

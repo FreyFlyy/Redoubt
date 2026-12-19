@@ -350,7 +350,14 @@ def _migrate_database(old_conn, old_db_key, master_vault_key: bytes):
     if os.path.exists(backup_path):
         os.unlink(backup_path)
     os.rename(db_file, backup_path)
-    os.rename(new_db_path, db_file)
+    try:
+        os.rename(new_db_path, db_file)
+    except OSError:
+        try:    # best-effort: leave the original database in place instead of losing it
+            os.rename(backup_path, db_file)
+        except OSError as restore_err:
+            logger.error(f"Could not restore database after failed migration rename ({backup_path} -> {db_file}): {restore_err}")
+        raise
 
     logger.info("Migrated redoubt.db to new key-separated format")
 
@@ -401,6 +408,28 @@ def _create_legacy_backups(identity_file: str, db_file: str) -> tuple[str, str]:
                 logger.info(f"Created database {suffix} backup: {dst}")
 
     return identity_backup, db_backup
+
+
+def _restore_legacy_backups(identity_file: str, identity_backup: str, db_file: str, db_backup: str):
+    """Best-effort rollback after a failed migration: put the legacy files back so the user is not locked out."""
+    if identity_backup and os.path.exists(identity_backup):
+        try:
+            os.replace(identity_backup, identity_file)
+            logger.info(f"Restored legacy identity from backup: {identity_backup}")
+        except OSError as e:
+            logger.error(f"Could not restore legacy identity backup {identity_backup}: {e}")
+    if db_backup and os.path.exists(db_backup) and not os.path.exists(db_file):
+        try:
+            os.replace(db_backup, db_file)
+            logger.info(f"Restored legacy database from backup: {db_backup}")
+        except OSError as e:
+            logger.error(f"Could not restore legacy database backup {db_backup}: {e}")
+    new_db_path = db_file + ".migrating"
+    try:
+        if os.path.exists(new_db_path):
+            os.unlink(new_db_path)
+    except OSError as e:
+        logger.error(f"Could not remove partial migration database {new_db_path}: {e}")
 
 
 def migrate_if_needed(vault_passphrase: str) -> tuple[bool, bytes]:
@@ -481,6 +510,7 @@ def migrate_if_needed(vault_passphrase: str) -> tuple[bool, bytes]:
                     f"Migration failed: {e}. "
                     f"Legacy backups are available at: {identity_backup}, {db_backup}"
                 )
+                _restore_legacy_backups(identity_file, identity_backup, db_file, db_backup)
                 raise
             return True, master_vault_key_current
         else:
@@ -552,6 +582,7 @@ def migrate_if_needed(vault_passphrase: str) -> tuple[bool, bytes]:
                 f"Migration failed: {e}. "
                 f"Legacy backups are available at: {identity_backup}, {db_backup}"
             )
+            _restore_legacy_backups(identity_file, identity_backup, db_file, db_backup)
             raise
 
         return True, master_key
@@ -615,6 +646,7 @@ def migrate_if_needed(vault_passphrase: str) -> tuple[bool, bytes]:
                 f"Migration failed: {e}. "
                 f"Legacy backups are available at: {identity_backup}, {db_backup}"
             )
+            _restore_legacy_backups(identity_file, identity_backup, db_file, db_backup)
             raise
 
         return True, master_vault_key_current

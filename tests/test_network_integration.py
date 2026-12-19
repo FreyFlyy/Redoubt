@@ -1126,3 +1126,359 @@ def test_clear_chat_only_affects_the_given_contact(peers):
     a.storage.enqueue_outbox("drop-me", b.fp, "this chat")
     a.net.clear_chat(b.fp)
     assert a.storage.outbox_has("keep-me") and not a.storage.outbox_has("drop-me")
+
+
+## ---------------------------------------------------------------- race / lifecycle regressions
+
+def test_recv_exact_tolerates_concurrent_socket_close_oserror():
+    class ClosedDuringRecv:
+        def settimeout(self, value):
+            if value is None:
+                raise OSError(9, "Bad file descriptor")
+
+        def recv(self, n):
+            return b"abcd"
+
+    assert proto.recv_exact(ClosedDuringRecv(), 4, timeout=1) == b"abcd"
+
+
+def test_concurrent_outbound_connects_are_serialized_per_contact(peers, monkeypatch):
+    a, b = peers
+    cond = threading.Condition()
+    state = {"dial_count": 0, "active": 0, "max_active": 0, "waiting": False, "acquirers": 0}
+
+    class TrackedLock:
+        def __init__(self):
+            self._lock = threading.Lock()
+
+        def acquire(self, timeout=None):
+            with cond:
+                state["acquirers"] += 1
+                if self._lock.locked() or state["acquirers"] >= 2:
+                    state["waiting"] = True
+                    cond.notify_all()
+            if timeout is None:
+                return self._lock.acquire()
+            return self._lock.acquire(timeout=timeout)
+
+        def release(self):
+            self._lock.release()
+
+    tracked = TrackedLock()
+    real_get_connect_lock = a.net._get_connect_lock
+
+    def tracked_get_connect_lock(contact_id):
+        return tracked if contact_id == b.fp else real_get_connect_lock(contact_id)
+
+    monkeypatch.setattr(a.net, "_get_connect_lock", tracked_get_connect_lock)
+
+    real_connect_ip = a.net._connect_ip
+
+    def coordinated_connect_ip(cid, ip, port):
+        with cond:
+            state["dial_count"] += 1
+            state["active"] += 1
+            state["max_active"] = max(state["max_active"], state["active"])
+            cond.notify_all()
+            # Wait until the other thread either also dials (bug: no serialization) or is blocked on the connect lock
+            while state["dial_count"] < 2 and not state["waiting"]:
+                cond.wait(timeout=5)
+        try:
+            return real_connect_ip(cid, ip, port)
+        finally:
+            with cond:
+                state["active"] -= 1
+
+    monkeypatch.setattr(a.net, "_connect_ip", coordinated_connect_ip)
+
+    results, errors = [], []
+    start = threading.Barrier(2)
+    contact = a.contact_of(b)
+
+    def go():
+        start.wait()
+        try:
+            results.append(a.net._get_or_connect(contact))
+        except Exception as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=go) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert all(not t.is_alive() for t in threads)
+    assert errors == []
+    assert state["dial_count"] == 1 and state["max_active"] == 1
+    assert len(results) == 2 and results[0] is results[1] and results[0].alive
+    assert a.net.sessions[b.fp] is results[0]
+    send_and_wait(a, b, "after serialized connect")
+
+
+def test_superseded_session_cleanup_does_not_report_offline(two_nodes):
+    a, b = two_nodes
+    old, old_peer = _mk_session(b.fp)
+    new, new_peer = _mk_session(b.fp)
+    statuses = []
+    a.net.on_status = lambda fp, st: statuses.append((fp, st))
+
+    with a.net.sessions_lock:
+        a.net.sessions[b.fp] = old
+    t = threading.Thread(target=a.net._read_loop, args=(old, None), daemon=True)
+    t.start()
+    # Replace with a new alive session while old reader is blocked in recv()
+    with a.net.sessions_lock:
+        a.net.sessions[b.fp] = new
+    old.alive = False
+    try:
+        old.sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    t.join(5)
+    try:
+        assert not t.is_alive()
+        assert (b.fp, "offline") not in statuses
+        assert a.net.sessions[b.fp] is new and new.alive
+        assert not old.alive and old.ratchet._destroyed
+    finally:
+        for s in (old.sock, old_peer, new.sock, new_peer):
+            try:
+                s.close()
+            except OSError:
+                pass
+
+
+def test_stale_flush_after_clear_chat_does_not_dial(peers, monkeypatch):
+    a, b = peers
+    a.storage.delete_contact(b.fp)
+    a.storage.add_contact(b.fp, b.name, "127.0.0.1", free_port(), proto.b64(b.ident.public_key_raw))
+    monkeypatch.setattr(a.net, "_flush_outbox_for", lambda contact_id: None)    # spawned flush must not race the test
+    a.net.send_text(b.fp, "queued")
+    a.net.clear_chat(b.fp)
+    dialed = []
+    monkeypatch.setattr(a.net, "_get_or_connect", lambda contact: dialed.append(contact))
+    a.net._flush_outbox_for_locked(b.fp)
+    assert dialed == []
+    assert not a.storage.has_pending(b.fp)
+
+
+## ---------------------------------------------------------------- clear_chat vs watchdog / flush windows
+
+def test_ack_watchdog_does_not_retransmit_a_message_cleared_after_the_snapshot(peers):
+    a, b = peers
+    reached = threading.Event()
+    barrier = threading.Barrier(2)
+
+    class BlockingSession:
+        def __init__(self):
+            self.sent = []
+            self._waited = False
+
+        @property
+        def alive(self):
+            if not self._waited:
+                self._waited = True
+                reached.set()
+                barrier.wait(5)
+            return True
+
+        def current_rto(self):
+            return 0.0
+
+        def send(self, packet):
+            self.sent.append(packet)
+
+    session = BlockingSession()
+    mid = proto.new_message_id()
+    with a.net.pending_acks_lock:
+        a.net.pending_acks[mid] = {
+            "contact_id": b.fp,
+            "packet": proto.add_padding(proto.build_close(a.fp)),
+            "sent_at": 0.0,
+            "session": session,
+            "retries": 0,
+        }
+
+    t = threading.Thread(target=a.net._ack_watchdog_tick)
+    t.start()
+    assert reached.wait(5)
+    a.net.clear_chat(b.fp)
+    barrier.wait(5)
+    t.join(5)
+    assert not t.is_alive()
+    assert session.sent == []
+    assert mid not in a.net.pending_acks
+
+
+def test_flush_skips_a_message_cleared_after_the_outbox_lock_is_released(peers):
+    a, b = peers
+    sa, sb = connect(a, b)
+    mid = proto.new_message_id()
+    a.storage.enqueue_outbox(mid, b.fp, "cleared-after-lock")
+    entered, release = threading.Event(), threading.Event()
+    real_lock = a.net._outbox_state_lock
+    main_thread = threading.current_thread()
+
+    class GuardedLock:
+        def __init__(self, inner):
+            self._inner = inner
+            self._fired = False
+
+        def __enter__(self):
+            return self._inner.__enter__()
+
+        def __exit__(self, *exc):
+            self._inner.__exit__(*exc)
+            if not self._fired and threading.current_thread() is not main_thread:
+                self._fired = True
+                entered.set()
+                assert release.wait(5)
+            return False
+
+    a.net._outbox_state_lock = GuardedLock(real_lock)
+    sent_packets = []
+    original_send = sa.send
+
+    def spy_send(packet):
+        sent_packets.append(packet)
+        return original_send(packet)
+
+    sa.send = spy_send
+    t = threading.Thread(target=a.net._flush_outbox_for_locked, args=(b.fp,))
+    t.start()
+    assert entered.wait(5)
+    a.net.clear_chat(b.fp)
+    release.set()
+    t.join(5)
+    assert not t.is_alive()
+    assert not any(packet.get("id") == mid for packet in sent_packets)
+    assert mid not in a.net.pending_acks
+    assert not a.storage.has_pending(b.fp)
+    assert a.storage.get_history(b.fp) == []
+
+
+def test_flush_does_not_resurrect_history_for_a_revoked_contact(peers, monkeypatch):
+    a, b = peers
+    connect(a, b)
+    mid = proto.new_message_id()
+    a.storage.enqueue_outbox(mid, b.fp, "revoked-in-flight")
+    real_outbox_has = a.storage.outbox_has
+    reached, release = threading.Event(), threading.Event()
+
+    def outbox_has_spy(msg_id):
+        result = real_outbox_has(msg_id)
+        if msg_id == mid:
+            reached.set()
+            assert release.wait(5)
+        return result
+
+    monkeypatch.setattr(a.storage, "outbox_has", outbox_has_spy)
+    t = threading.Thread(target=a.net._flush_outbox_for_locked, args=(b.fp,))
+    t.start()
+    assert reached.wait(5)
+    a.storage.delete_contact(b.fp)
+    release.set()
+    t.join(5)
+    assert not t.is_alive()
+    assert a.storage.get_history(b.fp) == []
+    assert not a.storage.message_exists(mid)
+
+
+## ---------------------------------------------------------------- callback robustness / ACK scoping
+
+@pytest.mark.parametrize("exc_type", [proto.InvalidPacket, RuntimeError])
+def test_inbound_handshake_failure_closes_socket_even_if_callback_raises(peers, monkeypatch, exc_type):
+    _a, b = peers
+    s_server, s_client = socket.socketpair()
+    try:
+        def boom(*args):
+            raise RuntimeError("UI is gone")
+
+        def fail(*args, **kwargs):
+            raise exc_type("boom")
+
+        b.net.on_statusbar_message = boom
+        monkeypatch.setattr(b.net, "_do_handshake_inbound", fail)
+        assert b.net._accept_inbound(s_server, ("127.0.0.1", 12345), False) is None
+        assert s_server.fileno() == -1
+        assert b.net.sessions == {}
+    finally:
+        for s in (s_server, s_client):
+            try:
+                s.close()
+            except OSError:
+                pass
+
+
+def test_inbound_online_callback_raising_does_not_leave_a_zombie_session(peers, monkeypatch):
+    a, b = peers
+    s_server, s_client = socket.socketpair()
+    session = network.Session(s_server, a.fp, _ratchet_pair()[0], os.urandom(32), contact_id=a.fp)
+    b.net.sessions[a.fp] = session
+    read_started = []
+    monkeypatch.setattr(b.net, "_accept_inbound", lambda sock, addr, onion=False: session)
+    monkeypatch.setattr(b.net, "_read_loop", lambda sess, ip: read_started.append(sess))
+
+    def boom(*args):
+        raise RuntimeError("UI is gone")
+
+    b.net.on_status = boom
+    try:
+        b.net._handle_inbound(s_client, ("127.0.0.1", 12345))
+        assert read_started == [session]
+        assert b.net.sessions.get(a.fp) is session
+    finally:
+        session.sock.close()
+        s_client.close()
+
+
+def test_flush_completes_and_releases_lock_when_statusbar_callback_raises(peers, monkeypatch):
+    a, b = peers
+    mid = proto.new_message_id()
+    a.storage.enqueue_outbox(mid, b.fp, "queued")
+    a.net.on_statusbar_message = lambda *args: (_ for _ in ()).throw(RuntimeError("UI is gone"))
+    monkeypatch.setattr(a.net, "_get_or_connect", lambda contact: (_ for _ in ()).throw(RuntimeError("dial failed")))
+    errors = []
+
+    def run_flush():
+        try:
+            a.net._flush_outbox_for(b.fp)
+        except Exception as e:
+            errors.append(e)
+
+    t = threading.Thread(target=run_flush)
+    t.start()
+    t.join(5)
+    assert not t.is_alive()
+    assert errors == []
+    assert mid not in a.net.pending_acks
+    assert a.storage.has_pending(b.fp)
+    assert not a.net._get_flush_lock(b.fp).locked()
+
+
+def test_message_ack_for_another_contacts_message_is_ignored(peers):
+    a, b = peers
+    sa, sb = connect(a, b)
+    other_fp = "c" * 64
+    a.storage.add_contact(other_fp, "other", "127.0.0.1", free_port(), proto.b64(b.ident.public_key_raw))
+    other_mid = proto.new_message_id()
+    outbox_only_mid = proto.new_message_id()
+    a.storage.enqueue_outbox(other_mid, other_fp, "belongs to the other contact")
+    a.storage.enqueue_outbox(outbox_only_mid, other_fp, "outbox only")
+    with a.net.pending_acks_lock:
+        a.net.pending_acks[other_mid] = {
+            "contact_id": other_fp,
+            "packet": proto.add_padding(proto.build_close(a.fp)),
+            "sent_at": time.time(),
+            "session": sa,
+            "retries": 0,
+        }
+
+    # Authenticated peer b ACKs message ids that belong to another contact's outbox
+    sb.send(proto.add_padding(proto.build_message_ack(other_mid, b.fp)))
+    sb.send(proto.add_padding(proto.build_message_ack(outbox_only_mid, b.fp)))
+    sb.send(proto.add_padding(proto.build_presence("PRESENCE", b.fp, "online")))
+    assert wait_for(lambda: b.fp in a.net.peer_presence, 5)
+    assert other_mid in a.net.pending_acks
+    assert a.storage.outbox_has(other_mid) and a.storage.outbox_has(outbox_only_mid)
+    assert other_mid not in a.acked
