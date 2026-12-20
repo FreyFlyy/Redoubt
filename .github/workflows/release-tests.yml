@@ -95,6 +95,21 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential python3-dev libsqlcipher-dev libssl-dev libffi-dev
 
+      - name: Install Tor (live integration tests)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tor
+          # Some Ubuntu/Debian packages install tor in /usr/sbin, which may not be in PATH.
+          if ! command -v tor >/dev/null 2>&1; then
+            for candidate in /usr/sbin/tor /usr/bin/tor; do
+              if [ -x "$candidate" ]; then
+                sudo ln -sf "$candidate" /usr/local/bin/tor
+                break
+              fi
+            done
+          fi
+          tor --version
+
       - name: Install package and test tools
         run: |
           python -m pip install --upgrade pip
@@ -115,7 +130,7 @@ jobs:
         run: |
           python -m pytest tests -v \
             --cov=redoubt --cov-report=term-missing --cov-report=xml \
-            --cov-fail-under=55 \
+            --cov-fail-under=75 \
             --junitxml=junit.xml
 
       - name: Upload reports
