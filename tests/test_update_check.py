@@ -26,11 +26,14 @@ def test_classify():
     assert uc.classify("2.9.0", "2.10.0") == "update"    # numeric, not lexicographic
 
 
-def test_classify_local_prerelease_compares_its_base_version():
-    assert uc.classify("2.3.2-rc.1", "2.3.2") is None
+def test_classify_local_prerelease_offers_update_only_if_its_stable_release_exists():
+    assert uc.classify("2.3.2-rc.1", "2.3.2") == "update"
+    assert uc.classify("2.3.2-rc.12", "2.3.2") == "update"
     assert uc.classify("2.3.2-rc.1", "2.3.3") == "update"
-    assert uc.classify("2.3.2-rc.1", "2.3.1") == "regression"
     assert uc.classify("2.3.2-rc.1", "2.4.0") == "update"
+    # No public stable X.Y.Z yet: the rc is effectively the latest available (never a regression)
+    assert uc.classify("2.3.2-rc.1", "2.3.1") is None
+    assert uc.classify("2.3.2-rc.1", "2.2.9") is None
 
 
 def test_classify_still_rejects_a_prerelease_remote_version():

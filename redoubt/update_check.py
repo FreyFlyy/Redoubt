@@ -44,10 +44,16 @@ def parse_version(text) -> tuple:
 def classify(local: str, remote: str):
     """Compare numerically, not as strings ('2.10.0' > '2.9.0').
     Returns 'update' if remote > local, 'regression' if local > remote, None if equal.
-    The local version may carry a pre-release suffix (e.g. '2.3.2-rc.1'): its numeric base is compared.
+    The local version may carry a pre-release suffix (e.g. '2.3.2-rc.2'): its numeric base is compared.
+    The remote version is the latest published stable release, so for a local pre-release:
+    an update exists only when that stable release reached or passed its base ('2.3.2-rc.2' < '2.3.2');
+    otherwise the rc is effectively the latest available and None is returned (never 'regression').
     The remote version is parsed strictly: a pre-release is never offered as an update"""
+    local_is_prerelease = isinstance(local, str) and "-" in local
     local_base = local.split("-", 1)[0] if isinstance(local, str) else local
     local_v, remote_v = parse_version(local_base), parse_version(remote)
+    if local_is_prerelease:
+        return "update" if remote_v >= local_v else None
     if remote_v > local_v:
         return "update"
     if local_v > remote_v:
