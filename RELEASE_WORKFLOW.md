@@ -250,7 +250,7 @@ A later success never erases this record.
     ## Bug Fixes
     ## Compatibility
     ```
-  - [ ] Describe changes since the **previous stable release** (not since the last RC).
+  - [ ] Describe changes since the **previous release** (since the last stable OR RC).
   - [ ] Security entries state, when known: nature of the vulnerability, impact, affected versions, version containing the fix.
   - [ ] Do not call a normal bug a vulnerability. Do not say a vulnerability is fixed unless the fix is in this release.
   - [ ] Compatibility changes are listed.
