@@ -6,6 +6,7 @@
 
 - **Migration failure no longer locks the user out.** Previously, if the database migration failed after `identity.enc` had already been re-encrypted to the new key-separated format, the next launch would reject the correct passphrase with `WrongPassphraseError` (new-format identity + old-format database). `migrate_if_needed` now rolls back both legacy backups (identity and database) on any migration failure, and `_migrate_database` restores the original database if the final atomic rename fails. Migration is once again safe to interrupt.
 - **`Storage.close()` is now called by the application on exit** (`app.py` `finally` block, before `ident.wipe()`), so the shared SQLCipher connection is always closed cleanly instead of being left open until process exit.
+- **Half-migrated vaults no longer report "wrong passphrase".** If `identity.enc` is already in the new key-separated format but `redoubt.db` is still in the old single-key format (e.g. from a partial legacy migration), `migrate_if_needed` now detects the old database and migrates it instead of failing with `WrongPassphraseError` (after SQLCipher HMAC errors on page 1).
 
 ### Networking and session lifecycle
 
@@ -39,7 +40,7 @@
 ## Testing
 
 - New regression tests for every fix above: `tests/test_migration_recovery.py` (new), plus additions to `test_protocol.py`, `test_network_integration.py`, `test_app.py`, `test_tor_manager.py`, `test_update_check.py`, `test_storage.py`. The previously flaky `test_clear_chat_discards_messages_queued_for_an_unreachable_peer` now passes 25/25 in a loop.
-- Full suite: **664 passed** (was 629 at rc.1), stable across repeated runs.
+- Full suite: **665 passed** (was 629 at rc.1), stable across repeated runs.
 
 ## Compatibility
 

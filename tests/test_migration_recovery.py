@@ -82,6 +82,53 @@ def test_failed_database_migration_restores_legacy_identity_and_allows_retry(tmp
         store.close()
 
 
+def test_new_format_identity_with_old_format_database_migrates_instead_of_wrong_passphrase(
+    tmp_path, monkeypatch, fast_kdf
+):
+    """A half-migrated vault (new identity + old single-key database) must unlock and migrate, not report wrong passphrase."""
+    passphrase = "half-migrated-pass"
+    monkeypatch.setattr(migration, "ARGON2ID_MEMORY_COST_KIB", 64)
+    monkeypatch.setattr(migration, "ARGON2ID_PARALLELISM", 1)
+
+    root = tmp_path / ".redoubt"
+    root.mkdir()
+    identity_file = root / "identity.enc"
+    db_file = root / "redoubt.db"
+    monkeypatch.setattr(identity, "IDENTITY_DIR", str(root))
+    monkeypatch.setattr(identity, "IDENTITY_FILE", str(identity_file))
+    monkeypatch.setattr(storage, "DB_DIR", str(root))
+    monkeypatch.setattr(storage, "DB_FILE", str(db_file))
+
+    priv = crypto.generate_x25519_keypair()
+    raw_priv = bytearray(crypto.private_key_to_raw(priv))
+    salt = os.urandom(16)
+    master_key = crypto.derive_vault_key(passphrase, salt)
+    identity_key = crypto.derive_subkey(master_key, crypto.VAULT_KEY_IDENTITY_LABEL)
+    identity_file.write_bytes(salt + crypto.vault_encrypt(identity_key, bytes(raw_priv)))
+    os.chmod(identity_file, 0o600)
+
+    fp = crypto.fingerprint_of(crypto.public_key_to_raw(priv.public_key()))
+    conn = sqlcipher.connect(str(db_file), check_same_thread=False)
+    conn.execute(f"PRAGMA key = \"x'{master_key.hex()}'\"")
+    conn.executescript(storage.SCHEMA)
+    contact_blob = crypto.vault_encrypt(master_key, json.dumps(
+        {"name": "Old Contact", "ip": "10.0.0.1", "port": 60717, "public_key_b64": "cHVi"}
+    ).encode())
+    conn.execute("INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)", (fp, "10.0.0.1", contact_blob))
+    conn.commit()
+    conn.close()
+
+    migrated, returned_key = migration.migrate_if_needed(passphrase)
+    assert migrated is True and returned_key == master_key
+
+    store = storage.Storage(returned_key, db_path=str(db_file))
+    try:
+        contact = store.get_contact(fp)
+        assert contact is not None and contact[1] == "Old Contact"
+    finally:
+        store.close()
+
+
 def test_migrate_database_second_rename_failure_restores_the_original_db(tmp_path, monkeypatch, fast_kdf):
     passphrase = "rename-failure-pass"
     _identity_file, db_file, _salt, master_key, _fp = _seed_legacy_vault(tmp_path, monkeypatch, fast_kdf, passphrase)

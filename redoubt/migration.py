@@ -464,8 +464,24 @@ def migrate_if_needed(vault_passphrase: str) -> tuple[bool, bytes]:
         if conn is not None:
             conn.close()
             return False, master_key  # Already migrated with the current time_cost
-        if conn:
-            conn.close()
+        # The identity is already in the new format but the database is still in the old
+        # single-key format (e.g. an interrupted/partial legacy migration): migrate it now,
+        # as storage._open_db_with_migration already does. Without this branch the user is
+        # wrongly told "wrong passphrase".
+        old_conn, old_db_key = _try_open_db_old_format(master_key)
+        if old_conn is not None:
+            logger.info("Detected database in old format with new-format identity. Migrating redoubt.db...")
+            try:
+                _migrate_database(old_conn, old_db_key, master_key)
+            except Exception as e:
+                logger.error(f"Migration failed: {e}")
+                try:
+                    old_conn.close()
+                except Exception:
+                    pass
+                raise
+            logger.info("Migration completed successfully")
+            return True, master_key
 
     # Try loading with legacy parameters (time_cost=3) - legacy users
     result = _try_load_identity_new_format(
