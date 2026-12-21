@@ -1,11 +1,7 @@
 # Redoubt v2.3.2-rc.4
 
-## Bug Fixes
-
-### Tests
-
-- CI: the test job now installs the `tor` package and ensures the executable is in `PATH`, so the two live Tor integration tests in `tests/test_tor_manager.py` execute instead of being skipped.
+No core changes have been made. A new GitHub Actions workflow has been added to trigger a release once a tag is pushed
 
 ## Compatibility
 
-**Full backward compatibility with 2.3.2-rc.3**
+**Full backward compatibility with 2.3.2-rc.4**
