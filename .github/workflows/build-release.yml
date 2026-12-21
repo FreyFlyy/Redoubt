@@ -156,11 +156,44 @@ jobs:
           retention-days: 7
 
   # ---------------------------------------------------------------------------
-  # 3. Linux: AppImage (Ubuntu 22.04, glibc 2.35, Python 3.12.16)
+  # 3. Dependency vulnerabilities + static security analysis
+  # ---------------------------------------------------------------------------
+  security:
+    name: Security scans
+    needs: validate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.12.16
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+          architecture: x64
+
+      - name: Install scanners
+        run: pip install pip-audit bandit
+
+      - name: Known vulnerabilities in dependencies
+        run: pip-audit -r requirements.txt
+
+      # B104 (bind 0.0.0.0) is intentional: the P2P listener must accept LAN peers.
+      # Only medium+ severity findings fail the job.
+      - name: Static analysis (bandit)
+        run: bandit -r redoubt -ll --skip B104
+
+  # ---------------------------------------------------------------------------
+  # 4. Linux: AppImage (Ubuntu 22.04, glibc 2.35, Python 3.12.16)
   # ---------------------------------------------------------------------------
   build-linux:
     name: Build Linux AppImage
-    needs: [validate, test]
+    needs: [validate, test, security]
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     env:
@@ -227,11 +260,11 @@ jobs:
           retention-days: 14
 
   # ---------------------------------------------------------------------------
-  # 4. Windows: PyInstaller --onedir ZIP (Python 3.12.10)
+  # 5. Windows: PyInstaller --onedir ZIP (Python 3.12.10)
   # ---------------------------------------------------------------------------
   build-windows:
     name: Build Windows ZIP
-    needs: [validate, test]
+    needs: [validate, test, security]
     # GitHub-hosted runners provide Windows Server 2022/2025, not Windows 10 22H2.
     # For an exact Windows 10 22H2 build, replace this with a self-hosted runner
     # label, e.g.: [self-hosted, windows, x64, windows-10-22h2]
@@ -314,7 +347,7 @@ jobs:
           retention-days: 14
 
   # ---------------------------------------------------------------------------
-  # 5. Assemble release assets and SHA256SUMS
+  # 6. Assemble release assets and SHA256SUMS
   # ---------------------------------------------------------------------------
   package:
     name: Assemble release assets
@@ -386,7 +419,7 @@ jobs:
           retention-days: 14
 
   # ---------------------------------------------------------------------------
-  # 6. Publish the GitHub Release with the downloadable assets
+  # 7. Publish the GitHub Release with the downloadable assets
   # ---------------------------------------------------------------------------
   publish:
     name: Publish GitHub Release

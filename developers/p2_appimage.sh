@@ -26,6 +26,9 @@ MAX_GLIBC="${2:-2.35}"
 }
 [ -f "$APPIMAGE" ] || { echo "Error: not found: $APPIMAGE" >&2; exit 1; }
 
+# Resolve to an absolute path: the extraction below changes directory to a temporary dir.
+APPIMAGE="$(cd "$(dirname "$APPIMAGE")" && pwd)/$(basename "$APPIMAGE")"
+
 command -v file >/dev/null 2>&1 || { echo "Error: 'file' not found" >&2; exit 2; }
 command -v objdump >/dev/null 2>&1 || { echo "Error: 'objdump' (binutils) not found" >&2; exit 2; }
 
