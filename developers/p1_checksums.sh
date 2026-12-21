@@ -32,14 +32,33 @@ echo "== P1: verifying checksums against $SUMS =="
 
 if [ $# -gt 0 ]; then
     # Explicit file list: each must exist and be covered by the manifest.
+    TMP_SUMS="$(mktemp)" || {
+        echo "Error: mktemp failed" >&2
+        exit 2
+    }
+    trap 'rm -f "$TMP_SUMS"' 0 1 2 3 15
+    : > "$TMP_SUMS"
+
     for f in "$@"; do
         [ -f "$f" ] || { echo "Error: asset not found: $f" >&2; exit 1; }
-        grep -q -- "$f" "$SUMS" || {
+        MATCHES="$(awk -v target="$f" '
+            {
+                line = $0
+                sub(/^[0-9A-Fa-f]+[[:space:]]+/, "", line)
+                sub(/^\*/, "", line)
+                sub(/^\.\//, "", line)
+                if (line == target) print
+            }
+        ' "$SUMS")"
+        if [ -z "$MATCHES" ]; then
             echo "Error: $SUMS has no entry for $f" >&2
             exit 1
-        }
+        fi
+        printf '%s\n' "$MATCHES" >> "$TMP_SUMS"
     done
-    sha256sum -c -- "$@" < "$SUMS" || {
+
+    # Verify only the entries for the explicitly requested files.
+    sha256sum -c "$TMP_SUMS" || {
         echo "Error: checksum verification failed for one or more assets" >&2
         exit 1
     }
