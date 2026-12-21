@@ -5,6 +5,7 @@ __pycache__/
 *.egg-info/
 .venv/
 .build-venv/
+.build-venv-win/
 venv/
 
 # Build artifacts
@@ -12,6 +13,9 @@ build/
 dist/
 *.spec
 Redoubt.AppDir/
+Redoubt-*-x86_64.AppImage
+Redoubt-*-windows-x86_64.zip
+SHA256SUMS
 
 # AppImage temporary files
 *.AppDir/

@@ -1,0 +1,122 @@
+# Build Redoubt for Windows with PyInstaller --onedir and package it as
+# Redoubt-<version>-windows-x86_64.zip containing:
+#   redoubt/Redoubt.exe
+#   redoubt/_internal/...
+#
+# The project version is read from pyproject.toml (single source of truth).
+# Dependency versions are pinned by packaging/constraints-windows.txt.
+$ErrorActionPreference = "Stop"
+
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+Set-Location $Root
+
+$Constraints = Join-Path $Root "packaging\constraints-windows.txt"
+if (-not (Test-Path $Constraints -PathType Leaf)) {
+    throw "Constraints file not found: $Constraints"
+}
+$env:PIP_CONSTRAINT = $Constraints
+
+$Version = (& python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])").Trim()
+if ($LASTEXITCODE -ne 0 -or -not $Version) {
+    throw "Could not read the project version from pyproject.toml"
+}
+Write-Host "Building Redoubt $Version (Windows x86_64)"
+
+$Venv = Join-Path $Root ".build-venv-win"
+if (Test-Path $Venv) {
+    Remove-Item $Venv -Recurse -Force
+}
+& python -m venv $Venv
+if ($LASTEXITCODE -ne 0) { throw "Failed to create the build virtualenv" }
+
+$Py = Join-Path $Venv "Scripts\python.exe"
+if (-not (Test-Path $Py -PathType Leaf)) {
+    throw "Python not found in build virtualenv: $Py"
+}
+
+& $Py -m pip install --upgrade pip
+if ($LASTEXITCODE -ne 0) { throw "Failed to upgrade pip" }
+
+& $Py -m pip install -e . pyinstaller
+if ($LASTEXITCODE -ne 0) { throw "Failed to install project dependencies" }
+
+Write-Host "Installed dependency versions:"
+& $Py -m pip freeze
+if ($LASTEXITCODE -ne 0) { throw "pip freeze failed" }
+
+Remove-Item build, dist -Recurse -Force -ErrorAction SilentlyContinue
+
+& $Py -m PyInstaller --clean --noconfirm `
+    --name Redoubt `
+    --console `
+    --onedir `
+    --collect-all sqlcipher3 `
+    --collect-all textual `
+    launcher.py
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed" }
+
+$DistDir = Join-Path $Root "dist\Redoubt"
+$Exe = Join-Path $DistDir "Redoubt.exe"
+$Internal = Join-Path $DistDir "_internal"
+if (-not (Test-Path $Exe -PathType Leaf)) {
+    throw "Redoubt.exe not found in PyInstaller output: $Exe"
+}
+if (-not (Test-Path $Internal -PathType Container)) {
+    throw "_internal directory not found in PyInstaller output: $Internal"
+}
+
+# Hygiene: remove generated caches before packaging and refuse if anything remains.
+$Prohibited = Get-ChildItem -Path $DistDir -Recurse -Force | Where-Object {
+    $_.Name -in @("__pycache__", ".pytest_cache") -or
+    ((-not $_.PSIsContainer) -and $_.Extension -in @(".pyc", ".pyo"))
+}
+foreach ($Item in $Prohibited) {
+    Remove-Item $Item -Recurse -Force
+}
+$Remaining = Get-ChildItem -Path $DistDir -Recurse -Force | Where-Object {
+    $_.Name -in @("__pycache__", ".pytest_cache") -or
+    ((-not $_.PSIsContainer) -and $_.Extension -in @(".pyc", ".pyo"))
+}
+if ($Remaining) {
+    $Remaining | ForEach-Object { Write-Error "Prohibited content remains: $($_.FullName)" }
+    throw "Build output contains prohibited cache files"
+}
+
+$Zip = Join-Path $Root "Redoubt-$Version-windows-x86_64.zip"
+Remove-Item $Zip -Force -ErrorAction SilentlyContinue
+
+$ZipScript = @'
+import pathlib
+import sys
+import zipfile
+
+src = pathlib.Path("dist") / "Redoubt"
+out = pathlib.Path(sys.argv[1])
+
+with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    for path in sorted(src.rglob("*")):
+        if path.is_file():
+            rel = path.relative_to(src).as_posix()
+            zf.write(path, "redoubt/" + rel)
+
+with zipfile.ZipFile(out) as zf:
+    names = zf.namelist()
+    if "redoubt/Redoubt.exe" not in names:
+        raise SystemExit("redoubt/Redoubt.exe missing from ZIP")
+    if not any(name.startswith("redoubt/_internal/") for name in names):
+        raise SystemExit("redoubt/_internal/ missing from ZIP")
+    bad = [
+        name for name in names
+        if "__pycache__" in name or ".pytest_cache" in name
+        or name.endswith((".pyc", ".pyo"))
+    ]
+    if bad:
+        raise SystemExit("Prohibited content in ZIP: " + ", ".join(bad[:10]))
+
+print(f"Created {out} ({out.stat().st_size} bytes, {len(names)} entries)")
+'@
+
+$ZipScript | & $Py - $Zip
+if ($LASTEXITCODE -ne 0) { throw "Failed to create or validate the ZIP archive" }
+
+Write-Host "Build completed: $Zip"

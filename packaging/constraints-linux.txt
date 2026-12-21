@@ -1,0 +1,23 @@
+# Exact build and runtime dependency versions for Linux x86_64 (Python 3.12).
+# Resolved from pyproject.toml plus the packaging tools.
+# Used via PIP_CONSTRAINT by packaging/build-appimage.sh and the release workflow.
+altgraph==0.17.5
+cffi==2.1.1
+cryptography==51.0.1
+linkify-it-py==2.2.3
+markdown-it-py==4.4.0
+mdit-py-plugins==0.8.0
+mdurl==0.1.2
+packaging==26.4
+pip==26.3.1
+platformdirs==4.16.0
+pycparser==3.12
+pygments==2.21.0
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+rich==15.0.0
+setuptools==84.2.1
+sqlcipher3==0.7.0
+textual==8.2.8
+typing-extensions==4.16.0
+wheel==0.48.0

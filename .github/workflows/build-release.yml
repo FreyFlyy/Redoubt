@@ -1,0 +1,439 @@
+name: Build and publish release assets
+
+# On every release tag push, build the Linux AppImage and the Windows ZIP from
+# the tagged commit, verify them, and attach them (plus SHA256SUMS) to the
+# GitHub Release for that tag.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build (e.g. v2.3.2-rc.4)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-build-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Tag, commit and version consistency gate
+  # ---------------------------------------------------------------------------
+  validate:
+    name: Validate tag and versions
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      commit: ${{ steps.tag.outputs.commit }}
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.12.16
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+          architecture: x64
+
+      - name: Check annotated tag, commit and versions
+        id: tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'; then
+            echo "::error::Invalid tag format: $TAG"
+            exit 1
+          fi
+
+          TYPE="$(git cat-file -t "refs/tags/$TAG" 2>/dev/null || true)"
+          if [ "$TYPE" != "tag" ]; then
+            echo "::error::Tag $TAG is not annotated (object type: ${TYPE:-missing})"
+            exit 1
+          fi
+
+          TAG_COMMIT="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          HEAD_COMMIT="$(git rev-parse HEAD)"
+          if [ "$TAG_COMMIT" != "$HEAD_COMMIT" ]; then
+            echo "::error::Tag points to $TAG_COMMIT but checkout is $HEAD_COMMIT"
+            exit 1
+          fi
+
+          VERSION="${TAG#v}"
+          ./developers/verify_versions.sh "$VERSION"
+
+          {
+            echo "version=$VERSION"
+            echo "commit=$TAG_COMMIT"
+          } >> "$GITHUB_OUTPUT"
+          echo "Validated $TAG -> $TAG_COMMIT (version $VERSION)"
+
+  # ---------------------------------------------------------------------------
+  # 2. Complete test suite on the tagged commit
+  # ---------------------------------------------------------------------------
+  test:
+    name: Test suite
+    needs: validate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.12.16
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+          architecture: x64
+
+      - name: Verify exact Python version
+        run: python -c "import sys; assert sys.version_info[:3] == (3, 12, 16), sys.version"
+
+      - name: System libraries and Tor
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3-dev libsqlcipher-dev libssl-dev libffi-dev tor
+          if ! command -v tor >/dev/null 2>&1; then
+            for candidate in /usr/sbin/tor /usr/bin/tor; do
+              if [ -x "$candidate" ]; then
+                sudo ln -sf "$candidate" /usr/local/bin/tor
+                break
+              fi
+            done
+          fi
+          tor --version
+
+      - name: Install package and test tools
+        run: |
+          python -m pip install --upgrade pip
+          PIP_CONSTRAINT="$PWD/packaging/constraints-linux.txt" pip install -e . pytest pytest-cov
+
+      - name: Show crypto backend
+        run: |
+          python - <<'PY'
+          import cryptography
+          from cryptography.hazmat.backends.openssl.backend import backend
+          from sqlcipher3 import dbapi2 as s
+          print("cryptography", cryptography.__version__, "|", backend.openssl_version_text())
+          c = s.connect(":memory:"); c.execute("PRAGMA key='x'")
+          print("SQLCipher", c.execute("PRAGMA cipher_version").fetchone()[0])
+          PY
+
+      - name: Run tests
+        run: |
+          python -m pytest tests -v \
+            --cov=redoubt --cov-report=term-missing --cov-report=xml \
+            --cov-fail-under=75 \
+            --junitxml=junit.xml
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports
+          path: |
+            junit.xml
+            coverage.xml
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # 3. Linux: AppImage (Ubuntu 22.04, glibc 2.35, Python 3.12.16)
+  # ---------------------------------------------------------------------------
+  build-linux:
+    name: Build Linux AppImage
+    needs: [validate, test]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.12.16
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+          architecture: x64
+
+      - name: Verify exact Python version and architecture
+        run: |
+          python -c "import platform, sys; assert sys.version_info[:3] == (3, 12, 16), sys.version; assert platform.machine() == 'x86_64', platform.machine()"
+
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3-dev libsqlcipher-dev libssl-dev libffi-dev \
+            squashfs-tools zsync file binutils unzip
+
+      - name: Install pinned appimagetool 1.9.1
+        run: |
+          set -euo pipefail
+          TOOL="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$TOOL" \
+            "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $TOOL" | sha256sum -c -
+          chmod +x "$TOOL"
+          # Extract it so it does not depend on FUSE being available on the runner.
+          cd "$RUNNER_TEMP"
+          "$TOOL" --appimage-extract >/dev/null
+          sudo mv squashfs-root /opt/appimagetool
+          sudo chmod -R a+rX /opt/appimagetool
+          sudo ln -sf /opt/appimagetool/AppRun /usr/local/bin/appimagetool
+          appimagetool --version || true
+
+      - name: Build AppImage
+        run: |
+          export PIP_CONSTRAINT="$PWD/packaging/constraints-linux.txt"
+          ARCH=x86_64 ./packaging/build-appimage.sh
+
+      - name: Verify AppImage (P2, glibc ceiling 2.35)
+        run: |
+          set -euo pipefail
+          APPIMAGE="Redoubt-${VERSION}-x86_64.AppImage"
+          chmod +x "$APPIMAGE"
+          ./developers/p2_appimage.sh "$APPIMAGE" 2.35
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-appimage
+          path: Redoubt-${{ needs.validate.outputs.version }}-x86_64.AppImage
+          if-no-files-found: error
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # 4. Windows: PyInstaller --onedir ZIP (Python 3.12.10)
+  # ---------------------------------------------------------------------------
+  build-windows:
+    name: Build Windows ZIP
+    needs: [validate, test]
+    # GitHub-hosted runners provide Windows Server 2022/2025, not Windows 10 22H2.
+    # For an exact Windows 10 22H2 build, replace this with a self-hosted runner
+    # label, e.g.: [self-hosted, windows, x64, windows-10-22h2]
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.12.10
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.10"
+          architecture: x64
+
+      - name: Verify exact Python version and architecture
+        shell: pwsh
+        run: |
+          python -c "import platform, sys; assert sys.version_info[:3] == (3, 12, 10), sys.version; m = platform.machine().lower(); assert m in ('amd64', 'x86_64'), m; print(sys.version, m)"
+
+      - name: Build Windows ZIP
+        shell: pwsh
+        run: |
+          $env:PIP_CONSTRAINT = Join-Path $PWD "packaging\constraints-windows.txt"
+          powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build-windows.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify ZIP structure, hygiene and PE architecture (P4)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Zip = "Redoubt-$env:VERSION-windows-x86_64.zip"
+          if (-not (Test-Path $Zip -PathType Leaf)) { throw "Missing $Zip" }
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $Zip))
+          try {
+            $names = @($archive.Entries | ForEach-Object { $_.FullName })
+            if ($names -notcontains "redoubt/Redoubt.exe") {
+              throw "redoubt/Redoubt.exe missing from ZIP"
+            }
+            if (-not ($names | Where-Object { $_.StartsWith("redoubt/_internal/") })) {
+              throw "redoubt/_internal/ missing from ZIP"
+            }
+            $bad = @($names | Where-Object {
+              $_ -match "__pycache__|\.pytest_cache" -or $_ -match "\.py[co]$"
+            })
+            if ($bad.Count -gt 0) {
+              throw "Prohibited content in ZIP: $($bad -join ', ')"
+            }
+          } finally {
+            $archive.Dispose()
+          }
+
+          $Extract = Join-Path $env:RUNNER_TEMP "redoubt-zip-check"
+          Remove-Item $Extract -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -Path $Zip -DestinationPath $Extract -Force
+          $exe = Join-Path $Extract "redoubt\Redoubt.exe"
+          if (-not (Test-Path $exe -PathType Leaf)) { throw "Redoubt.exe missing after extraction" }
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+          $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+          if ($machine -ne 0x8664) {
+            throw ("Redoubt.exe is not x86_64 (machine 0x{0:X4})" -f $machine)
+          }
+          Write-Host "ZIP structure OK; Redoubt.exe is x86_64"
+
+      - name: Upload Windows ZIP artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-zip
+          path: Redoubt-${{ needs.validate.outputs.version }}-windows-x86_64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # 5. Assemble release assets and SHA256SUMS
+  # ---------------------------------------------------------------------------
+  package:
+    name: Assemble release assets
+    needs: [validate, build-linux, build-windows]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download Linux AppImage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-appimage
+          path: dist
+
+      - name: Download Windows ZIP
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-zip
+          path: dist
+
+      - name: Verify assets and create SHA256SUMS
+        run: |
+          set -euo pipefail
+          APP="Redoubt-${VERSION}-x86_64.AppImage"
+          ZIP="Redoubt-${VERSION}-windows-x86_64.zip"
+          cd dist
+          [ -f "$APP" ] || { echo "::error::Missing $APP"; exit 1; }
+          [ -f "$ZIP" ] || { echo "::error::Missing $ZIP"; exit 1; }
+          COUNT="$(find . -maxdepth 1 -type f | wc -l)"
+          if [ "$COUNT" -ne 2 ]; then
+            echo "::error::Expected exactly 2 downloaded artifacts, found $COUNT"
+            ls -la
+            exit 1
+          fi
+
+          # Static inspection of the Windows ZIP (P4) from Linux as well.
+          if unzip -Z1 "$ZIP" | grep -Eq '__pycache__|\.pyc$|\.pyo$|\.pytest_cache'; then
+            echo "::error::Prohibited content found in $ZIP"
+            exit 1
+          fi
+          unzip -Z1 "$ZIP" | grep -Fxq 'redoubt/Redoubt.exe'
+          unzip -Z1 "$ZIP" | grep -Eq '^redoubt/_internal/'
+          TMP_EXE="$(mktemp)"
+          unzip -p "$ZIP" redoubt/Redoubt.exe > "$TMP_EXE"
+          file "$TMP_EXE" | grep -Eq 'PE32\+.*x86-64'
+          rm -f "$TMP_EXE"
+
+          sha256sum "$APP" "$ZIP" > SHA256SUMS
+          ../developers/p1_checksums.sh SHA256SUMS "$APP" "$ZIP"
+          sha256sum -c SHA256SUMS
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: |
+            dist/Redoubt-${{ needs.validate.outputs.version }}-x86_64.AppImage
+            dist/Redoubt-${{ needs.validate.outputs.version }}-windows-x86_64.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # 6. Publish the GitHub Release with the downloadable assets
+  # ---------------------------------------------------------------------------
+  publish:
+    name: Publish GitHub Release
+    needs: [validate, package]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release
+
+      - name: Create GitHub Release and attach assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          APP="Redoubt-${VERSION}-x86_64.AppImage"
+          ZIP="Redoubt-${VERSION}-windows-x86_64.zip"
+          for f in "$APP" "$ZIP" SHA256SUMS; do
+            [ -f "release/$f" ] || { echo "::error::Missing release/$f"; exit 1; }
+          done
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists; refusing to replace or re-upload assets"
+            exit 1
+          fi
+
+          ARGS=(release create "$TAG" "release/$APP" "release/$ZIP" "release/SHA256SUMS"
+                --title "$TAG" --verify-tag --notes-file RELEASE_NOTES.md)
+          case "$TAG" in
+            *-rc.*) ARGS+=(--prerelease) ;;
+            *) ARGS+=(--latest) ;;
+          esac
+          gh "${ARGS[@]}"
+
+          gh release view "$TAG" --json url --jq .url >> "$GITHUB_STEP_SUMMARY" || true
