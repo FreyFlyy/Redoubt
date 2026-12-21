@@ -110,6 +110,7 @@ The suite passes only if: no unexpected failures; no unexpected execution errors
 | Architecture | x86_64 | x86_64 |
 | Other | glibc baseline 2.35 | PyInstaller `--onedir` |
 
+- Current implementation (`.github/workflows/build-release.yml`): builds run on Ubuntu 22.04 / Python 3.12.16 (Linux) and GitHub-hosted `windows-2022` / Python 3.12.10 (Windows; `windows-2022` is Windows Server 2022, so an exact Windows 10 22H2 build requires a self-hosted runner). The workflow validates, tests, scans, builds, checks and publishes the Release automatically on tag push; it refuses to modify an existing Release.
 - Candidate names and embedded metadata include `-rc.N`; stable ones MUST NOT include a pre-release suffix.
 - Build tools and dependencies use exact recorded versions declared in a committed lock/constraints file or equivalent version-controlled build configuration; the workflow fails if it cannot establish them.
 - Windows archive structure: `redoubt/Redoubt.exe` and `redoubt/_internal/...`; all runtime dependencies included.
@@ -121,19 +122,20 @@ The suite passes only if: no unexpected failures; no unexpected execution errors
 
 - SHA-256 verifies artifact integrity: the downloaded file must match the checksum published with the release.
 - The checksum does not authenticate the publisher or the build workflow. The maintainer trusts repository changes and release publication because only authorized maintainers can push the relevant changes and tags. No separate cryptographic provenance attestation is required.
-- `SHA256SUMS` contains one entry per distributable binary asset and never an entry for itself; the manifest is verified against the checksum in the validation or build record where such comparison is required.
+- `SHA256SUMS` contains one entry per distributable binary asset and never an entry for itself; the manifest is verified against the checksum in the build record where such comparison is required.
 - Pre-publication inspection never replaces post-publication verification. The maintainer verifies the exact published assets, not local build outputs, when published assets are available.
-- The validation record in the candidate Pre-release description is the authoritative declaration of `VALIDATED`. Repository permissions MUST restrict who can edit candidate release descriptions. Any later change to the record invalidates it until checks are repeated and a correct record is restored. The stable workflow verifies the current record and asset checksums, never a cached result.
+- `VALIDATED` is declared by the maintainer after all mandatory checks on the published candidate assets pass. The candidate tag, Pre-release and its assets remain immutable; no separate validation record block is used.
 
 ## 9. CI/CD integrity
 
-- **Triggers**: candidate tag pushes, stable tag pushes, manual diagnostic execution; candidate and stable tags are validated independently.
-- **Workflow validates**: tag format; annotated tag object type; tag-to-commit relationship (remote tag object and peeled commit where applicable); version declarations; repository state; associated candidate and validation record (stable); stable preparation diff; test results; build results; automated artifact checks; artifact checksums; publication result.
+- **Triggers**: candidate tag pushes (`vX.Y.Z-rc.N`) and stable tag pushes (`vX.Y.Z`) matching `v*` start the release workflow; `workflow_dispatch` can run the same pipeline for an existing tag. Candidate and stable tags are validated independently.
+- **Workflow validates**: tag format; annotated tag object type; tag-to-commit relationship; version declarations; complete test suite; security scans (`pip-audit`, `bandit`); Linux and Windows build results; static artifact checks (P2/P4); `SHA256SUMS` and checksums (P1); publication result.
 - Builds come from the exact commit referenced by the tag, never the branch head; the workflow verifies that the release tag matches the commit used for the build.
-- **Manual execution**: diagnostics only; identifies the exact ref and reports the resolved commit SHA; a run on `main` does not validate a release tag and does not replace the tag-triggered workflow; diagnostic commands are read-only. A manual recovery publication procedure, if ever needed, must be defined separately (explicit authorization, tag verification, SHA-256 checks, publication controls).
-- **On failure**: the workflow reports it; the release is not validated; no dependent release is created or published; the affected tag stays unchanged; a successful run must refer to the exact tag and commit intended for publication.
-- **Concurrency**: concurrent publication attempts for the same tag are prevented; no duplicate releases per tag; no overwrite of existing assets; a re-run first inspects the existing release and assets.
-- **Permissions**: minimum per job; test/build jobs read-only; only jobs that create GitHub Releases or upload assets get `contents: write`; third-party Actions SHOULD be pinned to full commit SHAs.
+- **Publication**: after all checks pass, the workflow creates the GitHub Release (pre-release for RC tags, latest stable Release for stable tags) with exactly the AppImage, ZIP and `SHA256SUMS` attached. `RELEASE_NOTES.md` on the tagged commit is used as the Release description. If a Release for the tag already exists, the publish job fails and does not modify it.
+- **Manual execution**: `workflow_dispatch` with an existing tag runs the same build/test/package/publish pipeline for that tag; it does not validate `main` and may publish a Release if none exists. It must not be used to bypass or replace a failed tag-triggered workflow.
+- **On failure**: the workflow reports it; if a job before `publish` fails, no Release is created; the affected tag stays unchanged. A successful run must refer to the exact tag and commit intended for publication.
+- **Concurrency**: the workflow uses a per-tag concurrency group with `cancel-in-progress: false`; duplicate Releases are prevented; the publish job refuses to overwrite an existing Release or its assets.
+- **Permissions**: minimum per job; validation/test/security/build/package jobs are read-only; only the `publish` job gets `contents: write`; third-party Actions are pinned to full commit SHAs.
 - **Repository protection**: `main` protected against unreviewed changes; release-tag creation restricted; published tags protected against deletion, force updates and replacement; rules prevent unauthorized direct changes and force-pushes.
 - GitHub Releases are the official distribution mechanism for binaries and release documentation, created by the workflow.
 

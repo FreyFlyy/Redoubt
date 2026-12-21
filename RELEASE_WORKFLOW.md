@@ -24,7 +24,7 @@ Formal policy (full state definitions, prohibitions, failure classification, CI/
 1. **A pushed tag is permanent.** After `git push` of a release tag you can never delete it, move it, overwrite it, or reuse its version. (Before pushing, a *local* tag may still be deleted.) The commit and tree identified by the tag never change. After a stable Release reaches `VERIFIED`, optional post-tag non-core changes may be committed in one or more commits under the rules in phase 14. They must not alter the stable tag, the published Release or its assets. No post-tag non-core change is allowed for an RC.
 2. **A failed check is never waived.** Not "it's flaky", not "it passed on retry". The failed release is abandoned and fixed in a *new* version.
 3. **If you cannot establish a result, it counts as a failure.** Missing log, unreadable report, unverifiable checksum: stop and treat it as failed.
-4. **Never change anything already published.** No replacing, adding or removing assets, no moving tags, no silent edits to a published Release's assets or tag. The assets are attached once, when you create the Release, and never touched again. The narrowly scoped post-tag non-core commit in phase 14 changes only the repository branch, not the tag, Release metadata or assets. Corrections to the product, tests, build, packaging or CI always use a new version number.
+4. **Never change anything already published.** No replacing, adding or removing assets, no moving tags, no silent edits to a published Release's assets or tag. The assets are attached once by the release workflow, when it creates the Release, and never touched again. The narrowly scoped post-tag non-core commit in phase 14 changes only the repository branch, not the tag, Release metadata or assets. Corrections to the product, tests, build, packaging or CI always use a new version number.
 5. **Verify the published files, not your local build.** What users download is what must be checked.
 
 ### 0.3. The whole process on one page
@@ -33,18 +33,19 @@ Formal policy (full state definitions, prohibitions, failure classification, CI/
 LOCAL VALIDATION (before any tag): tests + every checklist of phase 1 pass on the commit
 
 PART A — RELEASE CANDIDATE (RC).  Repeat with rc.1, rc.2, ... until one is VALIDATED
-  1 Prepare + validate locally  →  2 Tag RC
-  →  3 YOU build Linux + Windows from the tag, check them, smoke-test them, write SHA256SUMS
-  →  4 YOU create the Pre-release WITH the assets attached and publish   [this starts the CI]
-  →  5 CI verifies the Release and the attached assets
-  →  6 YOU verify the published files  →  7 YOU write VALIDATED record + freeze
+  1 Prepare + validate locally  →  2 Tag RC (push starts the workflow)
+  →  3 CI: validate tag/versions → tests → security scans
+        → build Linux AppImage + Windows ZIP → static checks → SHA256SUMS
+        → publish the Pre-release with the three assets automatically
+  →  4–5 YOU inspect the workflow run and the published Pre-release
+  →  6 YOU verify the published files on Linux and Windows
+  →  7 YOU declare VALIDATED + freeze
         any failure at 3–7  →  F1 abandon this RC, fix on main, go back to 1 with rc.(N+1)
 
 PART B — STABLE.  Only from a VALIDATED RC
-  8 ONE version-only commit  →  9 Tag stable
-  →  10 YOU build Linux + Windows from the stable tag, check, smoke-test, SHA256SUMS
-  →  11 YOU create the stable Release WITH the assets attached and publish   [this starts the CI]
-  →  12 CI verifies the Release and the attached assets
+  8 ONE version-only commit (+ final RELEASE_NOTES.md) → 9 Tag stable via promote_rc_to_stable.sh
+  →  10–11 CI builds, checks, writes SHA256SUMS and publishes the stable Release automatically
+  →  12 YOU inspect the workflow run and the published stable Release
   →  13 YOU verify the published files  →  VERIFIED
   →  14 Optional post-tag non-core updates (one or more commits), then push to main
         any release failure  →  F2 (BROKEN, or infrastructure retry)  →  new version, back to 1
@@ -54,20 +55,21 @@ Why two parts: the RC is the rehearsal. It proves a commit can be built, publish
 
 ### 0.4. How the CI is started (read this once)
 
-- The release workflow runs **only when a non-draft GitHub Release is published** (pre-releases included). It does **not** run when a tag is pushed, and a *draft* never starts it.
-- The CI **does not build and does not upload anything**. It verifies a Release that already exists, with its assets already attached.
-- The order is therefore always: push the annotated tag → **build and check on your machines** (P7) → create the Release from the existing tag, **attach the three assets in the creation form**, and publish → the CI verifies.
-- Once published, the assets are public. The CI runs *after* that, so the pre-publication checks (P7) are yours and must all pass before you click Publish.
-- The name of the tag, the title of the Release and the project version all coincide:
+- The release workflow (`.github/workflows/build-release.yml`) runs **automatically on every tag push matching `v*`** (candidate and stable tags alike). It can also be started manually with `workflow_dispatch` by supplying an existing tag.
+- Pushing the tag starts the **whole pipeline**: tag/version validation → test suite → security scans (`pip-audit`, `bandit`) → Linux AppImage build → Windows ZIP build → static checks and `SHA256SUMS` → creation of the GitHub Release with the three assets attached.
+- If any job fails before the `publish` job, **no Release is created**. If a Release for that tag already exists, the `publish` job refuses to modify or overwrite it.
+- The tag name, the Release title and the project version all coincide:
 
 | | Tag | Release title | Version in `__init__.py` and `pyproject.toml` | Release type |
 |---|---|---|---|---|
-| RC | `vX.Y.Z-rc.N` | `vX.Y.Z-rc.N` | `X.Y.Z-rc.N` | Pre-release |
-| Stable | `vX.Y.Z` | `vX.Y.Z` | `X.Y.Z` | Release (not pre-release, not draft) |
+| RC | `vX.Y.Z-rc.N` | `vX.Y.Z-rc.N` | `X.Y.Z-rc.N` | Pre-release (`--prerelease`) |
+| Stable | `vX.Y.Z` | `vX.Y.Z` | `X.Y.Z` | Release (marked `--latest`) |
 
-- Never type a new tag name in the Release form. GitHub would create a *lightweight* tag, which is not allowed. Always choose the tag you already pushed.
-- Editing a Release afterwards (description, flags) must not start the workflow. It reacts only to publication.
-- **Builds are manual for now** (Linux and Windows machines of the maintainer). The CI cannot prove how or where a file was built; it can only check the files themselves.
+- The Release description is taken from `RELEASE_NOTES.md` on the tagged commit. Make sure it is final before pushing the tag.
+- Tags must be **annotated**: the workflow checks that the tag object type is `tag` and that its peeled commit matches the checked-out commit.
+- Builds run on GitHub-hosted runners: Ubuntu 22.04 with Python 3.12.16 (AppImage) and `windows-2022` with Python 3.12.10 (ZIP). GitHub-hosted `windows-2022` is Windows Server 2022, not Windows 10 22H2; for an exact Windows 10 22H2 build a self-hosted runner must be used.
+- The workflow does **not** run the manual smoke tests S1–S7. Those remain the maintainer's post-publication checks (phase 6 for RC, phase 13 for stable).
+- Editing a Release description afterwards does not restart the workflow.
 
 ### 0.5. Glossary
 
@@ -79,13 +81,13 @@ Why two parts: the RC is the rehearsal. It proves a commit can be built, publish
 | **RC (release candidate)** | `vX.Y.Z-rc.N`. A rehearsal build of version X.Y.Z. Never shipped as stable |
 | **Stable** | `vX.Y.Z`. The real release |
 | **Consumed version** | A stable version whose tag was ever pushed. Even if everything failed, that number can never be used again |
-| **Workflow / CI** | The automated GitHub Actions pipeline that verifies a Release when it is published |
+| **Workflow / CI** | The automated GitHub Actions pipeline that validates, tests, builds, verifies and publishes a Release when a release tag is pushed |
 | **Pre-release** | A GitHub Release flagged "pre-release". Used for candidates |
 | **Published** | Visible to users on GitHub Releases |
 | **Asset** | A file attached to a GitHub Release (AppImage, ZIP, `SHA256SUMS`) |
 | **SHA-256 checksum** | A fingerprint of a file. If one byte changes, the fingerprint changes |
 | **`SHA256SUMS`** | A text file listing one SHA-256 per distributable binary asset. It never lists itself |
-| **Build record** | The block you write in the Release description: who built what, where, from which commit, with which tools |
+| **Build record** | Optional summary of the build environment and tool versions; the workflow logs dependency versions (`pip freeze`) and records the run/traceability data in the Actions log |
 | **Build info** | A small file embedded in each artifact stating its version and the commit it was built from (see P7) |
 | **AppImage** | The single-file Linux app format Redoubt ships |
 | **glibc** | The C library of Linux. An app built against a new glibc will not start on an older one. Baseline here: **2.35** |
@@ -100,7 +102,6 @@ Why two parts: the RC is the rehearsal. It proves a commit can be built, publish
 | **VERIFIED** | Stable verdict: published files checked by you, all passed |
 | **ABANDONED** | RC that failed or was stopped. Its tag and files stay forever |
 | **BROKEN** | Stable that has a confirmed defect |
-| **Validation record** | A fixed-format block you paste in the RC Pre-release description to declare it VALIDATED |
 | **Core files** | Runtime source, tests, dependencies, build/packaging configuration, CI/CD, release tooling and any file that can affect product behavior, tests, build output or release verification |
 | **Non-core allowlist** | Only `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md` and files below `docs/`; no other path is implicitly allowed |
 | **Post-tag non-core update** | An optional change committed after stable `VERIFIED`; one or more commits are allowed, and every changed path must satisfy the non-core allowlist |
@@ -122,11 +123,12 @@ Why two parts: the RC is the rehearsal. It proves a commit can be built, publish
 ### 1.1. Tools and machines
 
 - [ ] `git`, with push rights to the repository.
-- [ ] GitHub CLI `gh`, logged in (`gh auth status`). Used only for **read-only** inspection and downloads. Releases are created in the GitHub web UI.
+- [ ] GitHub CLI `gh`, logged in (`gh auth status`). Used for inspecting runs/Releases and downloading published assets.
 - [ ] Python 3.12 and the project's dev dependencies, to run tests locally.
-- [ ] **Linux build machine**: Ubuntu 22.04 x86_64 (**glibc 2.35**; a VM or container is fine) with Python exactly **3.12.16** and the packaging tools. Check: `ldd --version | head -1` → ends in `2.35`.
-- [ ] **Windows build machine**: Windows 10 22H2 x86_64 with PowerShell, Python exactly **3.12.10** and PyInstaller.
+- [ ] **Linux verification machine**: Ubuntu 22.04 x86_64 (**glibc 2.35**; a VM or container is fine) to run the published AppImage through P3/S1–S7. Check: `ldd --version | head -1` → ends in `2.35`.
+- [ ] **Windows verification machine**: Windows 10 22H2 x86_64 to run the published ZIP through P5/S1–S7.
 - [ ] Linux tools: `sha256sum`, `file`, `objdump` (package `binutils`), `unzip`.
+- [ ] Builds are executed by GitHub Actions in `.github/workflows/build-release.yml`; the maintainer does not need local Linux/Windows build machines for the release pipeline.
 
 ### 1.2. Project values that must be written down once
 
@@ -141,7 +143,7 @@ The release rules require tests on "supported environments" and of "core functio
   - [ ] S5. **Cryptographic operations**: the message exchange in S4 succeeds (encrypt/decrypt, key exchange). Contact fingerprints shown match between the two instances.
   - [ ] S6. **Encrypted storage**: after S4, close the app, then check that the database file in the data directory is **not** a readable plain SQLite file (`file <db>` must not say "SQLite 3.x database"; message text must not appear in `strings <db>`). Reopen the app: history is still readable.
   - [ ] S7. Close and reopen cleanly, no errors.
-- [ ] **Where failure records are kept**: choose one place (suggested: the GitHub Release description if a release exists, otherwise a dedicated GitHub issue per tag) and always use it. A failure before the Release exists (a failed build or smoke test after the tag) has no Release, so it goes in the issue.
+- [ ] **Where failure records are kept**: choose one place (suggested: the GitHub Release description if a release exists, otherwise a dedicated GitHub issue per tag) and always use it. A failure before the workflow publishes a Release has no Release, so it goes in the issue.
 
 ### 1.3. Failure record template (used in F1 and F2)
 
@@ -182,7 +184,7 @@ A later success never erases this record.
   - [ ] `pyproject.toml`: `version = "X.Y.Z-rc.N"` under `[project]`
   - [ ] They are identical. Check: `grep -n "__version__" redoubt/__init__.py` and `grep -n "^version" pyproject.toml`.
   - [ ] No other file keeps its own project version. Check by searching for the *previous* version string: `git grep -n "<previous version>"`. Packaging scripts, AppImage metadata, PyInstaller configuration and Windows version resources must read the version from project metadata.
-  - Why: the workflow compares both files with the tag and with the Release title, and fails if they differ.
+  - Why: the workflow compares both files with the tag and fails if they differ; the Release title is set to the tag by the workflow.
 
 - [ ] **1.3 Make sure the work is complete and reviewed.**
   - [ ] The candidate comes from `main`.
@@ -267,7 +269,7 @@ A later success never erases this record.
   git push origin vX.Y.Z-rc.N
   ```
   - Why `-a`: lightweight tags are not allowed.
-  - Pushing the tag does **not** start the CI (see 0.4).
+  - Pushing the tag **starts the release workflow automatically** (see 0.4), which builds and publishes the Pre-release if all checks pass.
   - Mistake before the `push`? Delete the local tag (`git tag -d vX.Y.Z-rc.N`) and redo. **After** the push it is permanent.
 - [ ] **2.3 Verify the remote tag (Procedure P6).** -> **Automation:** `./developers/p6_verify_tag.sh vX.Y.Z-rc.N <commit-sha>` (exits `0` if the tag is annotated, the remote is consistent, and the peeled commit is the expected one).
   ```bash
@@ -280,130 +282,97 @@ A later success never erases this record.
   - If `MISMATCH`: **stop**. The tag cannot be fixed. Abandon this RC (F1) and create the next `rc.N`.
 - [ ] **2.4 From now on the tag is immutable.** Never delete, move or force-push it.
 
-## Phase 3 — Build, check and smoke-test the candidate  **[YOU]**
+## Phase 3 — Automated build and Pre-release publication  **[CI]**
 
-*Goal: the two candidate artifacts and `SHA256SUMS`, built from the exact tagged commit and fully checked, before anything is published. Nothing here is public yet.*
+*Goal: pushing the tag triggers the workflow, which builds both artifacts, verifies them and publishes the Pre-release with its three assets attached.*
 
-- [ ] **3.1 Run Procedure P7** with version `X.Y.Z-rc.N` and tag `vX.Y.Z-rc.N`. It covers: clean checkout of the tag, Linux build, Windows build, static checks, `SHA256SUMS`, smoke tests, build record.
-  - Candidate artifacts: `Redoubt-X.Y.Z-rc.N-x86_64.AppImage`, `Redoubt-X.Y.Z-rc.N-windows-x86_64.zip`, `SHA256SUMS`.
-  - They carry `-rc.N` in file names **and** embedded version metadata.
-- [ ] **3.2** Any check of P7 failed or could not be completed → the tag is already pushed → **F1**. No Release is created.
-- [ ] **3.3** Keep the three files and the build record untouched until phase 4. The checksums you computed now are the reference for phase 6.
+- [ ] **3.1** After pushing the annotated tag `vX.Y.Z-rc.N` (phase 2), `.github/workflows/build-release.yml` starts automatically for that tag.
+- [ ] **3.2** The workflow runs, in order:
+  - `validate`: tag format `vX.Y.Z-rc.N`, annotated tag, peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z-rc.N`;
+  - `test`: complete pytest suite on the tagged commit (same command as phase 1, coverage ≥ 75), Python 3.12.16;
+  - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt -ll --skip B104`;
+  - `build-linux`: AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and constraints) + P2 static checks (glibc ≤ 2.35);
+  - `build-windows`: ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, constraints) + P4 structure/hygiene/PE x86_64 checks;
+  - `package`: downloads both artifacts, verifies ZIP structure and PE architecture, writes `SHA256SUMS`, runs P1;
+  - `publish`: creates the GitHub Pre-release on the existing tag (title = tag, notes = `RELEASE_NOTES.md`, assets = AppImage, ZIP, `SHA256SUMS`, `--prerelease`). It refuses if a Release for the tag already exists.
+- [ ] **3.3** Candidate artifacts are:
+  - `Redoubt-X.Y.Z-rc.N-x86_64.AppImage`
+  - `Redoubt-X.Y.Z-rc.N-windows-x86_64.zip`
+  - `SHA256SUMS`
+- [ ] **3.4** If any job before `publish` fails, no Release is created → the tag is already pushed → **F1**. Record the failure, abandon this RC, fix on `main`, and create the next `rc.N`.
+- [ ] **3.5** If all jobs pass, the Pre-release is public automatically with the three assets attached. Never add, replace or remove assets afterwards.
 
-## Phase 4 — Create and publish the Pre-release  **[YOU]**
+## Phase 4 — Watch the workflow and read its report  **[YOU]**
 
-*Goal: the candidate Pre-release exists publicly with its three assets attached. Publishing it starts the CI.*
+*Goal: confirm that the automated run belongs to the intended tag/commit and inspect the test/security logs.*
 
-- [ ] **4.1 Confirm that every check of phase 3 passed.** Never publish with an open failure.
-- [ ] **4.2 Create the Pre-release.** GitHub web UI → Releases → *Draft a new release*:
-  - [ ] **Choose the existing tag** `vX.Y.Z-rc.N` from the list. Never type a new tag name.
-  - [ ] Title: exactly `vX.Y.Z-rc.N`.
-  - [ ] Description: candidate release notes (state, known limitations) and the **build record** from P7.
-  - [ ] **Attach exactly three assets in the form, before publishing**: the AppImage, the ZIP, `SHA256SUMS`. No other file.
-  - [ ] **Set as a pre-release** is ticked.
-  - [ ] It is **not** a draft (a draft does not start the CI).
-  - [ ] Click **Publish release**. This starts the workflow.
-  - Why: the workflow runs only on publication, and it needs the assets already there. After this click nobody adds, replaces or removes an asset.
-  - Expect: a workflow run appears within a minute (`gh run list --limit 5`). If none appears, the Release was probably saved as a draft: check it. Do not upload or re-upload assets.
+- [ ] **4.1** Watch the run:
+  ```bash
+  gh run list --limit 10
+  gh run view <workflow-run-id>
+  ```
+- [ ] **4.2** Confirm the run is for **your exact tag and commit** (tag name and commit hash in the run header).
+- [ ] **4.3** Confirm every mandatory job succeeded: `validate`, `test`, `security`, `build-linux`, `build-windows`, `package`, `publish`.
+- [ ] **4.4** Open and read the `test` job log/report yourself (exit code alone is not enough): 0 failed, 0 errors, no unexpected `XPASS`, every `XFAIL`/skip documented, complete suite ran. Also inspect the `security` and asset-check logs.
+- [ ] **4.5** If any mandatory job failed or could not be established → **F1**. If the failure happened before `publish`, no Release exists; record it in the GitHub issue for the tag. If the Pre-release exists, mark it abandoned in its description as required by F1.
 
-## Phase 5 — CI verification of the candidate  **[CI]**, you check
+## Phase 5 — Review the automated checks and the published Pre-release  **[CI]**, you check
 
-*Goal: an independent automated check of the Release and of the attached files. The CI builds nothing and uploads nothing.*
+*Goal: verify that the pipeline checked and published exactly the expected candidate.*
 
-Publishing the Pre-release starts the release workflow. Watch it: `gh run list --limit 10`, then `gh run view <workflow-run-id>` (read-only). Note the run id.
-
-- [ ] The run is for **your exact tag and commit** (check the tag name and commit hash in the run header).
 - [ ] **Stage 1 — validation gate.** The workflow validated, in this order:
-  - [ ] The Release is consistent with the tag: title equals the tag; flagged **pre-release**; not a draft.
-  - [ ] Exactly the three expected assets are attached, with the expected names (`Redoubt-X.Y.Z-rc.N-x86_64.AppImage`, `Redoubt-X.Y.Z-rc.N-windows-x86_64.zip`, `SHA256SUMS`).
-  - [ ] The tag format is correct (`vA.B.C-rc.N`) and the tag is **annotated**.
-  - [ ] Both version declarations equal the tag version (it fails if they differ).
-  - [ ] Required Python dependencies installed.
-  - [ ] The environment was recorded: Python version, OS, architecture, dependency versions.
+  - [ ] The tag format is correct (`vA.B.C-rc.N`), the tag is **annotated**, and its peeled commit is the checked-out commit.
+  - [ ] Both version declarations equal the tag version (`X.Y.Z-rc.N`); it fails if they differ.
+  - [ ] Required Python dependencies were installed from the pinned constraints file.
   - [ ] The complete test suite ran on the tagged commit (same command as phase 1, nothing excluded).
-  - [ ] The test result was inspected and the job fails if an acceptance criterion is not met (same criteria as step 1.5).
-- [ ] **Stage 2 — asset verification.** Runs only if Stage 1 passed. It checks the files attached to the Release:
-  - [ ] File names and embedded project versions are correct (`-rc.N` present).
-  - [ ] The commit stated in the embedded build info equals the commit of the tag (proposed in P7; skip this line until build info exists).
-  - [ ] Architecture is correct (x86_64).
-  - [ ] AppImage/ZIP structure is as expected; the ZIP contains `redoubt/Redoubt.exe` and `redoubt/_internal/...`.
-  - [ ] Prohibited content is absent: `__pycache__/`, `*.pyc`, `.pytest_cache/`, temporary build files, local configuration files, development-only dependencies, unintended logs, debugging artifacts (unless the app explicitly needs them).
-  - [ ] All required runtime files are present.
-  - [ ] Linux: ELF architecture and required `GLIBC_*` versions checked on the executable and bundled native libraries.
-  - [ ] Windows: executable format checked; `Redoubt.exe` is x86_64.
-  - [ ] `SHA256SUMS` has one entry per distributable binary asset, none for itself, and every listed checksum matches the attached file.
-- [ ] **Traceability** of the verification was recorded by the workflow: tag, commit hash, workflow run id, asset file names and SHA-256. It does **not** prove how, where or with which tools the files were built: that rests on your build record.
-- [ ] You opened the test report in the run log and checked it yourself (exit code alone is not enough).
-- If any mandatory job failed: the assets are already public. Go to **F1**.
+  - [ ] Security scans (`pip-audit`, `bandit`) passed.
+- [ ] **Stage 2 — build and asset verification.**
+  - [ ] The Linux AppImage was built from the tagged commit on Ubuntu 22.04 / Python 3.12.16 and passed P2 (x86_64, extraction, hygiene, glibc ≤ 2.35).
+  - [ ] The Windows ZIP was built from the tagged commit on `windows-2022` / Python 3.12.10 with PyInstaller `--onedir` and passed P4 (structure `redoubt/Redoubt.exe` + `redoubt/_internal/...`, hygiene, PE x86_64).
+  - [ ] `SHA256SUMS` has one entry per binary asset, none for itself, and every listed checksum matches (P1).
+- [ ] **Stage 3 — publication.**
+  - [ ] The Release exists on the exact tag, title equals the tag, marked **pre-release**, not draft.
+  - [ ] Exactly the three expected assets are attached: `Redoubt-X.Y.Z-rc.N-x86_64.AppImage`, `Redoubt-X.Y.Z-rc.N-windows-x86_64.zip`, `SHA256SUMS`.
+- [ ] **Traceability** is recorded in the workflow log: tag, commit hash, workflow run id, asset file names and SHA-256, dependency versions (`pip freeze`). The workflow does not perform manual smoke tests; those are phase 6.
+- [ ] If any mandatory job failed before `publish`, no Release exists → **F1** (record in the tag issue). If the Pre-release exists and a check failed → **F1** (mark the Pre-release abandoned).
 
 ## Phase 6 — Verify the published candidate files  **[YOU]**
 
-*Goal: prove that what users can download works and is what you built. Local build output is not enough: use the published assets.*
+*Goal: prove that what users can download works. The workflow's static checks are not enough: use the published assets.*
 
 - [ ] **6.1 Download** the Linux asset, the Windows asset and `SHA256SUMS` from the Pre-release into one empty folder (browser, or `gh release download vX.Y.Z-rc.N --dir ./dl`).
 - [ ] **6.2 Run Procedure P1** (checksums). Must pass **before** you launch anything. -> **Automation:** `./developers/p1_checksums.sh SHA256SUMS Redoubt-X.Y.Z-rc.N-x86_64.AppImage Redoubt-X.Y.Z-rc.N-windows-x86_64.zip` (exits `0` if all checksums match).
-- [ ] **6.3** The three published checksums are **identical** to the ones you computed in phase 3. A difference means the files changed between your build and the download: failed check.
+- [ ] **6.3** The published checksums match the `SHA256SUMS` attached to the Pre-release and the `release-assets` workflow artifact of the same run, if downloaded. A difference means the files changed: failed check.
 - [ ] **6.4 Run Procedure P2** (static checks on the AppImage) and **P3** (run it on glibc 2.35 and record the result). -> **Automation P2:** `./developers/p2_appimage.sh Redoubt-X.Y.Z-rc.N-x86_64.AppImage [MAX_GLIBC]` (checks x86_64 arch, hygiene, and that the highest `GLIBC_*` symbol is ≤ `MAX_GLIBC`, default `2.35`; exits `0` if OK).
 - [ ] **6.5 Run Procedure P4** (static checks on the Windows ZIP) and **P5** (run it on Windows).
 - [ ] **6.6** Asset names and versions are right; the assets are the ones the CI checked.
 - [ ] **6.7** Any check failed or could not be completed → **F1**.
-- Why again after phase 3: identical checksums prove the files did not change; they do not replace running the checks on what users actually download.
+- Why again after the workflow: the workflow checks static properties of the artifacts; they do not replace running the published files (S1–S7) on Linux glibc 2.35 and Windows.
 
 ## Phase 7 — Declare VALIDATED and freeze  **[YOU]**
 
-*Goal: officially record that this RC passed everything, and lock it.*
+*Goal: declare that this RC passed everything and lock it.*
 
 - [ ] **7.1 Confirm all conditions are true:**
-  - [ ] Phase 3 checks (P7) passed before publication.
-  - [ ] CI Stage 1 passed.
-  - [ ] CI Stage 2 passed.
-  - [ ] The Pre-release contains exactly the three required assets, attached by you at creation and unchanged since.
-  - [ ] Published checksums match the published `SHA256SUMS` and your phase 3 checksums.
+  - [ ] The automated workflow (`validate`, `test`, `security`, `build-linux`, `build-windows`, `package`, `publish`) succeeded for the exact candidate tag and commit.
+  - [ ] Phase 5 Stage 1–3 checks passed.
+  - [ ] The Pre-release contains exactly the three required assets attached by the workflow and unchanged since.
+  - [ ] Published checksums match the published `SHA256SUMS`.
   - [ ] You completed every check of phase 6 on Linux and Windows.
-  - [ ] The workflow run belongs to the exact candidate tag and commit.
   - [ ] No unresolved mandatory failure.
-  - Why: you may only write the record when all of this is true. Never write it early or "provisionally".
+  - Why: you may only declare the RC VALIDATED when all of this is true. Never declare it early or "provisionally".
 
-- [ ] **7.2 Collect the values** for the record:
-
-  | Field | How to get it |
-  |---|---|
-  | `Candidate-Commit` | `git rev-parse 'vX.Y.Z-rc.N^{commit}'` (full 40-character hash) |
-  | `Validation-Workflow-Run` | The run id from phase 5 |
-  | `Linux-Artifact-SHA256` | `grep AppImage SHA256SUMS` (first column) |
-  | `Windows-Artifact-SHA256` | `grep windows SHA256SUMS` (first column) |
-  | `SHA256SUMS-SHA256` | `sha256sum SHA256SUMS` (first column) |
-  | `Validated-At-UTC` | `date -u +%Y-%m-%dT%H:%M:%SZ` |
-
-- [ ] **7.3 Add the record to the candidate Pre-release description** (GitHub web UI: Release → Edit → description; do not touch assets or the tag; editing does not restart the CI). Replace **every** placeholder with a real value:
-  ```text
-  <!-- REDOUBT-VALIDATION-RECORD -->
-  Validation-Status: VALIDATED
-  Candidate-Tag: vX.Y.Z-rc.N
-  Candidate-Commit: <full-commit-sha>
-  Validation-Workflow-Run: <workflow-run-id>
-  Linux-Artifact-SHA256: <sha256>
-  Windows-Artifact-SHA256: <sha256>
-  SHA256SUMS-SHA256: <sha256>
-  Validated-At-UTC: <YYYY-MM-DDTHH:MM:SSZ>
-  <!-- END-REDOUBT-VALIDATION-RECORD -->
-  ```
-  - Why: the stable workflow reads this record and refuses to continue if any field is missing or wrong. It is the official declaration of VALIDATED.
-  - [ ] The commit is the exact candidate commit; the run is the one that verified these assets.
-  - [ ] The checksums equal those of the assets attached to the Pre-release.
-  - [ ] Only maintainers can edit candidate release descriptions (repository permissions). If anyone changes the record later, it is invalid until you redo the checks and restore a correct one.
-
-- [ ] **7.4 Freeze.** The candidate commit, tag and assets are now unchangeable. The only allowed change before the stable tag is the single commit of phase 8. Nothing else may be merged to `main` in between.
+- [ ] **7.2 Freeze.** The candidate commit, tag and assets are now unchangeable. The only allowed change before the stable tag is the single commit of phase 8. Nothing else may be merged to `main` in between.
 
 ## F1 — RC failure  **[YOU]**
 
-*Use when: a P7 check or smoke test failed after the tag; a mandatory CI job failed; you found a defect; the version, configuration or an asset is wrong; a required result cannot be established; the published candidate failed verification; the tag points to the wrong commit.*
+*Use when: any mandatory workflow job failed; a smoke test failed; you found a defect; the version, configuration or an asset is wrong; a required result cannot be established; the published candidate failed verification; the tag points to the wrong commit.*
 
 - [ ] The RC is **ABANDONED**. It is never promoted to stable.
 - [ ] Record the failure (template 1.3): job or procedure, run id (if any), tag, commit, result, cause if known. Where it goes: the Pre-release description if one exists, otherwise the GitHub issue for the tag.
 - [ ] Leave the RC tag untouched. Leave published RC assets untouched (no replacing, no deleting).
 - [ ] If a Pre-release exists, mark it as abandoned in its description with the reason.
-- [ ] If no Pre-release was created (failure in phase 3), do **not** create one now.
+- [ ] If the workflow failed before `publish` and no Pre-release was created, do **not** create one now; the record goes in the GitHub issue for the tag.
 - [ ] Investigate the original failure and document its resolution. Retrying is allowed **for investigation only**; a retry never turns a failed RC into VALIDATED, even when you suspect a timing, network or resource cause.
 - [ ] Fix on `main`: implement, commit, push.
 - [ ] Create a new RC with the next number (a new cycle if the intended `X.Y.Z` changed) and **restart at phase 1**.
@@ -420,13 +389,12 @@ Publishing the Pre-release starts the release workflow. Watch it: `gh run list -
 
 *Goal: exactly one commit between the validated RC and the stable tag. It changes only the version numbers and the release notes, so the stable code is the validated code.*
 
-**Automation (phase 8 and steps 9.1 to 9.4 in one run):** `./developers/promote_rc_to_stable.sh vX.Y.Z-rc.N` is a dry run with read-only checks (record, run, checksums, tag, one-commit rule). Adding `--execute` (and `--notes FILE` if `RELEASE_NOTES.md` still needs its final text) does steps 8.2 to 9.4: edit, one commit, diff check, full tests, annotated tag with trailer, a typed confirmation, atomic push of `main` and the tag, and P6 on the remote. Any failure before the push rolls the local repository back. You still choose the RC explicitly, read the test summary before confirming, and then do the build (phase 10) and create the Release (phase 11) yourself. The script lives in the repository, so it must be part of the validated RC commit: changing it afterwards breaks the one-commit rule.
+**Automation (phase 8 and steps 9.1 to 9.4 in one run):** `./developers/promote_rc_to_stable.sh [vX.Y.Z | vX.Y.Z-rc.N]` expects `redoubt/__init__.py` and `pyproject.toml` already set to stable `X.Y.Z` and `RELEASE_NOTES.md` already final for `vX.Y.Z`. It verifies both version declarations match and contain no `-rc` suffix, checks the `RELEASE_NOTES.md` heading, commits all pending changes as `Prepare vX.Y.Z`, pushes `main`, creates and pushes the annotated tag `vX.Y.Z` (with a `Validated-RC` trailer when the RC tag is passed), and verifies the tag remotely with P6. The tag push triggers the release workflow. See `developers/DOCUMENTATION.md` for full script documentation. The script lives in the repository, so it must be part of the validated RC commit: changing it afterwards breaks the one-commit rule.
 
 - [ ] **8.1 Identify the validated candidate.**
   - [ ] Same `X.Y.Z` as the stable you are preparing.
   - [ ] Its state is `VALIDATED` (no other state is acceptable).
-  - [ ] The validation record in its Pre-release matches the candidate tag, commit, workflow run and the checksums of the published assets.
-  - [ ] The Pre-release exists, is a pre-release (not a draft), and its tag and assets are unchanged.
+  - [ ] The Pre-release exists, is a pre-release (not a draft), contains exactly the three required assets, and its tag and assets are unchanged.
   - [ ] You choose this candidate **explicitly**. It is never picked automatically as "the highest rc".
 - [ ] **8.2 Create one dedicated commit on `main`** (the stable tag must not point to the candidate commit, because the version files must change):
   - [ ] Its **parent is the validated RC commit**. Nothing else was committed in between.
@@ -457,8 +425,8 @@ Publishing the Pre-release starts the release workflow. Watch it: `gh run list -
   git tag -a vX.Y.Z -m "Release vX.Y.Z (Validated-RC: vX.Y.Z-rc.N)"
   git push origin vX.Y.Z
   ```
-  - Why the trailer: the stable workflow reads it to find which RC you validated. It must name the candidate from step 8.1, never an abandoned or unverified one.
-  - Pushing the tag does **not** start the CI.
+  - The `Validated-RC` trailer records which RC was validated; it must name the candidate from step 8.1, never an abandoned or unverified one. Passing `vX.Y.Z-rc.N` to `promote_rc_to_stable.sh` writes this trailer automatically.
+  - Pushing the tag **starts the release workflow automatically**, which builds and publishes the stable Release if all checks pass.
   - Mistake before the `push`? Delete the local tag and redo. After the push, see F2.
 - [ ] **9.3 Verify locally:**
   ```bash
@@ -477,59 +445,50 @@ Publishing the Pre-release starts the release workflow. Watch it: `gh run list -
   - [ ] The tag points to the stable preparation commit.
   - [ ] Both version files in the tag contain `X.Y.Z`.
   - [ ] The diff stat is the permitted files only.
-- [ ] **9.4 Verify remotely** (Procedure P6 applied to the stable tag): `git ls-remote origin refs/tags/vX.Y.Z 'refs/tags/vX.Y.Z^{}'` returns a tag-object hash and a peeled commit hash **equal** to the local ones. If either differs: **stop**, build nothing (F2.5).
+- [ ] **9.4 Verify remotely** (Procedure P6 applied to the stable tag): `git ls-remote origin refs/tags/vX.Y.Z 'refs/tags/vX.Y.Z^{}'` returns a tag-object hash and a peeled commit hash **equal** to the local ones. If either differs: **stop**; the tag is already pushed and the workflow may have started, so cancel the workflow if possible and follow F2.5.
 - [ ] **9.5 From now on:** the tag and its tree are immutable; the identifier `X.Y.Z` is **consumed** forever. Do not push any product/source, test, dependency, build, packaging, CI/CD or release-tooling change for this version. The only exception is the optional post-tag non-core commit in phase 14, and it is forbidden until phase 13 has recorded `VERIFIED`.
 
-## Phase 10 — Build, check and smoke-test the stable  **[YOU]**
+## Phase 10 — Automated stable build and checks  **[CI]**
 
-*Goal: the two stable artifacts and `SHA256SUMS`, built from the stable tag's commit and fully checked, before anything is published. This is a new build: it never reuses or relabels candidate files.*
+*Goal: pushing the stable tag starts the workflow, which builds the stable artifacts from the stable tag's commit and runs all checks before publication.*
 
-- [ ] **10.1 Run Procedure P7** with version `X.Y.Z` and tag `vX.Y.Z`.
-  - Stable artifacts: `Redoubt-X.Y.Z-x86_64.AppImage`, `Redoubt-X.Y.Z-windows-x86_64.zip`, `SHA256SUMS`.
-  - **No `-rc` anywhere**: file names, embedded metadata, About screen.
-  - The checkout is the stable tag, not the RC tag.
-- [ ] **10.2** Any check of P7 failed or could not be completed → **F2**. No Release is created.
-- [ ] **10.3** Keep the three files and the build record untouched until phase 11. The checksums you computed now are the reference for phase 13.
+- [ ] **10.1** The push of tag `vX.Y.Z` starts `.github/workflows/build-release.yml` automatically.
+- [ ] **10.2** The workflow runs, in order:
+  - `validate`: tag format `vX.Y.Z`, annotated tag, peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z`;
+  - `test`: complete pytest suite on the tagged commit (coverage ≥ 75), Python 3.12.16;
+  - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt -ll --skip B104`;
+  - `build-linux`: stable AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and constraints) + P2 static checks (glibc ≤ 2.35);
+  - `build-windows`: stable ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, constraints) + P4 checks (structure `redoubt/Redoubt.exe` + `redoubt/_internal/...`, hygiene, PE x86_64);
+  - `package`: verifies the ZIP from Linux, writes `SHA256SUMS`, runs P1.
+  - Stable artifacts: `Redoubt-X.Y.Z-x86_64.AppImage`, `Redoubt-X.Y.Z-windows-x86_64.zip`, `SHA256SUMS`; **no `-rc` anywhere**; the checkout is the stable tag.
+- [ ] **10.3** If any job before `publish` fails, no Release is created → **F2**. The tag is already pushed and immutable; `X.Y.Z` stays consumed.
 
-## Phase 11 — Create and publish the stable Release  **[YOU]**
+## Phase 11 — Automatic stable Release publication  **[CI]**
 
-*Goal: the stable Release exists publicly with its three assets attached. Publishing it starts the CI.*
+*Goal: the workflow publishes the stable Release on the existing tag with its three assets attached.*
 
-- [ ] **11.1 Confirm that every check of phase 10 passed.** Never publish with an open failure.
-- [ ] **11.2 Create the Release.** GitHub web UI → Releases → *Draft a new release*:
-  - [ ] **Choose the existing tag** `vX.Y.Z`. Never type a new tag name.
-  - [ ] Title: exactly `vX.Y.Z`.
-  - [ ] Description: the final `RELEASE_NOTES.md` content and the **build record** from P7.
-  - [ ] **Attach exactly three assets in the form, before publishing**: AppImage, ZIP, `SHA256SUMS`.
-  - [ ] **Not** marked as pre-release. **Not** a draft.
-  - [ ] **"Set as the latest release" is unticked.** It is ticked only after VERIFIED (step 13.7).
-  - [ ] Click **Publish release**. This starts the workflow.
-  - Why: the stable Release is public the moment you publish it, before the CI has checked anything. The "latest" flag stays off so that tools following the latest release do not announce an unverified version.
-  - Expect: a workflow run appears within a minute. If none appears, the Release was probably saved as a draft: check it. Do not upload or re-upload assets.
+- [ ] **11.1** When all previous jobs pass, the `publish` job creates the GitHub Release automatically:
+  - [ ] tag `vX.Y.Z`, title exactly `vX.Y.Z`;
+  - [ ] description read from `RELEASE_NOTES.md` on the tagged commit;
+  - [ ] exactly three assets attached by the workflow: AppImage, ZIP, `SHA256SUMS`;
+  - [ ] not a pre-release, not a draft;
+  - [ ] marked as **latest** by the workflow (`--latest`).
+- [ ] **11.2** If a Release for `vX.Y.Z` already exists, the `publish` job fails and refuses to modify or re-upload assets. Never add, replace or remove assets manually.
+- [ ] **11.3** The stable Release is public as soon as the workflow publishes it; the manual phase 13 verification is still required before the verdict `VERIFIED`. Any failure after publication → **F2**.
 
-## Phase 12 — CI verification of the stable  **[CI]**, you check
+## Phase 12 — Check the stable workflow run and published Release  **[YOU]**
 
-*The stable workflow verifies independently. It never reuses candidate files and builds nothing.*
+*Goal: confirm the automated pipeline succeeded for the stable tag and that the published Release is consistent.*
 
-- [ ] The run belongs to your stable tag and commit (note the run id).
-- [ ] The Release is consistent with the tag: title equals the tag; **not** a pre-release; not a draft; exactly the three expected assets with the expected names.
+- [ ] The run belongs to your stable tag and commit (note the run id from `gh run list`).
+- [ ] `validate`, `test`, `security`, `build-linux`, `build-windows`, `package`, `publish` all succeeded.
 - [ ] Tag format valid and tag **annotated**; both version files equal `X.Y.Z`.
-- [ ] **The workflow verified the associated candidate** (it fails if any item cannot be established; a green run or a published candidate alone proves nothing):
-  - [ ] It read the `Validated-RC` trailer.
-  - [ ] The candidate tag exists, is annotated, and has the same `X.Y.Z`.
-  - [ ] The candidate has a successful release workflow run.
-  - [ ] The candidate GitHub Pre-release exists, is a pre-release, not a draft.
-  - [ ] It read the **current** validation record and checked every field (no cached result).
-  - [ ] The recorded commit equals the peeled candidate tag commit.
-  - [ ] The recorded workflow run belongs to the candidate tag and commit and succeeded.
-  - [ ] It checked the candidate assets' checksums against the record and `SHA256SUMS`.
-  - [ ] **The stable commit is the direct child of the candidate commit** (exactly one commit apart).
-  - [ ] The diff contains only the permitted files.
-- [ ] The complete automated test suite passed on the stable tag's commit.
-- [ ] **Asset verification** passed on the attached stable files: all checks of phase 5 Stage 2, with **no `-rc`** in file names or embedded metadata.
-- [ ] Traceability of the verification recorded (as in phase 5).
-- [ ] No mandatory job failed or was skipped unexpectedly.
-- If any mandatory job failed: **F2**. The Release is already public.
+- [ ] The complete automated test suite passed on the stable tag's commit; security scans passed.
+- [ ] Automated asset checks passed: stable names with no `-rc`, x86_64, `redoubt/Redoubt.exe` + `redoubt/_internal/...`, hygiene, glibc ceiling ≤ 2.35, `SHA256SUMS` valid.
+- [ ] The Release is consistent with the tag: title equals the tag; **not** a pre-release; not a draft; exactly the three expected assets.
+- [ ] Traceability is recorded in the workflow log: tag, commit hash, run id, asset names/SHA-256, dependency versions (`pip freeze`).
+- [ ] The workflow does not automatically verify the association with the validated RC or the one-commit diff; those remain maintainer checks in phase 8 / phase 13.
+- [ ] If any mandatory job failed: if no Release exists, do not create one and follow **F2.2**; if the Release exists, it is already public → **F2**.
 
 ## Phase 13 — Verify the published stable release  **[YOU]**
 
@@ -538,16 +497,16 @@ Publishing the Pre-release starts the release workflow. Watch it: `gh run list -
 - [ ] **13.1** The Release shows the right tag, title, final release notes, and all expected assets with correct names and versions. No candidate assets, no unintended files.
 - [ ] **13.2** Download the **published** AppImage, ZIP and `SHA256SUMS` into a fresh empty folder.
 - [ ] **13.3 Run P1.** -> **Automation:** `./developers/p1_checksums.sh SHA256SUMS Redoubt-X.Y.Z-x86_64.AppImage Redoubt-X.Y.Z-windows-x86_64.zip` (exits `0` if all checksums match).
-- [ ] **13.4** The three published checksums are **identical** to the ones you computed in phase 10 (no asset replaced or modified).
+- [ ] **13.4** The published checksums match the `SHA256SUMS` attached to the Release and, if downloaded, the `release-assets` workflow artifact of the same run. A difference means the files changed: failed check.
 - [ ] **13.5** Asset names and versions are correct (no `-rc`); the assets correspond to the stable tag and the workflow run.
 - [ ] **13.6 Run P2, P3, P4, P5** on the published files. P3 must use glibc 2.35 (or the oldest supported environment with equal or older glibc); record the distribution and glibc version. The About screen shows `X.Y.Z`.
   - [ ] **Automation for P2:** `./developers/p2_appimage.sh Redoubt-X.Y.Z-x86_64.AppImage` (checks x86_64 arch, hygiene, and glibc ceiling ≤ 2.35; exits `0` if OK).
-  - Pre-publication checks (phase 10) never substitute these post-publication checks.
+  - Automated workflow checks (phase 10/12) never substitute these post-publication checks.
 - [ ] **13.7 Verdict.**
-  - [ ] **All passed → record `VERIFIED`**, only if every condition holds: stable tag valid and immutable; the Release was created by you from that tag with the three assets attached at creation; the stable workflow passed; you downloaded the exact published assets; checksums match `SHA256SUMS` and your phase 10 checksums; post-publication checks passed; no unresolved mandatory failure.
+  - [ ] **All passed → record `VERIFIED`**, only if every condition holds: stable tag valid and immutable; the Release was created by the workflow from that tag with the three assets attached; the stable workflow passed; you downloaded the exact published assets; checksums match `SHA256SUMS`; post-publication checks passed; no unresolved mandatory failure.
   - Never call it VERIFIED before this step is completed.
   - [ ] **Even one mandatory check failed → F2 immediately.**
-  - [ ] After VERIFIED: tick "Set as the latest release" (web UI: Release → Edit). Do not touch tag, assets or title.
+  - [ ] The workflow already marks the stable Release as latest. Do not touch the tag, assets or title afterwards.
 
 ## Phase 14 — Optional post-tag non-core updates  **[YOU]**
 
@@ -672,7 +631,7 @@ git ls-remote origin refs/tags/vX.Y.Z 'refs/tags/vX.Y.Z^{}'
 
 ## F2 — Stable failure  **[YOU]**
 
-*Use when: a P7 check or smoke test failed after the stable tag; any mandatory stable workflow job failed; a check of phase 13 failed; the tag or Release was created wrongly.*
+*Use when: any mandatory workflow job failed (before or after publication); a smoke test failed; a check of phase 13 failed; the tag or Release was created wrongly.*
 
 ### F2.1. Decide what kind of failure it is
 
@@ -688,11 +647,11 @@ A failed test, or a failed source/config/build/packaging/checksum/compatibility/
 ### F2.2. If it is a release defect (or a failed verification)
 
 - [ ] Classify the stable tag as **BROKEN**. Record the failure (template 1.3).
-- [ ] **If no Release exists yet** (failure in phase 10): do **not** create one. The record goes in the GitHub issue for the tag.
+- [ ] **If the workflow failed before `publish` and no Release exists yet** (phases 10–11): do **not** create one manually. The record goes in the GitHub issue for the tag.
 - [ ] **If the Release exists** (failure in phases 12 or 13), immediately:
   - [ ] Mark the Release **BROKEN**.
   - [ ] Change it to a **pre-release**.
-  - [ ] Make sure it is **not** marked as latest.
+  - [ ] Make sure it is **not** marked as latest (the workflow marks stable Releases as latest automatically).
   - [ ] Add a clear warning to the description naming the affected artifact and the observed failure.
   - [ ] Leave the tag and published assets unchanged. Never replace or silently edit an asset.
   - [ ] Do **not** retry the check to avoid or reverse the verdict. Later investigation may explain the cause but can never silently restore VERIFIED.
@@ -701,9 +660,9 @@ A failed test, or a failed source/config/build/packaging/checksum/compatibility/
 
 ### F2.3. If it is a confirmed infrastructure failure
 
-- [ ] **In the build (phase 10), before the Release is published:** you may repeat the build **once** immediately on the same tag and a clean checkout. If the same failure persists, stop, wait until the service is available, then do one new attempt. A retry never skips or weakens a check of P7.
-- [ ] **In the CI (phase 12), after publication:** you may do **one** immediate re-run of the same workflow run (same tag, same Release, same assets; nothing is re-uploaded). If the same infrastructure failure persists, stop, wait, then one new re-run.
-- [ ] While waiting, state in the Release description that verification is pending. Keep it not marked as latest.
+- [ ] **Before the Release is published (workflow failed before `publish`):** you may re-run the failed workflow run **once** immediately on the same tag and commit. If the same failure persists, stop, wait until the service is available, then do one new run of the same workflow on the same tag. A retry never skips or weakens a check.
+- [ ] **After publication:** do not re-run the build/publish workflow; never re-upload or modify assets. If a phase 12/13 verification could not complete because of an external service, retry only that verification once.
+- [ ] While verification is pending, state it in the Release description. Keep it not marked as latest if you can.
 - [ ] The tag and version stay consumed. If the retry exposes a real failure, go to F2.2.
 
 ### F2.4. If publication itself went wrong
@@ -714,16 +673,16 @@ A failed test, or a failed source/config/build/packaging/checksum/compatibility/
 
 ### F2.5. If the tag or the Release was created wrongly
 
-- [ ] The tag points to the wrong commit, carries a wrong `Validated-RC`, or was created lightweight (for example because a new tag name was typed in the Release form): this is a confirmed configuration defect → F2.2.
-- [ ] The Release was created with the wrong title or flags: F2.2 as well. Do not correct it silently.
+- [ ] The tag points to the wrong commit, carries a wrong `Validated-RC`, or was created lightweight: this is a confirmed configuration defect → F2.2. The workflow may already have started from the tag push; cancel it if possible and do not publish manually.
+- [ ] The Release has the wrong title or flags (for example not marked pre-release when it should be): F2.2 as well. Do not correct it silently.
 
 ---
 
 # PROCEDURES (referenced above)
 
-These are defined once so the phases do not repeat them. The commands are suggested tools; any equivalent method that gives the same evidence is acceptable. Run P1 to P6 on the **exact files downloaded from the release**, in an empty working folder; P7 runs on your build machines before publication.
+These are defined once so the phases do not repeat them. The commands are suggested tools; any equivalent method that gives the same evidence is acceptable. Run P1 to P6 on the **exact files downloaded from the release**, in an empty working folder; P7 describes the automated build and static checks performed by the release workflow after a tag push.
 
-**Automation:** repeatable checks are also available as scripts in `developers/` (alternative to manual commands, same logic, exits `0` if all OK): `verify_versions.sh` (phase 1.2), `p6_verify_tag.sh` (P6), `p1_checksums.sh` (P1), `p2_appimage.sh` (P2), `promote_rc_to_stable.sh` (phase 8 and steps 9.1 to 9.4).
+**Automation:** repeatable checks are also available as scripts in `developers/` (alternative to manual commands, same logic, exits `0` if all OK): `verify_versions.sh` (phase 1.2), `p6_verify_tag.sh` (P6), `p1_checksums.sh` (P1), `p2_appimage.sh` (P2), `promote_rc_to_stable.sh` (phase 8 and steps 9.1 to 9.4). Full script documentation is in `developers/DOCUMENTATION.md`.
 
 ## P1 — Verify checksums (always before launching anything)
 
@@ -739,7 +698,7 @@ These are defined once so the phases do not repeat them. The commands are sugges
   Get-FileHash .\Redoubt-X.Y.Z-windows-x86_64.zip -Algorithm SHA256
   ```
   Compare the `Hash` (case-insensitive) with the matching line in `SHA256SUMS`. For candidates the file name contains `-rc.N`.
-- [ ] Where the process requires it (phase 7, stable workflow), the `SHA256SUMS` file itself is checked against the checksum in the record (`sha256sum SHA256SUMS`). A manifest cannot contain its own checksum.
+- [ ] `SHA256SUMS` never lists itself; a manifest cannot contain its own checksum. Where a checksum of the manifest is recorded in a build record, `sha256sum SHA256SUMS` verifies it.
 - Why: a checksum proves the file you downloaded is exactly the file the release published (integrity). It does not prove who built it; the project trusts that only authorized maintainers can push tags and publish.
 
 ## P2 — Static checks on the Linux AppImage
@@ -770,7 +729,7 @@ These are defined once so the phases do not repeat them. The commands are sugges
 - [ ] On the glibc 2.35 machine (or the oldest supported one with equal/older glibc): `ldd --version | head -1`. Record the distribution (`cat /etc/os-release`) and the glibc version.
 - [ ] Run the smoke test from section 1.2 (S1–S7) with the AppImage under test.
 - [ ] Any traceback, missing library, wrong version string, or failed step = failed check.
-- [ ] Record the tested distribution and glibc version in the release record.
+- [ ] Record the tested distribution and glibc version in your verification notes (for example the Release description or failure record).
 - [ ] The AppImage is never declared compatible with an environment whose glibc is lower than the verified minimum.
 
 ## P4 — Static checks on the Windows ZIP
@@ -799,41 +758,19 @@ These are defined once so the phases do not repeat them. The commands are sugges
 - [ ] For the stable tag, both hashes also equal the local ones.
 - [ ] Any mismatch: **stop** and follow F1 (candidate) or F2 (stable).
 
-## P7 — Build, check and smoke-test (before publication)  **[YOU]**
+## P7 — Automated build and static checks in the release workflow  **[CI]**
 
-*Inputs: the tag `<TAG>` and its version `<VER>` (`X.Y.Z-rc.N` for a candidate, `X.Y.Z` for stable). Run on your build machines. Nothing is published until all of this passes.*
+*This procedure describes what `.github/workflows/build-release.yml` does after a tag push. It uses GitHub-hosted runners, not the maintainer's machines. Manual smoke tests P3/P5 are performed after publication in phases 6 and 13.*
 
-- [ ] **P7.1 Clean checkout of the tag**, on each build machine:
-  ```bash
-  git clone --branch <TAG> --depth 1 https://github.com/FreyFlyy/Redoubt.git build-<TAG>
-  cd build-<TAG> && git rev-parse HEAD && git status --short
-  ```
-  - [ ] `git rev-parse HEAD` equals the peeled commit of `<TAG>` (`git ls-remote origin 'refs/tags/<TAG>^{}'`).
-  - [ ] `git status --short` is empty before building. Never build from a development working tree.
-- [ ] **P7.2 Linux build** (Ubuntu 22.04, glibc 2.35, x86_64, Python exactly 3.12.16): run the project's packaging script (`packaging/build-appimage.sh`) with the pinned dependencies. Output: `Redoubt-<VER>-x86_64.AppImage`.
-  - [ ] Exact versions of build tools and dependencies are recorded (step P7.7).
-- [ ] **P7.3 Windows build** (Windows 10 22H2, x86_64, Python exactly 3.12.10, PyInstaller `--onedir`, pinned dependencies). Output: `Redoubt-<VER>-windows-x86_64.zip` containing `redoubt/Redoubt.exe` and `redoubt/_internal/...`.
-  - [ ] Exact versions of PyInstaller, other tools and dependencies are recorded.
-- [ ] **P7.4 Embedded build info** *(proposed; requires adding it to the packaging scripts)*: each artifact contains a small file stating the version, the commit hash from P7.1, the OS, the architecture, the Python version and the tool versions. It is generated at build time and is **not** committed. Why: it lets the CI check that the files come from the tagged commit. It is self-declared and does not prove the build. Until it exists, CI Stage 2 skips that one check and your build record is the only provenance.
-- [ ] **P7.5 Static checks on the built files**: run **P2** on the AppImage (`./developers/p2_appimage.sh <file>`) and **P4** on the ZIP. They also cover: file names and embedded versions, no prohibited content, all runtime files present, ELF/`GLIBC_*`, PE x86_64.
-- [ ] **P7.6 `SHA256SUMS`**:
-  - [ ] Bring both artifacts into one folder with their final names. The Windows ZIP is transferred between machines: compute its hash on the Windows machine (`Get-FileHash`) and again after the transfer, and compare. A difference = failed transfer: repeat the transfer; if it persists, failed check.
-  - [ ] Generate: `sha256sum Redoubt-<VER>-x86_64.AppImage Redoubt-<VER>-windows-x86_64.zip > SHA256SUMS`. One entry per distributable binary asset, none for itself.
-  - [ ] Verify before upload: `sha256sum -c SHA256SUMS` → every line `OK`. Write down the three checksums (AppImage, ZIP, `SHA256SUMS`): they are the reference for phases 6 and 13.
-- [ ] **P7.7 Smoke tests on the built files**: **P3** on the AppImage (glibc 2.35) and **P5** on the Windows build (S1–S7). The About screen shows `<VER>`.
-- [ ] **P7.8 Build record**, to paste in the Release description:
-  ```text
-  Built-By: <maintainer>
-  Built-At-UTC: <YYYY-MM-DDTHH:MM:SSZ>
-  Tag: <TAG>
-  Commit: <full-commit-sha>
-  Linux-Build: <OS and glibc>, x86_64, Python 3.12.16, <tool and dependency versions>
-  Windows-Build: Windows 10 22H2, x86_64, Python 3.12.10, PyInstaller <version>, <dependency versions>
-  Smoke-Test-Linux: <distribution, glibc, S1-S7 result>
-  Smoke-Test-Windows: <S1-S7 result>
-  ```
-  - [ ] Every placeholder replaced with a real value.
-- [ ] **P7.9** Any check failed or could not be completed → the tag is already pushed → **F1** (candidate) or **F2** (stable). No Release is created. A failed check is not repeated until it passes (rule 2); the only retry allowed is the infrastructure retry of F2.3.
+- [ ] **P7.1 Exact tag checkout and validation**: `validate` checks that `<TAG>` is annotated, that its peeled commit equals the checked-out commit, and that both version declarations equal `<VER>` (tag without leading `v`).
+- [ ] **P7.2 Linux build**: `build-linux` runs on Ubuntu 22.04 x86_64 (glibc 2.35) with Python exactly 3.12.16 and `packaging/constraints-linux.txt`. It installs pinned appimagetool 1.9.1, runs `packaging/build-appimage.sh`, and produces `Redoubt-<VER>-x86_64.AppImage`.
+- [ ] **P7.3 Windows build**: `build-windows` runs on GitHub-hosted `windows-2022` (Windows Server 2022; for exact Windows 10 22H2 a self-hosted runner is required) with Python exactly 3.12.10 and `packaging/constraints-windows.txt`. It runs `packaging/build-windows.ps1` with PyInstaller `--onedir` and produces `Redoubt-<VER>-windows-x86_64.zip` containing `redoubt/Redoubt.exe` and `redoubt/_internal/...`.
+- [ ] **P7.4 Embedded build info** *(proposed; not implemented)*: artifacts do not currently embed a build-info file; the workflow run log and `pip freeze` output provide the toolchain/dependency traceability.
+- [ ] **P7.5 Static checks**: `build-linux` runs `developers/p2_appimage.sh` (x86_64, extraction, hygiene, glibc ceiling 2.35); `build-windows` checks ZIP structure, hygiene and PE x86_64; `package` re-checks the ZIP from Linux.
+- [ ] **P7.6 `SHA256SUMS`**: `package` computes `sha256sum` for the AppImage and ZIP, writes `SHA256SUMS`, verifies it with `developers/p1_checksums.sh`, and uploads the `release-assets` workflow artifact. `publish` attaches exactly the AppImage, ZIP and `SHA256SUMS` to the Release.
+- [ ] **P7.7 Manual smoke tests**: the workflow does **not** run S1–S7. Run **P3** (AppImage on glibc 2.35) and **P5** (Windows ZIP) on the published files in phase 6 (RC) or phase 13 (stable).
+- [ ] **P7.8 Build record** *(optional)*: the workflow records tag, commit, run id, runner OS, Python versions and dependency versions in its logs. If you want a summary in the Release description, add it manually without touching tag or assets.
+- [ ] **P7.9 Failure**: any job failing before `publish` means no Release is created → **F1** (candidate) or **F2** (stable), depending on tag type. A failed check is not repeated until it passes (rule 2); the only retry allowed is the infrastructure retry of F2.3.
 
 ---
 
@@ -841,17 +778,15 @@ These are defined once so the phases do not repeat them. The commands are sugges
 
 Releasing `2.3.0`:
 
-1. `rc.1`: phases 1–2 done (local validation, tag pushed). Phase 3: the Linux smoke test fails → **F1**. `v2.3.0-rc.1` = ABANDONED, recorded in a GitHub issue; no Release was created. The tag stays forever. You fix it on `main`.
-2. `rc.2`: set both files to `2.3.0-rc.2`, validate locally, tag `v2.3.0-rc.2`, build, checks and smoke tests pass, create the Pre-release with the three assets, publish. CI Stage 1 fails on a test → **F1**. `rc.2` = ABANDONED, marked in its Pre-release description. Fix the cause.
-3. `rc.3`: everything passes, including phase 6 on the downloaded files. You write the validation record (phase 7). `rc.3` = VALIDATED, frozen.
-4. Phase 8: the stable preparation commit changes `2.3.0-rc.3` → `2.3.0` in the two version files (and finalizes `RELEASE_NOTES.md` if needed); its parent is the `rc.3` commit; the diff shows only the permitted files.
-5. Phase 9: `git tag -a v2.3.0 -m "Release v2.3.0 (Validated-RC: v2.3.0-rc.3)"`, push, verify.
-6. Phase 10: you build Linux and Windows from `v2.3.0`, run the checks and smoke tests, write `SHA256SUMS` and the build record.
-7. Phase 11: you create the stable Release `v2.3.0` from that tag with the three assets attached, not latest, and publish.
-8. Phase 12: CI verifies `rc.3`'s record, the one-commit rule, the tests and the attached files.
-9. Phase 13: you download the published files, checksums equal your phase 10 ones, smoke tests pass → `VERIFIED`. You then set the Release as latest.
-10. After `VERIFIED`, optional documentation/non-core updates may be made in one or more commits under phase 14. The tag and published assets remain unchanged.
-10. Optional phase 14: after `VERIFIED`, one documentation-only commit may be created with `v2.3.0`'s tagged commit as its direct parent. It does not change or rebuild the `v2.3.0` artifacts.
+1. `rc.1`: phases 1–2 done (local validation, annotated tag `v2.3.0-rc.1` pushed). The tag push starts the workflow; it builds and publishes the Pre-release, but phase 6 smoke test fails → **F1**. `v2.3.0-rc.1` = ABANDONED, marked in its Pre-release description. The tag stays forever. You fix it on `main`.
+2. `rc.2`: set both files to `2.3.0-rc.2`, validate locally, tag and push `v2.3.0-rc.2`. The workflow fails at `test` before `publish` → no Release is created → **F1**. `v2.3.0-rc.2` = ABANDONED, recorded in a GitHub issue for the tag. Fix the cause.
+3. `rc.3`: tag and push `v2.3.0-rc.3`; the workflow passes all jobs and publishes the Pre-release with the three assets. Phase 6 on the downloaded files passes. `rc.3` = VALIDATED, frozen.
+4. Phase 8: prepare the stable commit: versions `2.3.0` in the two files, final `RELEASE_NOTES.md`; its parent is the `rc.3` commit; the diff shows only the permitted files.
+5. Phase 9: run `./developers/promote_rc_to_stable.sh v2.3.0-rc.3`. It verifies the files, commits `Prepare v2.3.0`, pushes `main`, creates and pushes the annotated tag `v2.3.0` with `Validated-RC: v2.3.0-rc.3`.
+6. Phases 10–11: the tag push starts the workflow, which tests, scans, builds both stable artifacts, writes and verifies `SHA256SUMS`, and publishes the stable Release `v2.3.0` (not pre-release, marked latest) with the three assets.
+7. Phase 12: you inspect the workflow run and the published Release.
+8. Phase 13: you download the published files, run P1/P2/P3/P4/P5; all pass → `VERIFIED`.
+9. Optional phase 14: after `VERIFIED`, compliant non-core documentation commits may be made under the allowlist. The tag and published assets remain unchanged.
 
 ---
 
@@ -860,22 +795,21 @@ Releasing `2.3.0`:
 | Situation | What to do |
 |---|---|
 | I typed the wrong tag name **before** pushing | `git tag -d <tag>` and recreate |
-| I pushed an RC tag on the wrong commit | Tag is permanent. Do not build. Record it, abandon that RC (F1), create the next `rc.N` on the right commit |
-| I pushed the stable tag with a wrong commit or wrong `Validated-RC` | Tag is permanent and `X.Y.Z` is consumed. Do not build or publish. Treat it as a confirmed configuration defect → BROKEN (F2.5, F2.2); fix under a **new** version with a new RC cycle |
-| The build or a smoke test failed after the tag, before any Release | The tag is permanent. RC → F1 (next `rc.N`). Stable → F2.2 (BROKEN, new version). No Release is created; record it in the issue |
-| The build failed because a package registry was down | Needs evidence (F2.1). For a stable: one immediate repeat of the build (F2.3). For an RC: still F1 |
+| I pushed an RC tag on the wrong commit | Tag is permanent and the workflow may have started; cancel it if possible. Record it, abandon that RC (F1), create the next `rc.N` on the right commit |
+| I pushed the stable tag with a wrong commit or wrong `Validated-RC` | Tag is permanent and `X.Y.Z` is consumed. The workflow may have started; cancel it if possible. Treat it as a confirmed configuration defect → BROKEN (F2.5, F2.2); fix under a **new** version with a new RC cycle |
+| The workflow failed before any Release | The tag is permanent. RC → F1 (next `rc.N`). Stable → F2.2 (BROKEN, new version). No Release is created; record it in the issue for the tag |
+| The workflow failed because a package registry was down | Needs evidence (F2.1). For a stable before publication: one immediate re-run of the same workflow run on the same tag (F2.3). For an RC: still F1 |
 | The Windows ZIP has a different hash after I moved it to the Linux machine | Repeat the transfer and compare again. If it persists, failed check (F1 or F2) |
-| I forgot to attach an asset and already published | Assets cannot be added or replaced after publication (rule 4). Failed check: F1 for an RC, F2.2 for a stable |
-| I typed a new tag name in the Release form, so GitHub created a lightweight tag | The workflow rejects it. RC → F1. Stable → F2.5. Never delete or retag |
-| I pushed the tag but no workflow started | Expected: tags do not start it. Build, then create the Release (phase 4 or 11) |
-| I created the Release but no workflow started | Check whether it was saved as a draft. Drafts do not start the workflow. Do not upload or re-upload assets |
+| A published asset is missing, extra or wrong | Assets cannot be added or replaced after publication (rule 4). Failed check: F1 for an RC, F2.2 for a stable |
+| The tag was created lightweight instead of annotated | The workflow `validate` job rejects it. RC → F1. Stable → F2.5. Never delete or retag |
+| I pushed the tag but no workflow started | Check that the tag matches `v*`, that the workflow file exists on the tagged commit, and that the tag is annotated. If it still does not start, record the failure; do not bypass the workflow |
+| The workflow failed before `publish` | No Release exists. Do not create one manually: RC → F1 (next `rc.N`), Stable → F2.2 (BROKEN, new version) |
 | A test failed but passes when I re-run | The RC is still abandoned (F1). You may investigate with the retry, but the same RC can never become VALIDATED. Fix the cause, tag the next `rc.N` |
-| CI failed on a stable and the log says "network error" | Not enough evidence by itself. Find proof the external service was down (F2.1). If proven: one re-run of the same workflow run (F2.3). If not proven: release defect (F2.2) |
-| CI Stage 2 failed but the files look fine on my machine | The check failed: not waived. RC → F1. Stable → F2.2 |
+| The workflow failed on a stable and the log says "network error" | Not enough evidence by itself. Find proof the external service was down (F2.1). If proven and before publication: one re-run of the same workflow run (F2.3). If not proven: release defect (F2.2) |
+| A build or asset check failed but the files look fine on my machine | The check failed: not waived. RC → F1. Stable → F2.2 |
 | I need to change a non-core documentation file after stable `VERIFIED` | It may be committed under phase 14 if its path is allowlisted; one or more commits are permitted. Product, test, build, packaging or CI changes require a new RC/stable release cycle |
 | Someone merged another change into `main` between the RC and my stable commit | The stable commit will not be the direct child of the RC commit. Stop; start a new RC cycle |
 | The checksum of a published stable asset does not match | Failed mandatory check: F2.2 immediately (BROKEN, pre-release, warning). Never re-upload the asset |
 | I forgot a step and already published | A skipped mandatory check cannot be assumed passed: run it now on the published files; if it cannot be completed or fails → F1 or F2.2 |
-| The validation record has a typo | The stable workflow will reject it. Correct the record in the Pre-release description **only if** all checks really passed and the values match the facts; never to hide a failure |
 | I can't tell whether a check passed | Golden rule 3: a result you cannot establish is a failure |
-| Can I run the workflow by hand to test? | Only as a diagnostic: it must not create or edit a release or touch assets. A manual run on `main` does not validate a release tag |
+| Can I run the workflow by hand? | `workflow_dispatch` accepts an existing tag and runs the same build/package/publish pipeline for it; it does not validate `main` and will publish a Release if none exists. Use it only for an existing tag whose Release is missing |

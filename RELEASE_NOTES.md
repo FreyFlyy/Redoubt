@@ -1,7 +1,7 @@
-# Redoubt v2.3.2-rc.7
+# Redoubt v2.3.2-rc.8
 
-No core changes have been made. developers/p1_checksums.sh has been updated to properly align with the new GitHub Actions Workflow
+No core changes have been made. Release structure, release and other useful scripts have been added.
 
 ## Compatibility
 
-**Full backward compatibility with 2.3.2-rc.6**
+**Full backward compatibility with 2.3.2-rc.7**
