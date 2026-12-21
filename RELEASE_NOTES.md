@@ -1,7 +1,7 @@
-# Redoubt v2.3.2-rc.4
+# Redoubt v2.3.2-rc.6
 
-No core changes have been made. A new GitHub Actions workflow has been added to trigger a release once a tag is pushed
+No core changes have been made. GitHub Actions' workflow has been updated
 
 ## Compatibility
 
-**Full backward compatibility with 2.3.2-rc.4**
+**Full backward compatibility with 2.3.2-rc.5**
