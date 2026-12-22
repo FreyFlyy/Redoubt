@@ -88,7 +88,7 @@ Why two parts: the RC is the rehearsal. It proves a commit can be built, publish
 | **SHA-256 checksum** | A fingerprint of a file. If one byte changes, the fingerprint changes |
 | **`SHA256SUMS`** | A text file listing one SHA-256 per distributable binary asset. It never lists itself |
 | **Build record** | Optional summary of the build environment and tool versions; the workflow logs dependency versions (`pip freeze`) and records the run/traceability data in the Actions log |
-| **Build info** | A small file embedded in each artifact stating its version and the commit it was built from (see P7) |
+| **Build info** | A small file that would be embedded in each artifact stating its version and the commit it was built from (proposed — not implemented, see P7.4) |
 | **AppImage** | The single-file Linux app format Redoubt ships |
 | **glibc** | The C library of Linux. An app built against a new glibc will not start on an older one. Baseline here: **2.35** |
 | **ELF** | The Linux executable/library file format. You can read which glibc versions it needs |
@@ -376,7 +376,7 @@ A later success never erases this record.
 - [ ] Investigate the original failure and document its resolution. Retrying is allowed **for investigation only**; a retry never turns a failed RC into VALIDATED, even when you suspect a timing, network or resource cause.
 - [ ] Fix on `main`: implement, commit, push.
 - [ ] Create a new RC with the next number (a new cycle if the intended `X.Y.Z` changed) and **restart at phase 1**.
-- Example history: `v2.3.0-rc.1 ABANDONED — smoke test failed after build, no Release` / `v2.3.0-rc.2 ABANDONED — CI Stage 1 test failure` / `v2.3.0-rc.3 VALIDATED`.
+- Example history: `v2.3.0-rc.1 ABANDONED — smoke test failed after build (Pre-release published and marked ABANDONED)` / `v2.3.0-rc.2 ABANDONED — CI Stage 1 test failure` / `v2.3.0-rc.3 VALIDATED`.
 - You do not need to complete stages that had not started when the failure occurred.
 
 ---
@@ -390,6 +390,8 @@ A later success never erases this record.
 *Goal: exactly one commit between the validated RC and the stable tag. It changes only the version numbers and the release notes, so the stable code is the validated code.*
 
 **Automation (phase 8 and steps 9.1 to 9.4 in one run):** `./developers/promote_rc_to_stable.sh [vX.Y.Z | vX.Y.Z-rc.N]` expects `redoubt/__init__.py` and `pyproject.toml` already set to stable `X.Y.Z` and `RELEASE_NOTES.md` already final for `vX.Y.Z`. It verifies both version declarations match and contain no `-rc` suffix, checks the `RELEASE_NOTES.md` heading, commits all pending changes as `Prepare vX.Y.Z`, pushes `main`, creates and pushes the annotated tag `vX.Y.Z` (with a `Validated-RC` trailer when the RC tag is passed), and verifies the tag remotely with P6. The tag push triggers the release workflow. See `developers/DOCUMENTATION.md` for full script documentation. The script lives in the repository, so it must be part of the validated RC commit: changing it afterwards breaks the one-commit rule.
+
+**Steps that remain manual:** the script does not select the validated candidate (8.1), edit `redoubt/__init__.py`, `pyproject.toml` or `RELEASE_NOTES.md` (8.2), run the full local test suite (8.4), inspect the commit and diff or the local tag (8.3 and 9.3), or confirm that the one-commit/parent constraints hold. It only validates the prepared declarations/notes, commits, pushes the commit and tag, and runs P6.
 
 - [ ] **8.1 Identify the validated candidate.**
   - [ ] Same `X.Y.Z` as the stable you are preparing.
@@ -797,13 +799,12 @@ Releasing `2.3.0`:
 | I typed the wrong tag name **before** pushing | `git tag -d <tag>` and recreate |
 | I pushed an RC tag on the wrong commit | Tag is permanent and the workflow may have started; cancel it if possible. Record it, abandon that RC (F1), create the next `rc.N` on the right commit |
 | I pushed the stable tag with a wrong commit or wrong `Validated-RC` | Tag is permanent and `X.Y.Z` is consumed. The workflow may have started; cancel it if possible. Treat it as a confirmed configuration defect → BROKEN (F2.5, F2.2); fix under a **new** version with a new RC cycle |
-| The workflow failed before any Release | The tag is permanent. RC → F1 (next `rc.N`). Stable → F2.2 (BROKEN, new version). No Release is created; record it in the issue for the tag |
+| The workflow failed before `publish` (no Release created) | The tag is permanent. Do not create a Release manually. RC → F1 (next `rc.N`); Stable → F2.2 (BROKEN, new version). Record it in the GitHub issue for the tag |
 | The workflow failed because a package registry was down | Needs evidence (F2.1). For a stable before publication: one immediate re-run of the same workflow run on the same tag (F2.3). For an RC: still F1 |
 | The Windows ZIP has a different hash after I moved it to the Linux machine | Repeat the transfer and compare again. If it persists, failed check (F1 or F2) |
 | A published asset is missing, extra or wrong | Assets cannot be added or replaced after publication (rule 4). Failed check: F1 for an RC, F2.2 for a stable |
 | The tag was created lightweight instead of annotated | The workflow `validate` job rejects it. RC → F1. Stable → F2.5. Never delete or retag |
 | I pushed the tag but no workflow started | Check that the tag matches `v*`, that the workflow file exists on the tagged commit, and that the tag is annotated. If it still does not start, record the failure; do not bypass the workflow |
-| The workflow failed before `publish` | No Release exists. Do not create one manually: RC → F1 (next `rc.N`), Stable → F2.2 (BROKEN, new version) |
 | A test failed but passes when I re-run | The RC is still abandoned (F1). You may investigate with the retry, but the same RC can never become VALIDATED. Fix the cause, tag the next `rc.N` |
 | The workflow failed on a stable and the log says "network error" | Not enough evidence by itself. Find proof the external service was down (F2.1). If proven and before publication: one re-run of the same workflow run (F2.3). If not proven: release defect (F2.2) |
 | A build or asset check failed but the files look fine on my machine | The check failed: not waived. RC → F1. Stable → F2.2 |

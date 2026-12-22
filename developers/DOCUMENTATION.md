@@ -166,7 +166,7 @@ Orchestrator for common bundles of read-only release verification steps.
 
 | Command | Steps executed |
 |---|---|
-| `preflight TAG` | `verify_versions.sh TAG` + `p6_verify_tag.sh TAG` |
+| `preflight TAG` | `verify_versions.sh TAG` (accepts `vX.Y.Z` or `X.Y.Z`) + `p6_verify_tag.sh TAG` |
 | `postflight APPIMAGE [SUMS]` | `p1_checksums.sh SUMS APPIMAGE` + `p2_appimage.sh APPIMAGE` |
 | `full TAG APPIMAGE [SUMS]` | `preflight` + `postflight` |
 
@@ -175,7 +175,7 @@ Orchestrator for common bundles of read-only release verification steps.
 ```bash
 ./developers/release_checks.sh preflight v2.3.2-rc.7
 ./developers/release_checks.sh postflight Redoubt-2.3.2-x86_64.AppImage
-./developers/release_checks.sh full v2.3.2-rc.7 Redoubt-2.3.2-x86_64.AppImage
+./developers/release_checks.sh full v2.3.2-rc.7 Redoubt-2.3.2-rc.7-x86_64.AppImage
 ```
 
 ---

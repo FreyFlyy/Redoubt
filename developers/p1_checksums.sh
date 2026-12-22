@@ -22,8 +22,18 @@ command -v sha256sum >/dev/null 2>&1 || {
     exit 2
 }
 
-# The manifest must not list itself.
-if grep -q -- "$SUMS" "$SUMS" 2>/dev/null; then
+# The manifest must not list itself (exact entry match, not a substring grep).
+SELF_NAME="$(basename "$SUMS")"
+if awk -v base="$SELF_NAME" -v sums="$SUMS" '
+    {
+        line = $0
+        sub(/^[0-9A-Fa-f]+[[:space:]]+/, "", line)
+        sub(/^\*/, "", line)
+        sub(/^\.\//, "", line)
+        if (line == base || line == sums) found = 1
+    }
+    END { exit !found }
+' "$SUMS"; then
     echo "Error: $SUMS lists itself (a manifest must not contain its own entry)" >&2
     exit 1
 fi

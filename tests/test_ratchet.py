@@ -190,21 +190,17 @@ def test_header_is_immutable_value_object():
 
 def test_header_fields_dh_is_stable_within_a_burst_and_rotates_on_turnaround():
     a, b = pair()
-    burst1 = [send(a, "x")[0] for _ in range(3)]
-    assert len({h.dh for h in burst1}) == 1
-    assert [h.n for h in burst1] == [0, 1, 2]
-    for h in burst1:
-        pass
-    # b receives, replies
-    a2, b2 = pair()
-    p = [send(a2, "x") for _ in range(3)]
-    for pk in p:
-        recv(b2, pk)
-    rb = send(b2, "r")
-    assert rb[0].dh != p[0][0].dh                 # b uses its own key
-    recv(a2, rb)
-    nxt = send(a2, "after")
-    assert nxt[0].dh != p[0][0].dh                # a rotated its key after receiving
+    burst1 = [send(a, "x") for _ in range(3)]
+    headers1 = [pkt[0] for pkt in burst1]
+    assert len({h.dh for h in headers1}) == 1
+    assert [h.n for h in headers1] == [0, 1, 2]
+    for pkt in burst1:
+        assert recv(b, pkt) == "x"
+    rb = send(b, "r")                             # b replies on the same pair
+    assert rb[0].dh != headers1[0].dh             # b uses its own key
+    recv(a, rb)
+    nxt = send(a, "after")
+    assert nxt[0].dh != headers1[0].dh            # a rotated its key after receiving
     assert nxt[0].pn == 3 and nxt[0].n == 0       # pn = length of the previous sending chain, n restarts
 
 
@@ -339,17 +335,28 @@ def test_skipped_key_store_cap(monkeypatch):
     monkeypatch.setattr(R, "MAX_SKIPPED_KEYS", 5)
     monkeypatch.setattr(R, "MAX_CHAIN_SKIP", 3)
     a, b = pair()
-    last = None
-    for turn in range(4):
-        pk = [send(a, f"t{turn}-{i}") for i in range(4)]
-        if turn < 1:
-            recv(b, pk[3])                                  # skips 3 -> store = 3
-        else:
-            with pytest.raises(RatchetError):               # would exceed the cap of 5
-                recv(b, pk[3])
-            break
-        recv(a, send(b, "r"))
-    assert len(b._skipped) <= 5
+
+    # Chain 1: receive index 3 -> 3 skipped keys stored (3/5)
+    p0 = [send(a, f"t0-{i}") for i in range(4)]
+    assert recv(b, p0[3]) == "t0-3"
+    assert len(b._skipped) == 3
+    recv(a, send(b, "r0"))                    # b's reply makes a rotate its sending key
+
+    # Chain 2: receive index 2 -> 2 more skipped keys -> exactly 5 (the cap is allowed)
+    p1 = [send(a, f"t1-{i}") for i in range(3)]
+    assert recv(b, p1[2]) == "t1-2"
+    assert len(b._skipped) == 5
+    recv(a, send(b, "r1"))
+
+    # Chain 3: one more skipped key would exceed the cap -> rejected, state untouched
+    p2 = [send(a, f"t2-{i}") for i in range(2)]
+    snapshot = (bytes(b._rk), bytes(b._ckr), b._nr, b._dhr, b._gen,
+                dict(b._skipped))
+    with pytest.raises(RatchetError):
+        recv(b, p2[1])
+    assert (bytes(b._rk), bytes(b._ckr), b._nr, b._dhr, b._gen,
+            dict(b._skipped)) == snapshot
+    assert len(b._skipped) == 5
 
 
 def test_skipped_keys_survive_failed_attempts():
@@ -476,14 +483,26 @@ def test_two_outstanding_prepares_only_first_commit_wins():
     assert recv(b, p1) == "1"                 # the proper path still works afterwards
 
 
-def test_commit_failure_zeroes_its_temporaries():
+def test_commit_failure_zeroes_its_temporaries(monkeypatch):
     a, b = pair()
     recv(b, send(a, "x"))
     h, n, ct = send(a, "y")
     mk, commit = b.prepare_receive(h)
     b.prepare_send()                          # invalidates the pending commit (b is responder: starts its chain)
+
+    zeroed, before_zero = [], []
+    real_zero = R.secure_memory.zero_bytearray
+
+    def spy(buf):
+        before_zero.append(bytes(buf))
+        real_zero(buf)
+        zeroed.append(buf)
+
+    monkeypatch.setattr(R.secure_memory, "zero_bytearray", spy)
     with pytest.raises(RatchetError):
         commit()
+    assert zeroed and any(any(x) for x in before_zero)      # there were real secrets to wipe
+    assert all(buf == bytearray(len(buf)) for buf in zeroed)
     assert any(b._ckr)                        # live receive chain was NOT touched by the refused commit
 
 
@@ -502,27 +521,53 @@ def test_old_chain_keys_are_zeroed_in_place_on_send():
 def test_old_keys_zeroed_in_place_on_receive_and_dh_step():
     a, b = pair()
     recv(b, send(a, "x"))
-    old_rk, old_ckr = b._rk, b._ckr
+    old_ckr = b._ckr
     recv(b, send(a, "y"))
     assert old_ckr == bytearray(32)                         # advanced chain key wiped
-    recv(a, send(b, "r"))
-    old_rk2, old_cks2, old_ckr2 = a._rk, a._cks, a._ckr
-    recv(b, send(a, "z"))                                    # b performs a DH step
+
+    # Bring a to a state where root, sending and receiving keys all exist
+    recv(a, send(b, "r1"))
+    recv(b, send(a, "back"))
+    old_rk, old_cks, old_ckr = a._rk, a._cks, a._ckr
+    assert all(x is not None and any(bytes(x)) for x in (old_rk, old_cks, old_ckr))
+    recv(a, send(b, "r2"))                                  # a performs a DH step
     assert old_rk == bytearray(32)
+    assert old_cks == bytearray(32)
+    assert old_ckr == bytearray(32)
 
 
 def test_rejected_receive_zeroes_its_temporaries(monkeypatch):
-    created = []
-    real = R._kdf_root
-    monkeypatch.setattr(R, "_kdf_root", lambda rk, dh: (lambda o: (created.extend(o), o)[1])(real(rk, dh)))
     a, b = pair()
     recv(b, send(a, "x"))
     recv(a, send(b, "r"))
-    created.clear()
-    h, n, ct = send(a, "new chain")
-    forged = (h, n, ct[:-1] + bytes([ct[-1] ^ 1]))
-    mk, commit = b.prepare_receive(h)               # step computed (temporaries exist)...
-    assert created                                   # ...then discarded without commit: state is the old one
+    h, n, ct = send(a, "new chain")                # b will perform a DH step on this
+
+    zeroed, before_zero = [], []
+    real_zero = R.secure_memory.zero_bytearray
+
+    def spy(buf):
+        before_zero.append(bytes(buf))
+        real_zero(buf)
+        zeroed.append(buf)
+
+    calls = {"n": 0}
+    real_kdf = R._kdf_root
+
+    def failing_kdf(rk, dh_out):
+        calls["n"] += 1
+        if calls["n"] == 2:                        # fail AFTER the first step created temporaries
+            raise RatchetError("injected kdf failure")
+        return real_kdf(rk, dh_out)
+
+    monkeypatch.setattr(R.secure_memory, "zero_bytearray", spy)
+    monkeypatch.setattr(R, "_kdf_root", failing_kdf)
+    snapshot = (bytes(b._rk), bytes(b._ckr), b._nr, b._dhr, b._gen)
+    with pytest.raises(RatchetError, match="injected kdf failure"):
+        b.prepare_receive(h)
+    assert calls["n"] == 2
+    assert zeroed and any(any(x) for x in before_zero)      # temporaries really held secret material
+    assert all(buf == bytearray(len(buf)) for buf in zeroed)
+    assert (bytes(b._rk), bytes(b._ckr), b._nr, b._dhr, b._gen) == snapshot
     assert b._dhr != h.dh
 
 

@@ -21,6 +21,22 @@ def test_zero_bytearray_rejects_immutable():
 def test_securebuffer_accepts_only_int_bytes_bytearray():
     with pytest.raises(TypeError):
         sm.SecureBuffer("string")
+    assert bytes(sm.SecureBuffer(bytearray(b"\x01\x02"))) == b"\x01\x02"
+
+
+def test_securebuffer_enter_after_zero_raises():
+    sb = sm.SecureBuffer(b"\xaa" * 8)
+    sb.zero()
+    with pytest.raises(ValueError):
+        with sb:
+            pass
+
+
+def test_lock_memory_without_any_backend_does_not_crash(monkeypatch):
+    monkeypatch.setattr(sm, "_libc", None)
+    monkeypatch.setattr(sm, "_k32", None)
+    assert sm._lock_memory(0, 1) == (False, 0)
+    sm._unlock_memory(0, 1)  # no-op, must not raise
 
 
 def test_securebuffer_lifecycle():

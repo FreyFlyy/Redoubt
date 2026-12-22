@@ -12,7 +12,9 @@ import sys
 
 import pytest
 
-INSTALL_SH = os.path.join(os.path.dirname(__file__), "..", "packaging", "install.sh")
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+INSTALL_SH = os.path.join(ROOT, "packaging", "install.sh")
+DEV_DIR = os.path.join(ROOT, "developers")
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32" or shutil.which("sh") is None, reason="POSIX sh needed")
 
@@ -169,3 +171,47 @@ def test_hostile_or_malformed_tags_are_rejected(env, bad):
     r = _run(e)
     assert r.returncode != 0
     assert not list((home / ".redoubt").glob("*")) if (home / ".redoubt").exists() else True
+
+
+## ---------------------------------------------------------------- developer scripts (DOC-1, VV-1, P6-1, P1-1)
+
+def test_verify_versions_accepts_v_prefix_and_validates_usage():
+    import re
+    text = open(os.path.join(ROOT, "redoubt", "__init__.py"), encoding="utf-8").read()
+    version = re.search(r'__version__\s*=\s*"([^"]+)"', text).group(1)
+    script = os.path.join(DEV_DIR, "verify_versions.sh")
+    for arg in (version, "v" + version):
+        r = subprocess.run(["bash", script, arg], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stderr
+    r = subprocess.run(["bash", script, version, version], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 2 and "Usage" in r.stderr
+
+
+def test_p6_verify_tag_validates_usage_and_git_before_resolving_head(tmp_path):
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash needed")
+    script = os.path.join(DEV_DIR, "p6_verify_tag.sh")
+    r = subprocess.run([bash, script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 2 and "Usage" in r.stderr
+    env = dict(os.environ, PATH=str(tmp_path))      # no git on PATH
+    r = subprocess.run([bash, script, "v1.2.3"], env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 2 and "git not found" in r.stderr
+
+
+def test_p1_checksums_self_entry_is_exact_not_substring(tmp_path):
+    sh = shutil.which("sh")
+    if sh is None:
+        pytest.skip("POSIX sh needed")
+    script = os.path.join(DEV_DIR, "p1_checksums.sh")
+    asset = tmp_path / "SHA256SUMS.bak"
+    asset.write_bytes(b"asset data\n")
+    digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+    manifest = tmp_path / "SHA256SUMS"
+    manifest.write_text(f"{digest}  SHA256SUMS.bak\n")     # contains SUMS basename but is NOT the manifest itself
+    r = subprocess.run([sh, script, "SHA256SUMS"], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+
+    manifest.write_text(f"{digest}  SHA256SUMS\n")         # exact self entry
+    r = subprocess.run([sh, script, "SHA256SUMS"], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1 and "lists itself" in r.stderr

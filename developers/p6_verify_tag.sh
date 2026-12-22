@@ -16,7 +16,6 @@
 set -euo pipefail
 
 TAG="${1:-}"
-EXPECTED="${2:-$(git rev-parse HEAD)}"
 
 [ -n "$TAG" ] || { echo "Usage: $0 TAG [EXPECTED_COMMIT]" >&2; exit 2; }
 
@@ -24,6 +23,8 @@ fail() { echo "P6 FAIL: $*" >&2; exit 1; }
 ok() { echo "P6 OK: $*"; }
 
 command -v git >/dev/null 2>&1 || { echo "Error: git not found" >&2; exit 2; }
+
+EXPECTED="${2:-$(git rev-parse HEAD)}"
 
 # 1. local annotated tag
 TYPE="$(git cat-file -t "refs/tags/$TAG" 2>/dev/null || true)"

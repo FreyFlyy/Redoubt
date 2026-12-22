@@ -21,7 +21,7 @@ WIRE_NONCE_SIZE = 12  # nonce AES-GCM standard (96 bit)
 PACKET_PADDING_BLOCK = 4096 # static padding for every message
 MAX_FRAME_SIZE = WIRE_NONCE_SIZE + PACKET_PADDING_BLOCK + 16    # max frame size (4096 padded ciphertext + 12 nonce + 16 tag)
 MAX_MESSAGE_BYTES = 2500  # max plaintext bytes per message (keeps padded packet within PACKET_PADDING_BLOCK, avoids a 2nd PADMÉ bracket); UI should warn/block past this
-IDENTITY_PUB_SIZE = 32  # raw Ed25519 public key
+IDENTITY_PUB_SIZE = 32  # raw X25519 public key
 SESSION_NONCE_SIZE = 16  # handshake nonce (os.urandom(16) in network.py)
 RATCHET_KEY_SIZE = 32  # raw X25519 ratchet public key
 GCM_TAG_SIZE = 16   # smallest possible AES-GCM ciphertext is the bare tag
@@ -221,7 +221,7 @@ def validate_packet(packet: dict):
             raise InvalidPacket("Invalid sender field")
         if packet["status"] not in ("online", "offline"):
             raise InvalidPacket(f"Presence status not valid: {packet['status']}")
-        if isinstance(packet["timestamp"], bool) or not isinstance(packet["timestamp"], int) or packet["timestamp"] < 0:
+        if isinstance(packet["timestamp"], bool) or not isinstance(packet["timestamp"], int) or not (0 <= packet["timestamp"] <= 2**42):
             raise InvalidPacket("Invalid timestamp field")
 
 

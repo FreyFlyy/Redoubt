@@ -23,6 +23,14 @@ def test_create_then_load_same_identity():
     assert loaded.vault_key == created.vault_key
 
 
+def test_create_identity_refuses_to_overwrite_an_existing_identity():
+    identity.create_identity("passphrase-123")
+    before = open(identity.IDENTITY_FILE, "rb").read()
+    with pytest.raises(FileExistsError):
+        identity.create_identity("another-passphrase-456")
+    assert open(identity.IDENTITY_FILE, "rb").read() == before
+
+
 def test_identity_file_permissions():
     identity.create_identity("passphrase-123")
     mode = stat.S_IMODE(os.stat(identity.IDENTITY_FILE).st_mode)
@@ -168,7 +176,6 @@ def test_migration_from_old_format(tmp_path, vault_key, fast_kdf, monkeypatch):
 
 def test_migration_fresh_identity_no_db(tmp_path, monkeypatch):
     """Test migration when only identity.enc exists (no database yet)."""
-    import sqlcipher3.dbapi2 as sqlcipher
     from redoubt import crypto, storage
 
     old_identity_dir = tmp_path / ".redoubt"

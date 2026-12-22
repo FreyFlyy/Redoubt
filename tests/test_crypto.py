@@ -112,14 +112,19 @@ def test_message_aead_roundtrip_and_aad_binding():
         crypto.decrypt_message(os.urandom(32), nonce, ct, aad)
 
 
-def test_root_key_depends_on_the_key_material():
+@pytest.mark.parametrize("idx", [0, 32, 64, 95])
+def test_root_key_depends_on_the_key_material(idx):
     n1, n2 = os.urandom(16), os.urandom(16)
     ikm = os.urandom(96)
     base = crypto.derive_root_key(ikm, n1, n2)
     assert len(base) == 32
-    flipped = bytearray(ikm); flipped[95] ^= 1
-    assert base != crypto.derive_root_key(bytes(flipped), n1, n2)       # every ephemeral/static DH term matters
+    flipped = bytearray(ikm); flipped[idx] ^= 1
+    assert base != crypto.derive_root_key(bytes(flipped), n1, n2)       # every term/byte matters
     assert base == crypto.derive_root_key(ikm, n1, n2)
+    # Dropping any of the three DH terms (or all input) yields a different key
+    assert base != crypto.derive_root_key(b"", n1, n2)
+    assert base != crypto.derive_root_key(ikm[:32], n1, n2)
+    assert base != crypto.derive_root_key(ikm[:64], n1, n2)
 
 
 def test_root_key_and_wire_key_are_domain_separated():
@@ -150,4 +155,9 @@ def test_wire_key_is_not_derivable_without_the_ephemeral_dh():
     """Dropping or swapping any of the three inputs changes the key (no input is ignored)"""
     dh, t1, t2 = os.urandom(32), os.urandom(32), os.urandom(32)
     k = crypto.derive_wire_key(dh, t1, t2)
-    assert k != crypto.derive_wire_key(t1, dh, t2) and k != crypto.derive_wire_key(dh, t2, t1)
+    assert k != crypto.derive_wire_key(t1, dh, t2)
+    assert k != crypto.derive_wire_key(dh, t2, t1)
+    assert k != crypto.derive_wire_key(t2, t1, dh)
+    assert k != crypto.derive_wire_key(b"", t1, t2)
+    assert k != crypto.derive_wire_key(dh, b"", t2)
+    assert k != crypto.derive_wire_key(dh, t1, b"")

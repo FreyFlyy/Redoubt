@@ -4,7 +4,6 @@ End-to-end test: two real NetworkManager instances talking over localhost
 """
 import errno
 import os
-import random
 import socket
 import threading
 import time
@@ -312,8 +311,21 @@ def two_nodes(tmp_path, fast_kdf):
 
 
 def test_tie_break_exactly_one_side_prefers_inbound(two_nodes):
+    """Both nodes must reach opposite conclusions: the smaller fingerprint keeps inbound, the greater keeps outbound."""
     a, b = two_nodes
-    assert (a.fp < b.fp) != (b.fp < a.fp)
+    decisions = {}
+    for me, other in (two_nodes, two_nodes[::-1]):
+        old, old_peer = _mk_session(other.fp)
+        new, new_peer = _mk_session(other.fp)
+        assert me.net._install_session(other.fp, old, is_inbound=True) is False
+        discarded_inbound = me.net._install_session(other.fp, new, is_inbound=True)
+        kept_inbound = (discarded_inbound is False)
+        decisions[me.fp] = kept_inbound
+        for s_ in (old, new):
+            s_.sock.close()
+        old_peer.close(); new_peer.close()
+    assert decisions[a.fp] != decisions[b.fp]
+    assert decisions[a.fp] == (a.fp < b.fp)
 
 
 @pytest.mark.parametrize("old_inbound", [False, True])
@@ -374,6 +386,23 @@ def test_install_session_replaces_a_dead_session_regardless_of_preference(two_no
         a.net.sessions[b.fp] = old; old.alive = False
     for x in (old, new): x.sock.close()
     op.close(); np_.close()
+
+
+def test_read_loop_reports_offline_when_replacement_session_is_dead(two_nodes):
+    """A replacement object that exists but is not alive must not suppress the offline report."""
+    a, b = two_nodes
+    old, old_peer = _mk_session(b.fp)
+    replacement, replacement_peer = _mk_session(b.fp)
+    a.net.sessions[b.fp] = old
+    t = threading.Thread(target=a.net._read_loop, args=(old, "127.0.0.1"), daemon=True)
+    t.start()
+    replacement.alive = False
+    a.net.sessions[b.fp] = replacement
+    old_peer.close()                            # EOF: the old read loop exits and reports the peer offline
+    t.join(5)
+    assert not t.is_alive()
+    assert (b.fp, "offline") in a.status
+    old.sock.close(); replacement.sock.close(); replacement_peer.close()
 
 
 def test_install_session_respects_the_global_session_cap(two_nodes):
@@ -569,7 +598,7 @@ def test_tampered_ciphertext_is_dropped_without_desynchronising(peers):
 def test_gap_beyond_skip_limit_kills_session_and_the_message_is_redelivered_on_a_new_one(peers):
     a, b = peers
     sa, sb = connect(a, b)
-    for _ in range(ratchet_mod.R.MAX_CHAIN_SKIP + 20 if hasattr(ratchet_mod, "R") else 220):
+    for _ in range(ratchet_mod.MAX_CHAIN_SKIP + 20):
         sa.next_send_key()                                       # sender races far ahead (lost traffic)
     mid = a.net.send_text(b.fp, "after the gap")
     assert wait_for(lambda: any("desync" in m for _, m in b.statusbar)), "receiver did not flag the desync"

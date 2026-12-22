@@ -56,8 +56,27 @@ def test_flood_guard_prunes_idle_ips(clock):
     g.allow("a")
     clock[0] += 60
     g.allow("b")
-    g.allow("c")  # triggers prune (len > threshold)
+    g.allow("c")  # triggers prune (len >= threshold)
     assert "a" not in g._by_ip
+
+
+def test_flood_guard_prunes_when_threshold_equals_hard_cap_instead_of_evicting(clock):
+    g = ratelimit.ConnectionFloodGuard(5, 10, prune_threshold=3, hard_cap=3)
+    for ip in ("old1", "old2", "old3"):
+        assert g.allow(ip)
+    assert len(g._by_ip) == 3
+    clock[0] += 10.5                            # old1..old3 are idle
+    assert g.allow("recent")
+    assert set(g._by_ip) == {"recent"}          # pruned idle entries; no need for LRU eviction
+
+
+def test_flood_guard_keeps_recent_ips_when_pruning_under_threshold(clock):
+    g = ratelimit.ConnectionFloodGuard(5, 10, prune_threshold=3, hard_cap=10)
+    for ip in ("a", "b", "c"):
+        assert g.allow(ip)
+    clock[0] += 1                               # still within the window: nothing is idle
+    assert g.allow("d")
+    assert set(g._by_ip) == {"a", "b", "c", "d"}   # prune ran (>= threshold) but evicted nobody
 
 
 def test_global_session_cap():

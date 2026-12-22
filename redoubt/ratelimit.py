@@ -79,7 +79,7 @@ class ConnectionFloodGuard:
             limiter = self._by_ip.get(ip)
 
             if limiter is None:
-                if len(self._by_ip) > self.prune_threshold:
+                if len(self._by_ip) >= self.prune_threshold:
                     self._prune_locked()
 
                 if len(self._by_ip) >= self.hard_cap:

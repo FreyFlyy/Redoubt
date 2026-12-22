@@ -74,6 +74,16 @@ def normalize_fingerprint(s: str) -> str:
     return "".join(s.split()).lower()
 
 
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _validate_fingerprint_format(fingerprint: str) -> str:
+    """Ensure it is exactly 64 hex characters (also keeps hmac.compare_digest from raising TypeError on non-ASCII)"""
+    if len(fingerprint) != 64 or any(c not in _HEX_DIGITS for c in fingerprint):
+        raise ValueError("Fingerprint must be 64 hexadecimal characters.")
+    return fingerprint
+
+
 def _fingerprint_matches(computed: str, provided: str) -> bool:
     """Constant-time fingerprint comparison to avoid timing side-channels"""
     return hmac.compare_digest(computed, provided)
@@ -89,7 +99,7 @@ def validate_new_contact(storage, ident, name, ip_input, pubkey_b64, fingerprint
     name = name.strip()
     ip_input = ip_input.strip()
     pubkey_b64 = pubkey_b64.strip()
-    fingerprint_input = normalize_fingerprint(fingerprint_input)
+    fingerprint_input = _validate_fingerprint_format(normalize_fingerprint(fingerprint_input))
 
     if not name:
         raise ValueError("Name cannot be empty.")
@@ -105,6 +115,9 @@ def validate_new_contact(storage, ident, name, ip_input, pubkey_b64, fingerprint
         X25519PublicKey.from_public_bytes(pubkey_raw)
     except Exception:
         raise ValueError("Public key is not a valid X25519 key (base64 of 32 bytes).") from None
+
+    # Canonical base64 form (no internal whitespace/newlines, standard padding)
+    pubkey_b64 = protocol_mod.b64(pubkey_raw)
 
     computed_fp = crypto.fingerprint_of(pubkey_raw)
     if not _fingerprint_matches(computed_fp, fingerprint_input):

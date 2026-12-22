@@ -1,78 +1,81 @@
-# Redoubt v2.3.2
+# Redoubt v2.3.3-rc.1
 
 ## Security
 
 No known exploited vulnerability fixes. Hardening:
 
-- Packet field validation now rejects malformed base64 strictly (while still accepting pasted base64 containing whitespace/newlines) and caps message timestamps at `2^42` to avoid overflow.
-- `settings.json` is written atomically through a private temporary file (`0600`) and renamed into place, so a failed write can no longer leave a truncated or partial settings file. Non-object or invalid UTF-8/JSON settings content is ignored safely.
-- Database shutdown now closes the shared SQLCipher connection under the same lock used by all queries, preventing a race between closing the connection and another thread executing a query.
-- A failed or partial database migration now restores the legacy identity/database backups and removes the `.migrating` file instead of leaving the user locked out.
+- Contact fingerprints are validated as exactly 64 hexadecimal characters before the constant-time comparison. A non-ASCII fingerprint previously crashed with an unhandled `TypeError` instead of the documented, user-presentable `ValueError`.
+- The chat heading now renders the contact name escaped, like the sidebar and the message log already did: a contact name containing bracket sequences (`[...]`) can no longer be interpreted as Rich markup in the chat log.
+- Presence packets are validated with the same timestamp upper bound as message packets (`0 <= ts <= 2^42`), closing an inconsistency in packet validation.
+- `SecureBuffer.__enter__` refuses a buffer that has already been zeroed, like `view()` and `__bytes__()`, preventing silent use of a wiped buffer.
+- `create_identity` refuses to overwrite an existing `identity.enc` (`FileExistsError`) instead of silently destroying it when called directly.
+- `SecureBuffer` memory locking no longer crashes when no locking backend is available (defensive; unreachable through the public API today).
 
 ## Improvements
 
-### Message delivery and connection handling
+### Vault migration
 
-- Added an outbox safety net: every 30 seconds the ACK watchdog re-flushes the outbox of contacts with a live session, covering flushes skipped because of lock timeouts or messages enqueued after a flush started. Already-sent messages are skipped and nothing is duplicated.
-- The ACK watchdog no longer exits on an unexpected error: errors are logged and the next scan continues. One bad pending entry no longer prevents retransmission of the others.
-- UI callback failures (`on_message`, `on_ack`, `on_status`, status-bar messages) are logged and ignored instead of killing a reader thread; an already stored message still sends its `MESSAGE_ACK`.
-- Unexpected errors while handling a packet close the session through the normal cleanup path, leaving queued messages in the outbox.
-- Outbound connection attempts are serialized per contact, preventing concurrent dials from installing conflicting sessions that could both be closed.
-- Inbound handshake failures and discarded sessions now always close their socket. Session shutdown uses `shutdown()` before `close()` so reader threads blocked in `recv()` wake up.
-- `MESSAGE_ACK` handling validates sender and contact ownership: duplicate or cross-contact ACKs cannot delete another contact's outbox row. RTT is sampled only for sends that were never retransmitted (Karn).
-- **Clear chat** (`Ctrl+L`) now deletes the contact's history **and its entire outbox** in one transaction and cancels pending retransmissions. Undelivered messages are discarded and will not be sent afterward; the confirmation dialog states this explicitly. The contact itself is kept.
-- `read_packet` accepts an explicit timeout used for both length and body reads (used by the handshake timeout); resetting a socket timeout after concurrent close no longer raises.
+- Vaults whose identity was already key-separated but still used the legacy Argon2id `time_cost=3` now migrate **both** `identity.enc` and `redoubt.db` in one run, with a confirmation prompt that states both files are re-encrypted, backups of both files and rollback on failure. Previously only `identity.enc` was re-keyed, leaving the database encrypted with the legacy-derived key and permanently unreadable.
+- The `secrets` table (for example the onion service seed) is now migrated and re-encrypted like contacts, messages and outbox. A migrated database previously lost the stored onion seed silently, and the onion address changed at the next start.
+- Every migration branch now creates the legacy backups the confirmation prompt promises. The "identity already migrated, database still old format" branch now asks for confirmation, creates backups of both files and restores them on failure, like the other database-migration branches.
+- `create_storage_with_migration` and the internal `Storage` migration path honor a custom `db_path` instead of checking and migrating the global default database location.
 
-### Storage, migration and settings
+### Tor/onion service
 
-- Added a thread-safe, idempotent `Storage.close()`; the application now closes storage before wiping the identity on both normal and error exits.
-- `Storage` supports database paths without a parent directory component.
-- Migration recovery handles the "identity already new format, database still old format" state by migrating the database instead of reporting a wrong passphrase.
-- If the final database rename fails during migration, the original database is restored in place.
-- Failed migrations restore legacy identity/database backups and clean up partial migration files.
-- Settings loading tolerates invalid UTF-8, invalid JSON and valid JSON that is not an object.
+- `OnionService` tracks the state of its Tor process: when Tor dies after the service went online, the service no longer keeps reporting READY/online, and a new `enable()` verifies the Tor process first and restarts from scratch instead of short-circuiting to success on a dead service.
 
-### Update check
+### Message delivery and session handling
 
-- Pre-release versions (e.g. `2.3.2-rc.N`) are compared by their numeric base against the latest published stable release. An RC is no longer reported as a regression when the stable release does not exist yet; an update is offered only once the latest stable is at or above the RC base.
-- Remote pre-release versions are never offered as updates.
+- When a session dies while waiting for an ACK, the status-bar message now states what actually happens: the message remains in the outbox and is retried on the next connection (the retransmission itself was already correct; only the message was wrong).
+- A session replacement that is already dead no longer suppresses the "offline" report for its contact.
+- Misleading log message in `_install_session` corrected (it reported a `proto.frame(...)` call that is never made).
 
-### Tor control connection
+### Contact validation
 
-- A timeout while waiting for a Tor control reply now closes the connection so a late reply cannot be consumed by the next command.
-- Closing the control connection sets the closed flag and closes the underlying file object promptly, releasing its file descriptor.
+- `validate_new_contact` returns the canonical base64 form of the public key: pasted keys containing internal whitespace or newlines are accepted but stored canonically.
+- Removing a contact compares the decoded public keys instead of raw base64 strings, and reports separate, accurate errors for a fingerprint mismatch and a mismatch with the saved key.
 
-### Build, packaging and release automation
+### Connection rate limiting
 
-- Added `.github/workflows/build-release.yml`: on every `v*` tag push the workflow validates the annotated tag and versions, runs the full test suite and security scans (`pip-audit`, `bandit`), builds the Linux AppImage and Windows ZIP from the tagged commit, verifies their structure and glibc/PE requirements, generates and verifies `SHA256SUMS`, and publishes the GitHub Release with the three assets automatically.
-- Added `packaging/build-windows.ps1` (PyInstaller `--onedir`, ZIP layout `redoubt/Redoubt.exe` + `redoubt/_internal/...`), pinned dependency constraints for Linux and Windows (`packaging/constraints-linux.txt`, `packaging/constraints-windows.txt`), and pinned appimagetool 1.9.1.
-- Added release automation scripts under `developers/`: `promote_rc_to_stable.sh`, `p1_checksums.sh`, `p2_appimage.sh`, `p6_verify_tag.sh`, `verify_versions.sh`, `release_checks.sh`, and their documentation in `developers/DOCUMENTATION.md`.
-- Added `RELEASE_STRUCTURE.md` and updated `RELEASE_WORKFLOW.md` to document the automated tag-to-Release process. Removed the redundant `release-tests.yml` workflow (its tests and security checks are part of the release workflow).
-- `packaging/build-appimage.sh` now uses the Linux constraints file automatically and prints `pip freeze` for traceability.
-- Added a README comparison table and updated `ARCHITECTURE.md` with delivery, database-connection and settings-write behavior.
+- The idle-prune step of the inbound connection flood guard is now reachable when the prune threshold equals the hard cap (the defaults): idle entries are pruned before the LRU eviction removes a recent one.
+
+### Release automation and scripts
+
+- `verify_versions.sh` accepts the expected version with or without the leading `v` and validates the argument count (exit code 2 on usage error), so `release_checks.sh preflight v2.3.3-rc.1` now works as documented; `p6_verify_tag.sh` performs its usage and `git` checks before resolving `HEAD`.
+- `p1_checksums.sh` checks that the checksum manifest does not list itself by exact entry (basename match) instead of a substring search that could produce false positives and false negatives.
+- `promote_rc_to_stable.sh`: corrected the staged-content verification comment and the "nothing to commit" message.
+- Documentation corrections: README platform description (Linux and Windows) and update-check scope; ARCHITECTURE crypto inventory (HKDF-SHA256 for root/wire/vault keys, HMAC-SHA256 for the ratchet chains; X25519 for identity/sessions, Ed25519 for the onion service key) and the clear-chat delivery guarantee; RELEASE_WORKFLOW release-failure history, build-info status and automation scope; developer documentation examples (`preflight`/`full` invocations, AppImage name matching the tag).
 
 ## Bug Fixes
 
-- Fixed a segmentation fault caused by closing the shared SQLCipher connection while another thread was still using it.
-- Fixed half-migrated states where the identity was in the new format but the database remained in the old format, which was incorrectly reported as a wrong passphrase.
-- Fixed migration failures that could leave the original database missing or the legacy files not restored.
-- Fixed cancellation/clear-chat races where a running outbox flush could store or send a message that had just been cleared.
-- Fixed a stale outbox flush dialing a contact even when no pending messages remained.
-- Fixed UI callback exceptions killing session reader threads and preventing message acknowledgements.
-- Fixed outbound connection races caused by simultaneous dials to the same contact.
-- Fixed leaked inbound sockets on failed handshakes and discarded sessions.
-- Fixed ACK watchdog termination on unexpected exceptions and one bad entry starving other retransmissions.
-- Fixed Tor control connections consuming a late reply after a timeout, and delayed file-descriptor release on close.
-- Fixed `settings.json` being truncated when saving failed halfway.
-- Fixed false "possible regression" notices for pre-release builds when the latest stable was older than the RC base.
-- Fixed protocol acceptance of malformed base64 and timestamps exceeding the supported range.
-- Fixed `recv_exact` raising `OSError` when resetting a timeout on a socket closed concurrently.
+- Fixed vaults becoming permanently locked out when the identity was already in the new format but still used the legacy Argon2id `time_cost=3`: the database was left encrypted with the legacy-derived key and could no longer be opened after the migration.
+- Fixed silent loss of the `secrets` table during database migration, which changed the onion address after a migrated database was reopened.
+- Fixed migration branches that promised backups in the confirmation prompt but created none, and one database-migration branch that ran without confirmation or backups.
+- Fixed `TypeError` (instead of the documented `ValueError`) when adding a contact with a non-ASCII fingerprint.
+- Fixed pasted public keys containing internal whitespace/newlines being stored non-canonically, which could block contact removal even when the key was correct.
+- Fixed a misleading "Public key does not match Fingerprint" error shown when only the saved key differed.
+- Fixed the inbound connection flood guard never pruning idle entries with the default settings.
+- Fixed a contact name containing `[...]` being interpreted as Rich markup in the chat heading.
+- Fixed a dead replacement session suppressing the offline report for its contact.
+- Fixed the onion service staying READY/online after its Tor process died, and `enable()` returning success on a dead service.
+- Fixed presence packets accepting arbitrarily large timestamps (the bound now matches message validation).
+- Fixed the `SecureBuffer` context manager returning a zeroed buffer silently instead of raising like the other accessors.
+- Fixed `_lock_memory` raising `AttributeError` when no memory-locking backend is available.
+- Fixed `release_checks.sh preflight` failing with a `v`-prefixed tag (or a bare version) because the two phase-1 scripts disagreed on the expected tag format.
 
 ## Compatibility
 
-**Full backward compatibility with 2.3.1**
+**Full backward compatibility with 2.3.2, with stricter input validation:**
 
-- No database schema change and no wire format change.
-- Existing identities, databases and settings continue to work; migration changes only improve recovery from interrupted or failed migrations.
-- Input validation is stricter only for malformed packets (invalid base64 and timestamps above `2^42`), which valid Redoubt peers do not produce.
-- Release artifact names and formats are unchanged: `Redoubt-2.3.2-x86_64.AppImage` (x86_64, glibc baseline 2.35) and `Redoubt-2.3.2-windows-x86_64.zip` (`redoubt/Redoubt.exe` + `redoubt/_internal/...`), with `SHA256SUMS`.
+- No database schema change and no wire format change. Existing identities, databases and settings continue to work. A database already migrated by a previous version keeps working; the `secrets` fix affects databases not yet migrated.
+- Adding a contact is stricter: the fingerprint field must now be exactly 64 hexadecimal characters (after normalization). Fingerprints produced by other Redoubt clients always satisfy this.
+- Presence timestamps above `2^42` are now rejected; valid Redoubt peers never produce them.
+- `create_identity` (API used by tools and tests, not by normal startup) raises `FileExistsError` on an existing identity instead of overwriting it.
+- `validate_new_contact` returns the canonical base64 of the public key; callers comparing raw pasted text may notice the normalized form.
+- The status-bar message shown when the connection is lost while waiting for an ACK has new wording ("message remains in outbox, will be retried on reconnect").
+- Release artifact names and formats are unchanged: `Redoubt-2.3.3-rc.1-x86_64.AppImage` (x86_64, glibc baseline 2.35) and `Redoubt-2.3.3-rc.1-windows-x86_64.zip` (`redoubt/Redoubt.exe` + `redoubt/_internal/...`), with `SHA256SUMS`.
+
+Known limitations in this release:
+
+- Vault migration is still not a single atomic operation across `identity.enc` and `redoubt.db`: each file is migrated in its own step with pre-migration backups and best-effort rollback (documented in `ARCHITECTURE.md`).
+- When Tor dies, the onion service reports the error state but does not restart automatically: turn the Tor/onion setting on again to recover.

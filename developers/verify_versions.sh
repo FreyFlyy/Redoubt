@@ -2,7 +2,8 @@
 # Phase 1.2 — Version consistency: redoubt/__init__.py == pyproject.toml == tag.
 #
 # Usage: ./verify_versions.sh [EXPECTED_VERSION]
-#   EXPECTED_VERSION  e.g. 2.3.0-rc.3  (default: only checks __init__.py == pyproject.toml)
+#   EXPECTED_VERSION  e.g. 2.3.0-rc.3 or v2.3.0-rc.3 (a leading "v" is accepted)
+#                     (default: only checks __init__.py == pyproject.toml)
 #
 # Reads:
 #   redoubt/__init__.py   (__version__ = "...")
@@ -11,7 +12,10 @@
 # Exit codes: 0 = all equal; 1 = mismatch / missing; 2 = usage.
 set -euo pipefail
 
+[ $# -le 1 ] || { echo "Usage: $0 [EXPECTED_VERSION]" >&2; exit 2; }
+
 EXPECTED="${1:-}"
+EXPECTED="${EXPECTED#v}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 fail() { echo "VERSIONS FAIL: $*" >&2; exit 1; }

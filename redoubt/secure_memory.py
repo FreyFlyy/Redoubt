@@ -81,6 +81,8 @@ def _lock_memory(addr: int, size: int):
         _raise_working_set_quota()
         ok = bool(_k32.VirtualLock(ctypes.c_void_p(addr), ctypes.c_size_t(size)))
         return ok, (0 if ok else ctypes.get_last_error())
+    if _libc is None:
+        return False, 0
     rc = _libc.mlock(ctypes.c_void_p(addr), ctypes.c_size_t(size))
     return rc == 0, (0 if rc == 0 else ctypes.get_errno())
 
@@ -101,7 +103,9 @@ def disable_core_dumps():
         # of this process: it does NOT guarantee that WER LocalDumps (registry-configured, system-wide) won't write a dump
         if _k32 is not None:
             _k32.SetErrorMode(0x0001 | 0x0002)
-        logger.info("Core dumps cannot be disabled on Windows (best-effort only: crash UI/report suppressed)")
+            logger.info("Core dumps cannot be disabled on Windows (best-effort only: crash UI/report suppressed)")
+        else:
+            logger.warning("Core dumps cannot be disabled on Windows and the crash-dialog suppression is not available (kernel32 unavailable)")
         return
     if resource is None or not hasattr(resource, "RLIMIT_CORE"):
         return  # platform without support
@@ -187,7 +191,7 @@ class SecureBuffer:
 
     def __enter__(self):
         """Enters the context manager and returns the mutable bytearray buffer"""
-        return self._buf
+        return self.view()
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         """Exits the context manager and securely zeroes the buffer"""

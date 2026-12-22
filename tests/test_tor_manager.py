@@ -36,7 +36,7 @@ def test_torrc_quote_handles_windows_paths_and_quotes():
 
 ## ---------------------------------------------------------------- discovery
 
-def test_find_tor_binary_prefers_the_private_folder(tmp_path, monkeypatch):
+def test_find_tor_binary_prefers_the_private_folder(tmp_path):
     bindir = tmp_path / "bin"; bindir.mkdir()
     exe = bindir / tm._TOR_EXE
     exe.write_text("#!/bin/sh\n"); exe.chmod(0o755)
@@ -45,9 +45,14 @@ def test_find_tor_binary_prefers_the_private_folder(tmp_path, monkeypatch):
 
 def test_find_tor_binary_ignores_non_executables(tmp_path, monkeypatch):
     monkeypatch.setattr(tm.shutil, "which", lambda n: None)
-    monkeypatch.setattr(tm, "_candidate_paths", lambda d: iter([str(tmp_path / "missing")]))
-    (tmp_path / "plain").write_text("x")
+    plain = tmp_path / "plain"
+    plain.write_text("x")
+    monkeypatch.setattr(tm, "_candidate_paths", lambda d: iter([str(plain)]))
     assert tm.find_tor_binary(str(tmp_path)) is None
+    exe = tmp_path / "exe"
+    exe.write_text("#!/bin/sh\n"); exe.chmod(0o755)
+    monkeypatch.setattr(tm, "_candidate_paths", lambda d: iter([str(plain), str(exe)]))
+    assert tm.find_tor_binary(str(tmp_path)) == str(exe)
 
 
 ## ---------------------------------------------------------------- install plans

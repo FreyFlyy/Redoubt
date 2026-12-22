@@ -2,7 +2,6 @@ import glob
 import json
 import os
 import threading
-import time
 
 import pytest
 from sqlcipher3 import dbapi2 as sqlcipher
@@ -258,7 +257,7 @@ def test_migration_reports_records_it_cannot_decrypt(tmp_path, monkeypatch, caps
 
     skipped = migration._migrate_database(conn, old_key, master)
 
-    assert skipped == {"contacts": 1, "messages": 1, "outbox": 0}
+    assert skipped == {"contacts": 1, "messages": 1, "outbox": 0, "secrets": 0}
     err = capsys.readouterr().err
     assert "WARNING" in err and "1 contact(s)" in err and ".pre-migration-backup" in err
     assert os.path.exists(db_file + ".pre-migration-backup")   # the untouched original is kept

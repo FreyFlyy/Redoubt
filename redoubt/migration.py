@@ -6,8 +6,9 @@ Migration module for Redoubt v2.1.1+ key separation.
 Handles transparent migration from the old single-key format (pre-v2.1.1)
 to the new HKDF-separated subkey format.
 
-Migration is atomic: both identity.enc and redoubt.db are migrated together
-on first successful unlock with the correct passphrase.
+The migration is NOT a single atomic operation across both files: identity.enc and redoubt.db are migrated in
+separate steps, each with a pre-migration backup and best-effort rollback on failure (the existing branches cover
+already-migrated / partially migrated combinations).
 
 Also handles Argon2id parameter migration: legacy used time_cost=3, new uses time_cost=4.
 """
@@ -159,11 +160,12 @@ def _try_load_identity_old_format(vault_passphrase: str, time_cost: int = None):
         return None
 
 
-def _try_open_db_new_format(master_vault_key: bytes):
-    """Try opening database with new format (db subkey). Returns connection or None."""
+def _try_open_db_new_format(master_vault_key: bytes, db_path: str = None):
+    """Try opening database with new format (db subkey). Returns (connection, db_key) or (None, None)."""
+    path = db_path or _get_db_file()
     try:
         db_key = _derive_subkey(master_vault_key, crypto.VAULT_KEY_DATABASE_LABEL)
-        conn = sqlcipher.connect(_get_db_file(), check_same_thread=False)
+        conn = sqlcipher.connect(path, check_same_thread=False)
         conn.execute(f"PRAGMA key = \"x'{db_key.hex()}'\"")
         conn.execute("SELECT count(*) FROM sqlite_master")  # Test query
         return conn, db_key
@@ -175,10 +177,11 @@ def _try_open_db_new_format(master_vault_key: bytes):
         return None, None
 
 
-def _try_open_db_old_format(master_vault_key: bytes):
-    """Try opening database with old format (master key directly). Returns connection or None."""
+def _try_open_db_old_format(master_vault_key: bytes, db_path: str = None):
+    """Try opening database with old format (master key directly). Returns (connection, db_key) or (None, None)."""
+    path = db_path or _get_db_file()
     try:
-        conn = sqlcipher.connect(_get_db_file(), check_same_thread=False)
+        conn = sqlcipher.connect(path, check_same_thread=False)
         conn.execute(f"PRAGMA key = \"x'{master_vault_key.hex()}'\"")
         conn.execute("SELECT count(*) FROM sqlite_master")  # Test query
         # Verify expected tables exist
@@ -256,9 +259,9 @@ def _migrate_identity_file(vault_passphrase: str, salt: bytes, legacy_time_cost:
     new_blob = _vault_encrypt(identity_vault_key, bytes(raw_priv))
     secure_memory.zero_bytearray(raw_priv)
 
-    # Atomic write: write to temp, then rename
-    # Use the same salt (which was derived with the original time_cost)
-    # The master_vault_key is already derived with current time_cost
+    # Atomic write: write to temp, then rename.
+    # Keep the existing random salt (it is independent of time_cost); the new master_vault_key
+    # was derived with the current Argon2id time_cost above.
     tmp_file = identity_file + ".tmp"
     with open(tmp_file, "wb") as f:
         f.write(old_salt + new_blob)  # Same salt, new encryption
@@ -273,11 +276,11 @@ def _migrate_identity_file(vault_passphrase: str, salt: bytes, legacy_time_cost:
         logger.info("Migrated identity.enc to new key-separated format")
 
 
-def _migrate_database(old_conn, old_db_key, master_vault_key: bytes):
+def _migrate_database(old_conn, old_db_key, master_vault_key: bytes, db_path: str = None):
     """Migrate database from old key to new db subkey by re-encrypting all encrypted blobs."""
     new_db_key = _derive_subkey(master_vault_key, crypto.VAULT_KEY_DATABASE_LABEL)
 
-    db_file = _get_db_file()
+    db_file = db_path or _get_db_file()
     # Create new database with new key
     new_db_path = db_file + ".migrating"
     if os.path.exists(new_db_path):
@@ -292,7 +295,7 @@ def _migrate_database(old_conn, old_db_key, master_vault_key: bytes):
     from .storage import SCHEMA
     new_conn.executescript(SCHEMA)
 
-    skipped = {"contacts": 0, "messages": 0, "outbox": 0}
+    skipped = {"contacts": 0, "messages": 0, "outbox": 0, "secrets": 0}
 
     # Migrate contacts
     old_cur = old_conn.execute("SELECT fingerprint, ip, encrypted_blob FROM contacts")
@@ -341,6 +344,25 @@ def _migrate_database(old_conn, old_db_key, master_vault_key: bytes):
             (mid, cfp, new_blob, created_at, attempts)
         )
 
+    # Migrate secrets (older schemas may not have the table: check for compatibility)
+    has_secrets = old_conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='secrets'"
+    ).fetchone() is not None
+    if has_secrets:
+        old_cur = old_conn.execute("SELECT name, encrypted_blob FROM secrets")
+        for name, blob in old_cur.fetchall():
+            try:
+                plain = _vault_decrypt(old_db_key, blob)
+            except Exception as e:
+                logger.exception(f"Failed to decrypt secret '{name}' during migration: {e}")
+                skipped["secrets"] += 1
+                continue
+            new_blob = _vault_encrypt(new_db_key, plain)
+            new_conn.execute(
+                "INSERT INTO secrets (name, encrypted_blob) VALUES (?, ?)",
+                (name, new_blob)
+            )
+
     new_conn.commit()
     new_conn.close()
     old_conn.close()
@@ -363,8 +385,9 @@ def _migrate_database(old_conn, old_db_key, master_vault_key: bytes):
 
     total_skipped = sum(skipped.values())
     if total_skipped:   # never lose data silently: the untouched original stays in backup_path
-        msg = (f"{skipped['contacts']} contact(s), {skipped['messages']} message(s) and {skipped['outbox']} "
-               f"pending message(s) could NOT be decrypted and were NOT migrated. The original database is kept at: {backup_path}")
+        msg = (f"{skipped['contacts']} contact(s), {skipped['messages']} message(s), {skipped['outbox']} "
+               f"pending message(s) and {skipped['secrets']} secret(s) could NOT be decrypted and were NOT migrated. "
+               f"The original database is kept at: {backup_path}")
         logger.error(f"Migration skipped records: {msg}")
         print(f"\n[WARNING] {msg}\n", file=sys.stderr)
     return skipped
@@ -470,17 +493,31 @@ def migrate_if_needed(vault_passphrase: str) -> tuple[bool, bytes]:
         # wrongly told "wrong passphrase".
         old_conn, old_db_key = _try_open_db_old_format(master_key)
         if old_conn is not None:
+            if not _confirm_migration(
+                "Migration of redoubt.db from the legacy single-key format to the new format "
+                "(separate HKDF-derived keys). The database will be re-encrypted."
+            ):
+                old_conn.close()
+                raise ValueError("Migration cancelled by user")
             logger.info("Detected database in old format with new-format identity. Migrating redoubt.db...")
+            identity_file = _get_identity_file()
+            db_file = _get_db_file()
+            identity_backup, db_backup = _create_legacy_backups(identity_file, db_file)
             try:
                 _migrate_database(old_conn, old_db_key, master_key)
+                logger.info("Migration completed successfully")
             except Exception as e:
-                logger.error(f"Migration failed: {e}")
+                logger.error(
+                    f"Migration failed: {e}. "
+                    f"Legacy backups are available at: {identity_backup}, {db_backup}"
+                )
+                _restore_legacy_backups(identity_file, identity_backup, db_file, db_backup)
+                raise
+            finally:
                 try:
                     old_conn.close()
                 except Exception:
                     pass
-                raise
-            logger.info("Migration completed successfully")
             return True, master_key
 
     # Try loading with legacy parameters (time_cost=3) - legacy users
@@ -531,28 +568,46 @@ def migrate_if_needed(vault_passphrase: str) -> tuple[bool, bytes]:
             return True, master_vault_key_current
         else:
             # Try opening the database with the new format but legacy time_cost
-            conn, _ = _try_open_db_new_format(master_key_legacy)
+            conn, old_db_key = _try_open_db_new_format(master_key_legacy)
             if conn is not None:
-                conn.close()
-                # Identity is already in the new format but uses the legacy time_cost.
-                # Only the identity file needs to be re-encrypted.
-                if not _confirm_migration(
-                    f"Upgrade Argon2id time_cost from {ARGON2ID_LEGACY_TIME_COST} "
-                    f"to {crypto.ARGON2ID_TIME_COST} "
-                    f"(key-separated format already in use). "
-                    f"The identity.enc file will be re-encrypted."
-                ):
-                    raise ValueError("Migration cancelled by user")
-                logger.info(
-                    f"Detected new key-separated format with legacy Argon2id "
-                    f"time_cost={ARGON2ID_LEGACY_TIME_COST}. "
-                    f"Updating to time_cost={crypto.ARGON2ID_TIME_COST}..."
-                )
-                _migrate_identity_file(
-                    vault_passphrase,
-                    salt,
-                    legacy_time_cost=ARGON2ID_LEGACY_TIME_COST
-                )
+                try:
+                    # Identity is already in the new format but both files use the legacy time_cost:
+                    # both identity.enc and redoubt.db must be re-keyed to the current master key.
+                    if not _confirm_migration(
+                        f"Upgrade Argon2id time_cost from {ARGON2ID_LEGACY_TIME_COST} "
+                        f"to {crypto.ARGON2ID_TIME_COST} "
+                        f"(key-separated format already in use). "
+                        f"Both identity.enc and redoubt.db will be re-encrypted."
+                    ):
+                        raise ValueError("Migration cancelled by user")
+                    logger.info(
+                        f"Detected new key-separated format with legacy Argon2id "
+                        f"time_cost={ARGON2ID_LEGACY_TIME_COST}. "
+                        f"Updating to time_cost={crypto.ARGON2ID_TIME_COST}..."
+                    )
+                    identity_file = _get_identity_file()
+                    db_file = _get_db_file()
+                    identity_backup, db_backup = _create_legacy_backups(identity_file, db_file)
+                    try:
+                        _migrate_identity_file(
+                            vault_passphrase,
+                            salt,
+                            legacy_time_cost=ARGON2ID_LEGACY_TIME_COST
+                        )
+                        _migrate_database(conn, old_db_key, master_vault_key_current)
+                        logger.info("Migration completed successfully")
+                    except Exception as e:
+                        logger.error(
+                            f"Migration failed: {e}. "
+                            f"Legacy backups are available at: {identity_backup}, {db_backup}"
+                        )
+                        _restore_legacy_backups(identity_file, identity_backup, db_file, db_backup)
+                        raise
+                finally:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
 
                 return True, master_vault_key_current
 
@@ -570,7 +625,18 @@ def migrate_if_needed(vault_passphrase: str) -> tuple[bool, bytes]:
                 f"No database file was found."
             ):
                 raise ValueError("Migration cancelled by user")
-            _migrate_identity_file(vault_passphrase, salt)
+            identity_file = _get_identity_file()
+            db_file = _get_db_file()
+            identity_backup, db_backup = _create_legacy_backups(identity_file, db_file)
+            try:
+                _migrate_identity_file(vault_passphrase, salt)
+            except Exception as e:
+                logger.error(
+                    f"Migration failed: {e}. "
+                    f"Legacy backups are available at: {identity_backup}, {db_backup}"
+                )
+                _restore_legacy_backups(identity_file, identity_backup, db_file, db_backup)
+                raise
             return True, master_key
 
         # Both identity and database exist in the old format - migrate both
@@ -623,11 +689,22 @@ def migrate_if_needed(vault_passphrase: str) -> tuple[bool, bytes]:
                 f"No database file was found."
             ):
                 raise ValueError("Migration cancelled by user")
-            _migrate_identity_file(
-                vault_passphrase,
-                salt,
-                legacy_time_cost=ARGON2ID_LEGACY_TIME_COST
-            )
+            identity_file = _get_identity_file()
+            db_file = _get_db_file()
+            identity_backup, db_backup = _create_legacy_backups(identity_file, db_file)
+            try:
+                _migrate_identity_file(
+                    vault_passphrase,
+                    salt,
+                    legacy_time_cost=ARGON2ID_LEGACY_TIME_COST
+                )
+            except Exception as e:
+                logger.error(
+                    f"Migration failed: {e}. "
+                    f"Legacy backups are available at: {identity_backup}, {db_backup}"
+                )
+                _restore_legacy_backups(identity_file, identity_backup, db_file, db_backup)
+                raise
             return True, master_vault_key_current
 
         if not _confirm_migration(
@@ -706,7 +783,7 @@ def create_storage_with_migration(master_vault_key: bytes, db_path: str = None):
     if db_path is None:
         db_path = _get_db_file()
     # Try new format first
-    conn, db_key = _try_open_db_new_format(master_vault_key)
+    conn, db_key = _try_open_db_new_format(master_vault_key, db_path)
     if conn is not None:
         conn.close()
         from .storage import Storage
@@ -714,11 +791,11 @@ def create_storage_with_migration(master_vault_key: bytes, db_path: str = None):
 
     # If we reach here, something is wrong (migration should have happened)
     # But handle gracefully: try old format as last resort
-    conn, old_db_key = _try_open_db_old_format(master_vault_key)
+    conn, old_db_key = _try_open_db_old_format(master_vault_key, db_path)
     if conn is not None:
         # Migration was skipped somehow, do it now
         logger.warning("Database still in old format after identity migration, migrating now...")
-        _migrate_database(conn, old_db_key, master_vault_key)
+        _migrate_database(conn, old_db_key, master_vault_key, db_path)
         from .storage import Storage
         return Storage(master_vault_key, db_path)
 

@@ -14,7 +14,7 @@
 
 ![Screenshot](./Screenshot.png)
 
-**Redoubt** is a Linux peer-to-peer messaging application built around end-to-end encryption, authenticated peer communication and encrypted local storage.
+**Redoubt** is a peer-to-peer messaging application for Linux and Windows built around end-to-end encryption, authenticated peer communication and encrypted local storage.
 
 It is designed to minimize the information exposed to network observers and reduce the amount of sensitive data accessible through offline storage inspection.
 
@@ -115,7 +115,7 @@ Redoubt does not currently provide all the security properties of mature messagi
 - **Memory management:** Memory locking and zeroization are best-effort measures. Python objects and copies of sensitive keys can exist outside protected buffers.
 - **Network metadata:** IP addresses, communication timing, packet counts and communication patterns remain observable.
 - **Trust establishment:** Initial contact verification requires an out-of-band fingerprint exchange. Cryptography cannot independently establish that a public key belongs to the intended person.
-- **Update check (opt-in):** If enabled in Settings, every launch sends an HTTPS request to `api.github.com`: GitHub (and anyone observing your network) learns your IP address and when you start Redoubt. It is off by default and is the only connection to a host that is not a contact.
+- **Update check (opt-in):** If enabled in Settings, every launch sends an HTTPS request to `api.github.com`: GitHub (and anyone observing your network) learns your IP address and when you start Redoubt. It is off by default and is the only automatic connection to a third-party server (excluding Tor/onion connections, when enabled, and incoming connections from contacts).
 - **Tor/onion (opt-in):** Only onion contacts use Tor. IP contacts still connect directly and see your IP address, even with Tor on. Tor hides *where* you are, not *that* you use Tor, nor traffic timing. Anyone who knows your `.onion` address can open connections to it (they cannot authenticate without a contact key, but they can cost you CPU: inbound onion connections share one rate-limit bucket). The onion service key lives in the encrypted database, but the Tor process itself is only as trustworthy as the `tor` package installed on your system.
 - **No protection against a compromised endpoint:** An attacker controlling the operating system or running process is outside the protection provided by the application.
 

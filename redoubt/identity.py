@@ -57,6 +57,8 @@ def identity_exists() -> bool:
 
 def create_identity(vault_passphrase: str) -> Identity:
     """Creates identity if no other identity is found. Takes a passphrase and generates Priv/Pub X25519 key pair"""
+    if identity_exists():
+        raise FileExistsError(f"Identity already exists: {IDENTITY_FILE}")
     _ensure_dir()
     # Generate private key
     priv = crypto.generate_x25519_keypair()

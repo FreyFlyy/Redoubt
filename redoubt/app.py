@@ -103,10 +103,18 @@ def cmd_remove_contact(storage):
         print("[ERROR] Public key is not a valid base64. Contact was not removed.")
         return
 
-    if crypto.fingerprint_of(pubkey_raw) != fingerprint_input or pubkey_b64 != stored_pubkey_b64:
+    if crypto.fingerprint_of(pubkey_raw) != fingerprint_input:
         print("[ERROR] Public key does not match Fingerprint. Contact was not removed.")
         return
+    try:
+        stored_pubkey_raw = protocol_mod.unb64(stored_pubkey_b64)
+    except Exception:
+        stored_pubkey_raw = None
+    if pubkey_raw != stored_pubkey_raw:
+        print("[ERROR] Public key does not match the saved key for this contact. Contact was not removed.")
+        return
 
+    pubkey_b64 = protocol_mod.b64(pubkey_raw)
     print(f"\nContact: {name} ({ip}:{port})")
     print(f"Public Key: {pubkey_b64}")
     print(f"Fingerprint: {format_fingerprint(fingerprint_input)}")

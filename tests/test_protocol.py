@@ -171,6 +171,20 @@ def test_presence_timestamp_and_sender_validated():
             p.validate_packet(pkt)
 
 
+@pytest.mark.parametrize("kind", ["PRESENCE", "PRESENCE_ACK"])
+@pytest.mark.parametrize("timestamp,valid", [
+    (0, True), (2**42, True), (2**42 + 1, False), (10**18, False),
+])
+def test_presence_timestamp_is_capped(kind, timestamp, valid):
+    pkt = p.build_presence(kind, FP, "online")
+    pkt["timestamp"] = timestamp
+    if valid:
+        p.validate_packet(pkt)
+    else:
+        with pytest.raises(p.InvalidPacket):
+            p.validate_packet(pkt)
+
+
 def test_build_message_encodes_ratchet_header():
     pkt = p.build_message("id-1", FP, 5, b"n" * 12, b"c" * 32, 7, DH, 3)
     assert pkt["chain_index"] == 7 and pkt["pn"] == 3
@@ -190,8 +204,16 @@ def test_message_aad_covers_header_fields():
     dict(dh=p.b64(b"e" * 32)), dict(pn=1),
 ])
 def test_message_aad_binds_every_header_field(over):
-    """Tampering with ANY header field (incl. the ratchet key and pn) must change the AAD -> AEAD failure"""
-    assert p.message_aad(_msg(**over)) != p.message_aad(_msg())
+    """Tampering with ANY header field (incl. the ratchet key and pn) changes the AAD and makes the AEAD fail"""
+    aad = p.message_aad(_msg())
+    tampered = p.message_aad(_msg(**over))
+    assert tampered != aad
+    from redoubt import crypto
+    from cryptography.exceptions import InvalidTag
+    mk = os.urandom(32)
+    nonce, ct = crypto.encrypt_message(mk, "hello", aad)
+    with pytest.raises(InvalidTag):
+        crypto.decrypt_message(mk, nonce, ct, tampered)
 
 
 def test_message_aad_ignores_unauthenticated_fields():
@@ -199,6 +221,7 @@ def test_message_aad_ignores_unauthenticated_fields():
     base = p.message_aad(_msg())
     assert p.message_aad(_msg(padding="zzz")) == base
     assert p.message_aad(_msg(nonce=p.b64(b"q" * 12))) == base
+    assert p.message_aad(_msg(ciphertext=p.b64(b"q" * 32))) == base
 
 
 @pytest.mark.parametrize("packet", valid_packets(), ids=lambda x: x["type"])

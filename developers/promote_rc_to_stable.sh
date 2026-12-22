@@ -82,10 +82,10 @@ fi
 # Stage everything as requested by the release procedure.
 git add .
 if git diff --cached --quiet; then
-    fail "nothing to commit (stage the stable version bump and final RELEASE_NOTES.md first)"
+    fail "nothing to commit (the working tree already matches HEAD: prepare the stable version bump and final RELEASE_NOTES.md before running)"
 fi
 
-# Re-verify the staged content, not just the working tree.
+# Re-verify the version declarations in the working tree and the staged RELEASE_NOTES.md heading from the index.
 "$ROOT/developers/verify_versions.sh" "$VERSION" >/dev/null
 STAGED_NOTES="$(git show :RELEASE_NOTES.md | grep -m1 '^# ' || true)"
 if [ "$STAGED_NOTES" != "# Redoubt v${VERSION}" ]; then

@@ -2,7 +2,7 @@
 import asyncio
 
 import pytest
-from textual.widgets import Button, Input, Static, Switch
+from textual.widgets import Button, Input, RichLog, Static, Switch
 
 from redoubt import contact_validation as cv, crypto, identity as idmod, onion, onion_service as osvc, protocol as proto, storage as st, ui
 
@@ -153,6 +153,23 @@ def test_startup_does_not_touch_onion_when_the_setting_is_off_and_does_when_on(e
         return fake
     assert run(go(False)).enabled == 0
     assert run(go(True)).enabled == 1
+
+
+def test_chat_heading_escapes_the_contact_name(env):
+    ident, store = env
+    pub, fp = card()
+    store.add_contact(fp, "Bob[red]X", "10.0.0.1", 60717, pub)
+
+    async def go():
+        app = ui.RedoubtApp(ident, store, FakeNet(), FakeOnion())
+        async with app.run_test(size=(120, 50)) as pilot:
+            await settle(pilot, 10)
+            app.render_history(fp)
+            await settle(pilot, 4)
+            log = app.query_one("#chatlog", RichLog)
+            rendered = "\n".join(getattr(line, "text", str(line)) for line in log.lines)
+            assert "Chat with Bob[red]X" in rendered
+    run(go())
 
 
 def test_adding_an_onion_contact_shows_the_prefix_and_keeps_the_ip_twin_separate(env):

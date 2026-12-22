@@ -131,13 +131,24 @@ class OnionService:
 
     ## Lifecycle
 
+    def _on_tor_change(self, tor=None):
+        """TorManager callback: if the active Tor is no longer ready, the onion service is no longer online"""
+        if tor is None or tor is not self.tor:
+            return
+        if self.state == READY and tor.state != "ready":
+            detail = getattr(tor, "error", None) or "Tor is no longer running."
+            self._set(ERROR, detail)
+
     def enable(self) -> bool:
         """Turn the onion side on (blocking). True when Tor is up and the onion service is created; on False see .state:
         NEED_INSTALL (call enable() again after installing Tor), ERROR (see .message), or OFF (cancelled)"""
         self._cancel.clear()
         with self._op_lock:
             if self.state == READY:
-                return True
+                if self.tor is not None and self.tor.state == "ready":
+                    return True
+            if self.tor is not None:    # Tor died underneath us (or a previous attempt failed): restart from scratch
+                self._teardown()
             try:
                 self._set(CHECKING)
                 binary = tor_manager.find_tor_binary(self.tor_dir)
@@ -153,7 +164,10 @@ class OnionService:
                     return self._cancelled()
 
                 local_port = self.network.start_onion_listener()
-                self.tor = self._tor_factory(binary=binary, tor_dir=self.tor_dir)
+                holder = {}
+                self.tor = self._tor_factory(binary=binary, tor_dir=self.tor_dir,
+                                             on_change=lambda: self._on_tor_change(holder.get("tor")))
+                holder["tor"] = self.tor
                 self._set(STARTING)
                 self.tor.start()
 

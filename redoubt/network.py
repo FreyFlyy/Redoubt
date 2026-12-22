@@ -134,7 +134,8 @@ class Session:
 
     def send(self, packet: dict):
         """
-        Only point to use when writing on the socket. Includes opaque binary framing
+        Single entry point for every post-handshake frame written on the socket (the handshake itself writes
+        directly to the socket). Includes opaque binary framing
         (JSON -> AES-256-GCM with session wire_key -> [length][nonce][ciphertext])
         Caller is responsible of adding padding before send()
         """
@@ -891,7 +892,7 @@ class NetworkManager:
             try:    # send close-old-session request packet
                 to_close.send(proto.add_padding(proto.build_close(self.identity.fingerprint)))
             except OSError:
-                logger.exception("OS error in _install_session: to_close.send(proto.frame(proto.build_close(self.identity.fingerprint)))")
+                logger.exception("OS error in _install_session: to_close.send(proto.add_padding(proto.build_close(self.identity.fingerprint)))")
             try:    # shutdown() first: close() alone does not wake a thread blocked in recv()
                 to_close.sock.shutdown(socket.SHUT_RDWR)
             except OSError:
@@ -909,8 +910,9 @@ class NetworkManager:
     def clear_chat(self, contact_id: str):
         """
         Clear the chat of a contact: history AND outbox, and stop every retransmission of its unacknowledged messages.
-        Whatever was never delivered is NOT sent (again). A message already on the wire may still reach the peer once;
-        the peer's ratchet tolerates the gap (skipped keys). Safe to call from any thread, never does network I/O.
+        Whatever was never delivered is NOT sent (again). A message already past the last outbox check may still be
+        delivered once; the peer's ratchet tolerates the gap (skipped keys). Safe to call from any thread, never does
+        network I/O.
         """
         with self._outbox_state_lock:
             self.storage.clear_history(contact_id)    # messages + outbox in one transaction
@@ -1140,7 +1142,8 @@ class NetworkManager:
             removed_current = self.sessions.get(session.contact_id) is session
             if removed_current:
                 del self.sessions[session.contact_id]
-            superseded = self.sessions.get(session.contact_id) is not None    # a newer session replaced this one
+            replacement = self.sessions.get(session.contact_id)
+            superseded = replacement is not None and replacement.alive    # a live newer session replaced this one
         if removed_current or not superseded:   # do not report offline if a live replacement session owns the contact
             self._safe_callback(self.on_status, session.contact_id, "offline")
 
@@ -1150,7 +1153,7 @@ class NetworkManager:
             logger.exception("OS error in _read_loop: session.sock.close()")
 
 
-    # Send & outbound (TODO)
+    # Send & outbound
 
     def send_text(self, contact_id: str, text: str, msg_id: str | None = None) -> str:
         """
@@ -1272,10 +1275,11 @@ class NetworkManager:
     ## ACK watchdog
 
     def _requeue_unacked(self, msg_id: str, contact_id: str):
-        """To use when session dies when waiting for an ACK. Re-appends it to pending_acks"""
+        """To use when the session dies while waiting for an ACK: remove the dead pending_acks entry; the message
+        remains in the outbox and will be retried on a new session"""
         with self.pending_acks_lock:
             self.pending_acks.pop(msg_id, None)
-        self._safe_callback(self.on_statusbar_message, contact_id, "connection lost waiting for message ack: message back in pending_acks")
+        self._safe_callback(self.on_statusbar_message, contact_id, "connection lost waiting for message ack: message remains in outbox, will be retried on reconnect")
 
     def _ack_watchdog_tick(self):
         """One scan of pending_acks: resend every message whose ACK is overdue"""

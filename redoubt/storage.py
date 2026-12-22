@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS messages (
     direction TEXT NOT NULL,           -- 'out' or 'in' (direction of the message)
     timestamp INTEGER NOT NULL,        -- plain, needed for ORDER BY
     encrypted_blob BLOB NOT NULL,      -- encrypted {text, peer_ip}
-    unreceived INTEGER NOT NULL DEFAULT 0  -- plain, to know what messages to retransmit
+    unreceived INTEGER NOT NULL DEFAULT 0  -- plain: 1 = received from the peer but not yet read by us
 );
 
 CREATE TABLE IF NOT EXISTS secrets (
@@ -82,7 +82,7 @@ def _open_db_with_migration(master_vault_key: bytes, db_path: str):
         conn.execute("SELECT count(*) FROM sqlite_master")
         # Old format works - migrate
         logger.info("Database in old format detected, migrating to key-separated format...")
-        migration._migrate_database(conn, master_vault_key, master_vault_key)
+        migration._migrate_database(conn, master_vault_key, master_vault_key, db_path)
         # Reopen with new key
         conn.close()
         conn = sqlcipher.connect(db_path, check_same_thread=False)
@@ -280,13 +280,13 @@ class Storage:
     ## Messages
 
     def count_unread_messages(self, contact_fingerprint) -> int:
-        """Returns the number of unread messages by us sent by a contact"""
+        """Number of messages received from a contact but not yet read by us"""
         with self._lock:
             cur = self.conn.execute("SELECT COUNT(*) FROM messages WHERE contact_fingerprint = ? AND unreceived = 1", (contact_fingerprint,))
             return cur.fetchone()[0]
 
     def mark_messages_as_read(self, contact_fingerprint):
-        """Set as received all pending messages of a contact"""
+        """Mark as read all received-but-unread messages of a contact"""
         with self._lock:
             self.conn.execute("UPDATE messages SET unreceived = 0 WHERE contact_fingerprint = ? AND unreceived = 1", (contact_fingerprint,))
             self.conn.commit()
@@ -336,7 +336,7 @@ class Storage:
     ## Outbox
 
     def enqueue_outbox(self, msg_id, contact_fingerprint, plaintext):
-        """Enqueue a message for a contact in the "unreceived" table"""
+        """Enqueue a message for a contact in the "outbox" table"""
         blob = crypto.vault_encrypt(self.db_key, plaintext.encode("utf-8"))
         with self._lock:
             self.conn.execute(

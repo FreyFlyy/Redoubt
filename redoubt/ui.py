@@ -96,7 +96,7 @@ class ContactItem(ListItem):
         yield Label(self.format_label(), id="contact_text")
 
     def format_label(self):
-        """Format contact label (name, status, new message indicator and last message)"""
+        """Format contact label (name, status, new message indicator and last message preview, sent or received)"""
         dot = "●" if self.status == "online" else "○"
 
         theme = self.app.current_theme
@@ -108,7 +108,7 @@ class ContactItem(ListItem):
             if self.unread_count > 0 else ""
         )
 
-        if self.preview:    # if has preview (i.e. sent messages)
+        if self.preview:    # if has a preview (last message, sent or received)
             max_line_width = 28
 
             # Get badge string length
@@ -154,7 +154,7 @@ class ContactItem(ListItem):
                     f"   [dim]{left_side}[/]"
                 )
 
-        # if no messages were ever sent / cleared chat, only return first line
+        # if there are no messages (or the chat was cleared), only return first line
         return f"[{dot_color}]{dot}[/] [b]{escape(self.contact_name)}[/]{unreceived_badge}"
 
     def set_status(self, status):
@@ -1463,7 +1463,7 @@ class RedoubtApp(App):
         item = self._items.get(fingerprint)
         if item:    # if the contact is in the sidebar
             item.preview = text
-            if timestamp:   # if the text has a "sent timestamp"
+            if timestamp:   # if the message has a timestamp
                 item.preview_time = datetime.fromtimestamp(timestamp / 1000).strftime("%H:%M")
             else:   # default to now
                 item.preview_time = datetime.now().strftime("%H:%M")
@@ -1490,8 +1490,9 @@ class RedoubtApp(App):
         primary = self.current_theme.primary
         secondary = self.current_theme.secondary
 
-        # Set title and subtitle
-        title = f"Chat with {name}"
+        # Set title and subtitle (name escaped: it is user-provided and the RichLog interprets markup)
+        safe_name = escape(name)
+        title = f"Chat with {safe_name}"
         subtitle = "End-to-End encrypted"
 
         # Center title and subtitle
@@ -1500,7 +1501,7 @@ class RedoubtApp(App):
         subtitle_padding = max(0, (width - len(subtitle)) // 2)
         log.write(
             " " * title_padding +
-            f"[bold]Chat with [bold {secondary}]{name}[/][/]\n"
+            f"[bold]Chat with [bold {secondary}]{safe_name}[/][/]\n"
             +
             " " * subtitle_padding +
             f"[dim]{subtitle}[/]\n"
