@@ -49,7 +49,10 @@ def unb64(s: str) -> bytes:
     except UnicodeEncodeError:
         raise ValueError("base64 string is not ASCII") from None
     cleaned = "".join(s.split())    # tolerate pasted base64 with internal whitespace / newlines
-    return base64.b64decode(cleaned, validate=True)
+    raw = base64.b64decode(cleaned, validate=True)
+    if base64.b64encode(raw).decode("ascii") != cleaned:
+        raise ValueError("Non-canonical base64")
+    return raw
 
 
 def new_message_id() -> str:
