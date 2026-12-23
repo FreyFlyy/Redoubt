@@ -326,7 +326,10 @@ def test_padding_string_edge_sizes():
 
 
 def test_message_ids_and_timestamps():
-    assert p.new_message_id() != p.new_message_id()
+    first_id = p.new_message_id()
+    second_id = p.new_message_id()
+    assert len(first_id) <= 64
+    assert first_id != second_id
     assert len(p.new_message_id()) <= 64
     t1 = p.now_ms()
     assert isinstance(t1, int) and p.now_ms() >= t1

@@ -21,10 +21,10 @@ fail() { echo "PROMOTE FAIL: $*" >&2; exit 1; }
 ok() { echo "PROMOTE OK: $*"; }
 
 ARG="${1:-}"
-[ $# -le 1 ] || { echo "Usage: $0 [vX.Y.Z | vX.Y.Z-rc.N]" >&2; exit 2; }
+[[ $# -le 1 ]] || { echo "Usage: $0 [vX.Y.Z | vX.Y.Z-rc.N]" >&2; exit 2; }
 
 RC_TAG=""
-if [ -n "$ARG" ]; then
+if [[ -n "$ARG" ]]; then
     case "$ARG" in
         v*) RAW="${ARG#v}" ;;
         *)  RAW="$ARG" ;;
@@ -38,7 +38,7 @@ if [ -n "$ARG" ]; then
         fail "invalid version/tag '$ARG' (expected vX.Y.Z or vX.Y.Z-rc.N)"
     fi
 else
-    [ -f "$ROOT/pyproject.toml" ] || fail "pyproject.toml not found"
+    [[ -f "$ROOT/pyproject.toml" ]] || fail "pyproject.toml not found"
     command -v python3 >/dev/null 2>&1 || fail "python3 not found"
     VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')" \
         || fail "could not read project version from pyproject.toml"
@@ -53,14 +53,14 @@ TAG="v${VERSION}"
 if ! printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
     fail "version '$VERSION' is not stable X.Y.Z (without -rc.N)"
 fi
-[ -x "$ROOT/developers/verify_versions.sh" ] || fail "developers/verify_versions.sh not found"
+[[ -x "$ROOT/developers/verify_versions.sh" ]] || fail "developers/verify_versions.sh not found"
 "$ROOT/developers/verify_versions.sh" "$VERSION"
 ok "version declarations both equal $VERSION"
 
 # RELEASE_NOTES.md must already be the final stable release note.
-[ -f "$ROOT/RELEASE_NOTES.md" ] || fail "RELEASE_NOTES.md not found"
+[[ -f "$ROOT/RELEASE_NOTES.md" ]] || fail "RELEASE_NOTES.md not found"
 FIRST_LINE="$(grep -m1 '^# ' "$ROOT/RELEASE_NOTES.md" || true)"
-if [ "$FIRST_LINE" != "# Redoubt v${VERSION}" ]; then
+if [[ "$FIRST_LINE" != "# Redoubt v${VERSION}" ]]; then
     fail "RELEASE_NOTES.md must start with '# Redoubt v${VERSION}' (found: '${FIRST_LINE:-missing}')"
 fi
 ok "RELEASE_NOTES.md heading matches # Redoubt v$VERSION"
@@ -70,12 +70,12 @@ command -v git >/dev/null 2>&1 || fail "git not found"
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail "not inside a git repository"
 
 BRANCH="$(git branch --show-current)"
-[ "$BRANCH" = "main" ] || fail "current branch is '${BRANCH:-detached HEAD}', expected 'main'"
+[[ "$BRANCH" = "main" ]] || fail "current branch is '${BRANCH:-detached HEAD}', expected 'main'"
 
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; then
     fail "local tag $TAG already exists"
 fi
-if [ -n "$(git ls-remote --tags origin "refs/tags/$TAG" 2>/dev/null || true)" ]; then
+if [[ -n "$(git ls-remote --tags origin "refs/tags/$TAG" 2>/dev/null || true)" ]]; then
     fail "remote tag $TAG already exists (published tags are immutable)"
 fi
 
@@ -88,7 +88,7 @@ fi
 # Re-verify the version declarations in the working tree and the staged RELEASE_NOTES.md heading from the index.
 "$ROOT/developers/verify_versions.sh" "$VERSION" >/dev/null
 STAGED_NOTES="$(git show :RELEASE_NOTES.md | grep -m1 '^# ' || true)"
-if [ "$STAGED_NOTES" != "# Redoubt v${VERSION}" ]; then
+if [[ "$STAGED_NOTES" != "# Redoubt v${VERSION}" ]]; then
     fail "staged RELEASE_NOTES.md heading is not '# Redoubt v${VERSION}'"
 fi
 
@@ -99,7 +99,7 @@ ok "committed: Prepare v${VERSION}"
 git push origin main
 ok "pushed main"
 
-if [ -n "$RC_TAG" ]; then
+if [[ -n "$RC_TAG" ]]; then
     TAG_MESSAGE="Release ${TAG} (Validated-RC: ${RC_TAG})"
 else
     TAG_MESSAGE="Release ${TAG}"
@@ -108,7 +108,7 @@ git tag -a "$TAG" -m "$TAG_MESSAGE"
 git push origin "$TAG"
 ok "pushed annotated tag $TAG"
 
-if [ -x "$ROOT/developers/p6_verify_tag.sh" ]; then
+if [[ -x "$ROOT/developers/p6_verify_tag.sh" ]]; then
     "$ROOT/developers/p6_verify_tag.sh" "$TAG" "$(git rev-parse HEAD)"
 fi
 

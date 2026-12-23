@@ -21,12 +21,12 @@ done
 python -m venv "$VENV"
 . "$VENV/bin/activate"
 
-if [ -z "${PIP_CONSTRAINT:-}" ] && [ -f "$CONSTRAINTS" ]; then
+if [[ -z "${PIP_CONSTRAINT:-}" && -f "$CONSTRAINTS" ]]; then
     export PIP_CONSTRAINT="$CONSTRAINTS"
 fi
 
-python -m pip install --upgrade pip
-python -m pip install -e . pyinstaller
+python -m pip install --only-binary :all: --upgrade pip
+python -m pip install --only-binary :all: -e . pyinstaller
 python -m pip freeze
 
 # Single source of truth for the version: pyproject.toml (override with VERSION=... if needed)

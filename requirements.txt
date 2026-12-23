@@ -1,4 +1,14 @@
-cryptography>=44.0.0
-sqlcipher3>=0.6.0
-textual>=0.60.0
-rich>=13.0.0
+# Runtime dependencies, fully pinned to match packaging/constraints-*.txt.
+cffi==2.1.1
+cryptography==51.0.1
+linkify-it-py==2.2.3
+markdown-it-py==4.4.0
+mdit-py-plugins==0.8.0
+mdurl==0.1.2
+platformdirs==4.16.0
+pycparser==3.12
+pygments==2.21.0
+rich==15.0.0
+sqlcipher3==0.7.0
+textual==8.2.8
+typing-extensions==4.16.0

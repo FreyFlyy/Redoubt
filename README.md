@@ -1,11 +1,20 @@
 # Redoubt
 
 <p align="center">
-  <img src="https://img.shields.io/github/v/release/FreyFlyy/Redoubt?style=flat&color=green">
-  <img src="https://img.shields.io/badge/platform-Linux-FCC624?style=flat&logo=linux&logoColor=black">
-  <img src="https://img.shields.io/badge/platform-Windows-0078D6?style=flat&logo=windows&logoColor=white">
-  <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat&logo=python&logoColor=white">
-  <img src="https://img.shields.io/github/license/FreyFlyy/Redoubt?style=flat">
+    <img src="https://img.shields.io/github/v/release/FreyFlyy/Redoubt?style=flat&color=green">
+    <img src="https://img.shields.io/badge/platform-Linux-FCC624?style=flat&logo=linux&logoColor=black">
+    <img src="https://img.shields.io/badge/platform-Windows-0078D6?style=flat&logo=windows&logoColor=white">
+    <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat&logo=python&logoColor=white">
+    <img src="https://img.shields.io/github/license/FreyFlyy/Redoubt?style=flat">
+    </p>
+
+<p align="center">
+    <a href="https://sonarcloud.io/summary/new_code?id=FreyFlyy_Redoubt">
+        <img src="https://sonarcloud.io/api/project_badges/measure?project=FreyFlyy_Redoubt&metric=alert_status" alt="Quality gate status">
+    </a>
+    <a href="https://sonarcloud.io/summary/new_code?id=FreyFlyy_Redoubt">
+        <img src="https://sonarcloud.io/api/project_badges/measure?project=FreyFlyy_Redoubt&metric=reliability_rating" alt="Reliability Rating">
+    </a>
 </p>
 
 <p align="center">

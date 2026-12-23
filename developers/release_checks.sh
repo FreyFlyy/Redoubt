@@ -20,20 +20,20 @@ shift || true
 case "$cmd" in
     preflight)
         TAG="${1:-}"
-        [ -n "$TAG" ] || { echo "Usage: $0 preflight TAG" >&2; exit 2; }
+        [[ -n "$TAG" ]] || { echo "Usage: $0 preflight TAG" >&2; exit 2; }
         "$DEV_DIR/verify_versions.sh" "$TAG"
         "$DEV_DIR/p6_verify_tag.sh" "$TAG"
         ;;
     postflight)
         APPIMAGE="${1:-}"
-        [ -n "$APPIMAGE" ] || { echo "Usage: $0 postflight APPIMAGE [SUMS]" >&2; exit 2; }
+        [[ -n "$APPIMAGE" ]] || { echo "Usage: $0 postflight APPIMAGE [SUMS]" >&2; exit 2; }
         SUMS="${2:-SHA256SUMS}"
         "$DEV_DIR/p1_checksums.sh" "$SUMS" "$APPIMAGE"
         "$DEV_DIR/p2_appimage.sh" "$APPIMAGE"
         ;;
     full)
         TAG="${1:-}"; APPIMAGE="${2:-}"
-        [ -n "$TAG" ] && [ -n "$APPIMAGE" ] || { echo "Usage: $0 full TAG APPIMAGE [SUMS]" >&2; exit 2; }
+        [[ -n "$TAG" && -n "$APPIMAGE" ]] || { echo "Usage: $0 full TAG APPIMAGE [SUMS]" >&2; exit 2; }
         SUMS="${3:-SHA256SUMS}"
         "$DEV_DIR/verify_versions.sh" "$TAG"
         "$DEV_DIR/p6_verify_tag.sh" "$TAG"

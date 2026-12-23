@@ -20,11 +20,11 @@ set -euo pipefail
 APPIMAGE="${1:-}"
 MAX_GLIBC="${2:-2.35}"
 
-[ -n "$APPIMAGE" ] || {
+[[ -n "$APPIMAGE" ]] || {
     echo "Usage: $0 APPIMAGE [MAX_GLIBC]" >&2
     exit 2
 }
-[ -f "$APPIMAGE" ] || { echo "Error: not found: $APPIMAGE" >&2; exit 1; }
+[[ -f "$APPIMAGE" ]] || { echo "Error: not found: $APPIMAGE" >&2; exit 1; }
 
 # Resolve to an absolute path: the extraction below changes directory to a temporary dir.
 APPIMAGE="$(cd "$(dirname "$APPIMAGE")" && pwd)/$(basename "$APPIMAGE")"
@@ -36,7 +36,7 @@ fail() { echo "P2 FAIL: $*" >&2; exit 1; }
 ok() { echo "P2 OK: $*"; }
 
 # 1. executable
-[ -x "$APPIMAGE" ] || fail "$APPIMAGE is not executable (chmod +x)"
+[[ -x "$APPIMAGE" ]] || fail "$APPIMAGE is not executable (chmod +x)"
 
 # 2. architecture: x86-64
 ARCH_LINE="$(file "$APPIMAGE")"
@@ -59,15 +59,15 @@ trap 'rm -rf "$WORK"' EXIT
 (
     cd "$WORK"
     "$APPIMAGE" --appimage-extract >/dev/null 2>&1 || fail "--appimage-extract failed"
-    [ -d squashfs-root ] || fail "squashfs-root/ not created after extraction"
-    [ -x squashfs-root/AppRun ] || fail "AppRun missing or not executable"
-    [ -x squashfs-root/usr/bin/Redoubt ] || fail "usr/bin/Redoubt missing or not executable"
+    [[ -d squashfs-root ]] || fail "squashfs-root/ not created after extraction"
+    [[ -x squashfs-root/AppRun ]] || fail "AppRun missing or not executable"
+    [[ -x squashfs-root/usr/bin/Redoubt ]] || fail "usr/bin/Redoubt missing or not executable"
 ) || exit $?
 ok "extraction + runtime files present"
 
 # 5. hygiene: no prohibited content
 DIRTY="$(cd "$WORK/squashfs-root" && { find . \( -name '__pycache__' -o -name '*.pyc' -o -name '.pytest_cache' -o -name '*.pyo' \) -print 2>/dev/null; } || true)"
-if [ -n "$DIRTY" ]; then
+if [[ -n "$DIRTY" ]]; then
     echo "P2 FAIL: prohibited content found in AppImage:" >&2
     echo "$DIRTY" >&2
     exit 1
@@ -79,12 +79,12 @@ SYMS="$(cd "$WORK/squashfs-root" && find . -type f -exec file {} + 2>/dev/null \
     | grep -i ELF | cut -d: -f1 \
     | while read -r f; do objdump -T "$f" 2>/dev/null | grep -oE 'GLIBC_[0-9.]+' || true; done \
     | sort -uV || true)"
-if [ -z "$SYMS" ]; then
+if [[ -z "$SYMS" ]]; then
     fail "no GLIBC_* symbols found (unexpected for a dynamically linked AppImage)"
 fi
 HIGHEST="$(printf '%s\n' "$SYMS" | tail -n1 | sed 's/GLIBC_//')"
 TOP="$(printf '%s\n' "$HIGHEST" "$MAX_GLIBC" | sort -V | tail -n1)"
-if [ "$TOP" != "$MAX_GLIBC" ]; then
+if [[ "$TOP" != "$MAX_GLIBC" ]]; then
     fail "glibc ceiling violated: highest GLIBC_* symbol is GLIBC_$HIGHEST, allowed maximum is GLIBC_$MAX_GLIBC"
 fi
 ok "glibc: highest symbol GLIBC_$HIGHEST <= GLIBC_$MAX_GLIBC"

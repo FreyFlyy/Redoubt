@@ -17,7 +17,7 @@ set -euo pipefail
 
 TAG="${1:-}"
 
-[ -n "$TAG" ] || { echo "Usage: $0 TAG [EXPECTED_COMMIT]" >&2; exit 2; }
+[[ -n "$TAG" ]] || { echo "Usage: $0 TAG [EXPECTED_COMMIT]" >&2; exit 2; }
 
 fail() { echo "P6 FAIL: $*" >&2; exit 1; }
 ok() { echo "P6 OK: $*"; }
@@ -28,7 +28,7 @@ EXPECTED="${2:-$(git rev-parse HEAD)}"
 
 # 1. local annotated tag
 TYPE="$(git cat-file -t "refs/tags/$TAG" 2>/dev/null || true)"
-[ "$TYPE" = "tag" ] || fail "refs/tags/$TAG is not an annotated tag locally (type: ${TYPE:-missing})"
+[[ "$TYPE" = "tag" ]] || fail "refs/tags/$TAG is not an annotated tag locally (type: ${TYPE:-missing})"
 
 LOCAL_TAG_OBJ="$(git rev-parse "refs/tags/$TAG")"
 LOCAL_PEELED="$(git rev-parse "refs/tags/$TAG^{}")"
@@ -36,18 +36,18 @@ ok "local annotated tag -> peeled commit $LOCAL_PEELED"
 
 # 2 & 3. remote origin
 REMOTE="$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}" 2>/dev/null || true)"
-[ -n "$REMOTE" ] || fail "tag $TAG not found on remote origin"
+[[ -n "$REMOTE" ]] || fail "tag $TAG not found on remote origin"
 
 REMOTE_TAG_OBJ="$(printf '%s\n' "$REMOTE" | sed -n '1p' | cut -f1)"
 REMOTE_PEELED="$(printf '%s\n' "$REMOTE" | sed -n '2p' | cut -f1)"
 
-[ -n "$REMOTE_TAG_OBJ" ] || fail "remote tag object missing for $TAG"
-[ -n "$REMOTE_PEELED" ] || fail "remote peeled commit missing for $TAG"
-[ "$REMOTE_TAG_OBJ" = "$LOCAL_TAG_OBJ" ] || fail "remote tag object differs from local"
-[ "$REMOTE_PEELED" = "$LOCAL_PEELED" ] || fail "remote peeled commit differs from local"
+[[ -n "$REMOTE_TAG_OBJ" ]] || fail "remote tag object missing for $TAG"
+[[ -n "$REMOTE_PEELED" ]] || fail "remote peeled commit missing for $TAG"
+[[ "$REMOTE_TAG_OBJ" = "$LOCAL_TAG_OBJ" ]] || fail "remote tag object differs from local"
+[[ "$REMOTE_PEELED" = "$LOCAL_PEELED" ]] || fail "remote peeled commit differs from local"
 
 # 4. peeled == intended commit
-[ "$LOCAL_PEELED" = "$EXPECTED" ] || fail "peeled commit $LOCAL_PEELED != intended $EXPECTED"
+[[ "$LOCAL_PEELED" = "$EXPECTED" ]] || fail "peeled commit $LOCAL_PEELED != intended $EXPECTED"
 
 ok "remote peeled commit $REMOTE_PEELED matches intended commit $EXPECTED"
 echo "== P6: tag $TAG verified (annotated, remote matches, commit $LOCAL_PEELED) =="
