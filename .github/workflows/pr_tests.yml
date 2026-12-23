@@ -1,36 +1,68 @@
 name: PR Tests
 
-# Runs on pull requests targeting main, and once more when one is merged.
-# Direct pushes to main do not trigger it.
+# Runs on pull requests targeting main, and once more when a PR is merged into
+# main. Direct pushes to main (not associated with a merged PR) are ignored.
 on:
+  push:
+    branches:
+      - main
   pull_request:
     branches:
       - main
-    types: [opened, synchronize, reopened, closed]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
-  group: tests-${{ github.event.pull_request.number }}
+  group: tests-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:
   PYTHONUNBUFFERED: "1"
 
 jobs:
+  detect:
+    name: Detect PR or merged PR
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      run-tests: ${{ steps.check.outputs.run }}
+    steps:
+      - name: Check whether this event is a PR or a merged PR landing on main
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          MERGED_PRS="$(gh api "repos/$REPO/commits/$SHA/pulls" \
+            --jq '[.[] | select(.merged_at != null)] | length')"
+          if [[ "$MERGED_PRS" -gt 0 ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: Test suite
-    # Skip pull requests closed without being merged.
-    if: github.event.action != 'closed' || github.event.pull_request.merged == true
+    needs: detect
+    if: needs.detect.outputs.run-tests == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # After a merge, test the commit that landed on main.
-          ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || '' }}
+          # Full history improves SonarCloud blame/new-code detection.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python 3.12.16
@@ -82,4 +114,12 @@ jobs:
         run: |
           PYTHONPATH="$PWD" python -m pytest tests -v -rs \
             --cov=redoubt --cov-report=term-missing \
+            --cov-report=xml:coverage.xml \
             --cov-fail-under=75
+
+      - name: SonarCloud Scan
+        # Fork PRs do not receive repository secrets.
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
