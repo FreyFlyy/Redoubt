@@ -15,6 +15,9 @@
     <a href="https://sonarcloud.io/summary/new_code?id=FreyFlyy_Redoubt">
         <img src="https://sonarcloud.io/api/project_badges/measure?project=FreyFlyy_Redoubt&metric=reliability_rating" alt="Reliability Rating">
     </a>
+    <a href="https://sonarcloud.io/summary/new_code?id=FreyFlyy_Redoubt">
+        <img src="https://sonarcloud.io/api/project_badges/measure?project=FreyFlyy_Redoubt&metric=coverage" alt="Coverage">
+    </a>
 </p>
 
 <p align="center">
