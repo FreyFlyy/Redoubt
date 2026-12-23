@@ -2,7 +2,7 @@
 
 This document is written so that a person who has never released Redoubt can follow it from zero, in order, without guessing. Every step says **what** to do, **why**, **how**, **what you should see**, and **what to do if you don't**.
 
-Formal policy (full state definitions, prohibitions, failure classification, CI/CD rules) lives in `release_structure.md`. You do not need to read it first: everything you need to act is here. If the two ever disagree, `release_structure.md` wins.
+Formal policy (full state definitions, prohibitions, failure classification, CI/CD rules) lives in `RELEASE_STRUCTURE.md`. You do not need to read it first: everything you need to act is here. If the two ever disagree, `RELEASE_STRUCTURE.md` wins.
 
 ---
 
@@ -124,7 +124,7 @@ Why two parts: the RC is the rehearsal. It proves a commit can be built, publish
 
 - [ ] `git`, with push rights to the repository.
 - [ ] GitHub CLI `gh`, logged in (`gh auth status`). Used for inspecting runs/Releases and downloading published assets.
-- [ ] Python 3.12 and the project's dev dependencies, to run tests locally.
+- [ ] Python 3.12 and the project's dev dependencies plus the CI test tools (`pytest==9.2.0`, `pytest-cov==7.1.0`, `coverage==7.18.0`), to run tests locally.
 - [ ] **Linux verification machine**: Ubuntu 22.04 x86_64 (**glibc 2.35**; a VM or container is fine) to run the published AppImage through P3/S1–S7. Check: `ldd --version | head -1` → ends in `2.35`.
 - [ ] **Windows verification machine**: Windows 10 22H2 x86_64 to run the published ZIP through P5/S1–S7.
 - [ ] Linux tools: `sha256sum`, `file`, `objdump` (package `binutils`), `unzip`.
@@ -221,7 +221,7 @@ A later success never erases this record.
 - [ ] **1.5 Run the full tests locally.**
   - [ ] From the repository root:
     ```bash
-    PYTHONPATH=. python -m pytest -v -ra tests/
+    PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing --cov-fail-under=75 tests/
     ```
   - [ ] **Read the whole report**, not only the exit code. In the final summary (`-ra`) check:
     - [ ] 0 failed, 0 errors.
@@ -715,7 +715,7 @@ These are defined once so the phases do not repeat them. The commands are sugges
   This creates `squashfs-root/`.
 - [ ] **Hygiene** (no prohibited content):
   ```bash
-  find squashfs-root \( -name '__pycache__' -o -name '*.pyc' -o -name '.pytest_cache' \)
+  find squashfs-root \( -name '__pycache__' -o -name '*.pyc' -o -name '*.pyo' -o -name '.pytest_cache' \)
   ```
   Expect: no output. Also look for local configuration files, development-only dependencies, logs and debugging artifacts.
 - [ ] **glibc requirement** (the build baseline alone is not proof):
@@ -739,7 +739,7 @@ These are defined once so the phases do not repeat them. The commands are sugges
 - [ ] Extract the ZIP.
 - [ ] Structure: `redoubt/Redoubt.exe` exists and `redoubt/_internal/` exists with the bundled runtime.
 - [ ] Name and version are correct.
-- [ ] **Hygiene**, from Linux: `unzip -l Redoubt-*.zip | grep -E '__pycache__|\.pyc|\.pytest_cache'` → no output. Also check for local configuration files, development-only dependencies, logs, debugging artifacts.
+- [ ] **Hygiene**, from Linux: `unzip -l Redoubt-*.zip | grep -E '__pycache__|\.py[co]$|\.pytest_cache'` → no output. Also check for local configuration files, development-only dependencies, logs, debugging artifacts.
 - [ ] **Architecture x86_64.** PowerShell, from the folder containing `redoubt\`:
   ```powershell
   $b=[IO.File]::ReadAllBytes("$PWD\redoubt\Redoubt.exe"); $pe=[BitConverter]::ToInt32($b,0x3C); '{0:X4}' -f [BitConverter]::ToUInt16($b,$pe+4)

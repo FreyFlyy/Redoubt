@@ -16,7 +16,7 @@
         <img src="https://sonarcloud.io/api/project_badges/measure?project=FreyFlyy_Redoubt&metric=reliability_rating" alt="Reliability Rating">
     </a>
     <a href="https://sonarcloud.io/summary/new_code?id=FreyFlyy_Redoubt">
-        <img src="https://sonarcloud.io/api/project_badges/measure?project=FreyFlyy_Redoubt&metric=coverage" alt="Coverage">
+        <img src="https://img.shields.io/sonar/coverage/FreyFlyy_Redoubt?server=https%3A%2F%2Fsonarcloud.io&color=brightgreen" alt="Coverage">
     </a>
 </p>
 
@@ -43,7 +43,7 @@ The application uses a terminal-based interface powered by Textual and a modular
 - **Authenticated peers:** Static public-key authentication during connection establishment.
 - **Encrypted identity:** Local identity protected by a vault passphrase.
 - **Encrypted storage:** SQLCipher-backed database with additional protection for sensitive fields.
-- **Network traffic padding:** Fixed-size packet framing to reduce information leaked through packet sizes.
+- **Network traffic padding:** Fixed-size 4096-byte padded packets to reduce information leaked through packet sizes.
 - **Contact management:** Add, list and revoke contacts.
 - **Optional Tor/onion network (off by default):** `.onion` contacts (marked `(On)`), your own onion address and guided Tor installation, without opening any port. See [Tor / onion network](#tor--onion-network).
 - **Secure memory (best effort):** Memory locking and buffer zeroization.
@@ -62,7 +62,7 @@ The application uses a terminal-based interface powered by Textual and a modular
 | Peer authentication | **Static public-key authentication with out-of-band fingerprint verification for guaranteed confidentiality** | *Service-managed identity; users rely on Meta's account and key-management infrastructure* | Safety numbers and identity keys | Device and user identity verification |
 | End-to-end encryption | Yes | Yes, using the Signal Protocol | Yes, using the Signal Protocol | Yes, for supported encrypted conversations |
 | Network metadata | **Only IP addresses and communication patterns may be exposed** | *Metadata is processed by Meta; users must trust its handling and retention practices* | Designed to minimize retained metadata | Depends on homeserver operators and federation |
-| Traffic padding | **Fixed-size 4096-byte packet framing to reduce information leaked through packet lengths** | Implementation-dependent | Protocol-dependent | Not a general protocol guarantee |
+| Traffic padding | **Fixed 4096-byte padded packets to reduce information leaked through packet lengths** | Implementation-dependent | Protocol-dependent | Not a general protocol guarantee |
 | Anonymous connectivity | **Optional Tor / onion transport** | No native P2P onion transport | No native P2P onion transport | Depends on client and infrastructure |
 | Trust model | **Users independently verify each other's cryptographic identities** | *Trust in Meta's centralized infrastructure, account management, identity distribution and metadata handling* | *Trust in Signal's infrastructure and identity-verification mechanisms* | *Trust distributed across homeservers and device verification* |
 
@@ -113,11 +113,11 @@ Redoubt focuses on protecting communications and locally stored information agai
 | Threat | Protection |
 |---|---|
 | Passive network interception | Message contents and protocol fields are encrypted before transmission. |
-| Packet-size analysis | Packets are padded to fixed-size 4096-byte blocks. |
+| Packet-size analysis | Packets are padded to a fixed 4096-byte block before wire encryption (4124-byte wire frame). |
 | Unauthorized peer authentication | Static public-key authentication requires knowledge of the expected peer key. |
 | Offline database inspection | SQLCipher database encryption and additional field-level encryption. |
 | Offline identity theft | Identity material is protected by a passphrase-derived vault key using Argon2id. |
-| Compromised contacts | Explicit contact revocation from the UI, or with public-key proof of possession via `--remove-contact`. |
+| Compromised contacts | Explicit contact revocation from the UI, or via `--remove-contact` (which asks for the contact's fingerprint and public key as an anti-mistake confirmation, not as a security check). |
 
 ### Known limitations
 
@@ -167,7 +167,7 @@ Run:
 curl -fsSL https://raw.githubusercontent.com/FreyFlyy/Redoubt/main/packaging/install.sh | sh
 ```
 
-The installer downloads the latest AppImage and its logo into `~/.redoubt`, then creates the desktop entry in `~/.local/share/applications`.
+The installer verifies the latest AppImage against `SHA256SUMS`, installs it and the logo into `~/.redoubt`, installs the MesloLGS Nerd Font into `~/.local/share/fonts/MesloLGS`, then creates the desktop entry in `~/.local/share/applications`.
 
 ### Manual installation
 
@@ -175,7 +175,7 @@ The installer downloads the latest AppImage and its logo into `~/.redoubt`, then
 
 Download the latest Windows ZIP archive from [GitHub Releases](https://github.com/FreyFlyy/Redoubt/releases).
 
-Extract the archive and run `Redoubt.exe`.
+Extract the archive and run `redoubt\Redoubt.exe`.
 
 #### Linux
 
@@ -275,10 +275,15 @@ python --version
 
 ```bash
 sudo wget -O /usr/local/bin/appimagetool \
-    https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+    https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+
+echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  /usr/local/bin/appimagetool" \
+    | sha256sum -c -
 
 sudo chmod +x /usr/local/bin/appimagetool
 ```
+
+This is the same pinned `1.9.1` release and checksum used by the release workflow.
 
 Verify the installed binary:
 
@@ -314,8 +319,8 @@ ARCH=aarch64 ./packaging/build-appimage.sh
 The build script automatically:
 
 1. Creates an isolated Python virtual environment.
-2. Installs Redoubt and its Python dependencies.
-3. Installs PyInstaller.
+2. Applies the exact build/runtime dependency versions in `packaging/constraints-linux.txt` via `PIP_CONSTRAINT`.
+3. Installs Redoubt (editable) and PyInstaller in binary-only mode (`--only-binary :all:`).
 4. Generates a standalone executable.
 5. Creates the AppDir structure.
 6. Packages the application using `appimagetool`.
@@ -359,7 +364,7 @@ The same contact operations are still available from the command line:
 ./Redoubt-*-*.AppImage --remove-contact
 ```
 
-`--remove-contact` also requires the contact's public key as proof of possession.
+`--remove-contact` also asks for the contact's fingerprint and public key as an anti-mistake confirmation (not a security check).
 
 **Important:** Verify contact fingerprints independently before establishing trust. Never assume that receiving a public key automatically authenticates its owner.
 
@@ -380,7 +385,7 @@ The same contact operations are still available from the command line:
 
 For additional implementation details, see:
 
-- [ARCHITECTURE.md](./ARCHITECTURE.md): Internal architecture, cryptographic design, protocol and security limitations.
+- [ARCHITECTURE.md](./ARCHITECTURE.md): Internal architecture, cryptographic design, protocol, security limitations, and CI/CD workflows (including SonarCloud integration and coverage reporting).
 - [SECURITY.md](./SECURITY.md): Instructions on how to report a vulnerability and supported versions
 - [LICENSE](./LICENSE): Project license.
 
@@ -393,6 +398,8 @@ For additional implementation details, see:
 - **SQLCipher**: Encrypted SQLite storage.
 - **Textual**: Terminal user interface.
 - **PyInstaller**: Standalone application packaging.
+- **pytest / pytest-cov**: Automated test suite and Cobertura coverage reporting.
+- **GitHub Actions / SonarCloud**: Pull-request and release CI, OS-level artifact builds, static analysis, reliability/security checks, and coverage quality gate.
 
 ---
 

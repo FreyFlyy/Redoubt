@@ -1,6 +1,6 @@
 # Redoubt Release Structure
 
-Reference rules for the Redoubt release process. The step-by-step procedure is in `release_workflow.md`; this file defines the terms, states, prohibitions and policies that the checklist relies on. If the checklist and this file conflict, this file takes precedence.
+Reference rules for the Redoubt release process. The step-by-step procedure is in `RELEASE_WORKFLOW.md`; this file defines the terms, states, prohibitions and policies that the checklist relies on. If the checklist and this file conflict, this file takes precedence.
 
 ## 1. Purpose and normative terms
 
@@ -114,7 +114,7 @@ The suite passes only if: no unexpected failures; no unexpected execution errors
 - Candidate names and embedded metadata include `-rc.N`; stable ones MUST NOT include a pre-release suffix.
 - Build tools and dependencies use exact recorded versions declared in a committed lock/constraints file or equivalent version-controlled build configuration; the workflow fails if it cannot establish them.
 - Windows archive structure: `redoubt/Redoubt.exe` and `redoubt/_internal/...`; all runtime dependencies included.
-- **Hygiene**: the artifact contains only files required to run. Prohibited unless explicitly required: `__pycache__/`, `*.pyc`, `.pytest_cache/`, temporary build files, local configuration, development-only dependencies, unintended logs, debugging artifacts.
+- **Hygiene**: the artifact contains only files required to run. Prohibited unless explicitly required: `__pycache__/`, `*.pyc`, `*.pyo`, `.pytest_cache/`, temporary build files, local configuration, development-only dependencies, unintended logs, debugging artifacts.
 - **Traceability record**: Git tag, commit hash, workflow run identifier, build OS, build architecture, Python version, build-tool versions, dependency versions, artifact filenames, artifact SHA-256. The build container SHOULD be pinned by immutable image digest where supported; otherwise the exact image/runner identifier and toolchain versions are recorded. Traceable ≠ reproducible.
 - **glibc**: the build baseline is not evidence by itself; the AppImage's actual requirements are verified (ELF version requirements, no `GLIBC_*` symbol above 2.35, test on glibc 2.35 or older equivalent).
 

@@ -1,6 +1,6 @@
 # Architecture
 
-Internals referenced from the main [README](./README.md#security-model): layers, identity, trust model, protocol, message cryptography, storage, rate limiting, operational parameters and secure memory.
+Internals referenced from the main [README](./README.md#security-model): layers, identity, trust model, protocol, message cryptography, storage, rate limiting, operational parameters, secure memory and CI/CD workflow architecture (including SonarCloud integration).
 
 Describes implemented behavior, not planned design (that belongs in the README's [Roadmap](./README.md#roadmap)).
 
@@ -38,7 +38,7 @@ The wire encryption and message encryption are independent cryptographic layers:
 
 Wire keys, root keys and chain keys use distinct HKDF/HMAC `info` labels (domain separation), preventing direct cross-protocol key reuse between derivation contexts.
 
-**Vault key separation:** the master vault key (derived from the passphrase via Argon2id) is **not used directly** for encryption. Instead, two independent subkeys are derived via HKDF-SHA256 with distinct `info` labels
+**Vault key separation:** the master vault key (derived from the passphrase via Argon2id) is **not used directly** for encryption. Instead, two independent subkeys are derived via HKDF-SHA256 with distinct `info` labels (see [Identity](#identity)).
 
 ---
 
@@ -67,7 +67,7 @@ Connections, in both directions, require the peer to already be a saved contact:
 | Outbound | Authenticated handshake against the static key saved for that contact. If the peer responds with a fingerprint different from the expected one, the connection is dropped (`PeerMismatch`). |
 | Inbound | The sender's IP must match at least one saved contact's IP, otherwise the handshake fails immediately. If several contacts share the same IP, every matching static key is tried against the incoming HELLO (`_establish_wire_key_candidates`); the fingerprint claimed inside the HELLO payload is then checked against the fingerprint of the specific candidate whose key actually decrypted it (`_read_packet_multi_key` → `_do_handshake_inbound`). A mismatch is a `PeerMismatch`, and no session is created. |
 
-Revocation: from the UI (`Settings` → `Contact list` → `Revoke`, with a confirmation dialog) or via `--remove-contact` (which additionally requires the public key as proof of possession, not just the name). Both paths delete the contact along with its history and outbox. The UI path also calls `NetworkManager.drop_contact()`: it closes the live session, wipes the Double Ratchet state, drops pending ACKs and in-RAM presence, and any handshake still in flight for that contact is discarded (`_install_session`).
+Revocation: from the UI (`Settings` → `Contact list` → `Revoke`, with a confirmation dialog) or via `--remove-contact` (which additionally requires the contact's fingerprint and public key as an anti-mistake confirmation, not as a security check, since a public key is not secret). Both paths delete the contact along with its history and outbox. The UI path also calls `NetworkManager.drop_contact()`: it closes the live session, wipes the Double Ratchet state, drops pending ACKs and in-RAM presence, and any handshake still in flight for that contact is discarded (`_install_session`).
 
 ---
 
@@ -85,7 +85,7 @@ The packet's JSON (type included) is never visible in plaintext on the wire: it 
 
 ### Padding
 
-Fixed 4096-byte block for every packet, regardless of type: each frame (nonce + ciphertext + tag) is padded up to that size before transport encryption.
+Fixed 4096-byte block for every packet, regardless of type: the serialized JSON packet is padded up to 4096 bytes before transport encryption. The resulting wire frame is 4124 bytes: 4-byte length + 12-byte nonce + 4096-byte ciphertext + 16-byte GCM tag (`MAX_FRAME_SIZE`).
 
 A message at the `MAX_MESSAGE_BYTES` limit (2500 bytes) comfortably stays under the threshold once encrypted and base64-encoded.
 
@@ -158,8 +158,8 @@ It combines two mechanisms:
 
 The ratchet uses a two-phase receive API:
 
-1. `prepare_receive()`: validates and prepares message decryption without committing ratchet state.
-2. `commit()`: advances the ratchet state after successful processing.
+1. `prepare_receive()`: validates and prepares message decryption without committing ratchet state, returning a one-shot `commit` callback.
+2. `commit()`: the returned callback advances the ratchet state after successful processing.
 
 Commits are one-time operations and reject stale state transitions.
 
@@ -212,11 +212,11 @@ Double Ratchet does not prevent an attacker possessing a compromised identity ke
 
 ## Storage
 
-SQLite via SQLCipher: the entire `.db` file (schema, indexes and WAL included) is encrypted until the **database subkey** (derived from the master vault key via HKDF-SHA256 with label `VAULT_KEY_DATABASE_LABEL`) is supplied (`PRAGMA key` in `Storage.__init__`, explicitly verified with a check query before proceeding).
+SQLite via SQLCipher: the entire `.db` file (schema, indexes and WAL included) is encrypted until the **database subkey** (derived from the master vault key via HKDF-SHA256 with label `VAULT_KEY_DATABASE_LABEL`) is supplied (`PRAGMA key` in `_open_db_with_migration`, called by `Storage.__init__`, explicitly verified with a check query before proceeding).
 
-On top of that, per-field encryption (`crypto.vault_encrypt` using the same database subkey) protects sensitive content (contact name, IP, public key and message text).
+On top of that, per-field encryption (`crypto.vault_encrypt` using the same database subkey) protects sensitive fields (contact name, public key, message text, outbox text and the `ip`/`peer_ip` copies inside the encrypted blobs). Note that `contacts.ip` is also stored in a plaintext column for lookups (`get_contact_by_ip`).
 
-Columns that stay in plaintext **inside** the unlocked database (fingerprint, timestamp, direction, unread): needed for SQLite indexing and querying without decrypting every row.
+Columns that stay in plaintext **inside** the unlocked database (contact `fingerprint` and `ip`, message/outbox `contact_fingerprint`, ids, timestamps, direction, unread flag, attempts, secret names): needed for SQLite indexing and querying without decrypting every row.
 
 This is not an external-facing plaintext exposure: the entire database file remains encrypted at the SQLCipher level.
 
@@ -262,7 +262,7 @@ Everything here is inert unless *Use Tor/Onion network* is on (`settings.json`, 
 
 ---
 
-## Operational parameters (network.py)
+## Operational parameters (`network.py`, `protocol.py`, `ratchet.py`)
 
 | Parameter | Value | Meaning |
 |---|---:|---|
@@ -289,7 +289,7 @@ Everything here is inert unless *Use Tor/Onion network* is on (`settings.json`, 
 
 `secure_memory.py`: best-effort `mlock()` and explicit zeroization through `SecureBuffer`.
 
-The protection covers the vault key's internal identity buffer and ratchet chain keys. Core dumps are disabled (`RLIMIT_CORE=0`) as the first instruction in `main()`.
+`SecureBuffer` (mlock/VirtualLock + zeroization) is used for the identity object's vault-key buffer. Ratchet root and chain keys are mutable `bytearray` objects that are explicitly zeroized when consumed or destroyed, but they are not mlocked. Core dumps are disabled (`RLIMIT_CORE=0` on POSIX; best-effort crash-report suppression only on Windows) at the start of `_run()`.
 
 **Stated limits:**
 
@@ -299,3 +299,78 @@ The protection covers the vault key's internal identity buffer and ratchet chain
 - `mlock()` is best-effort and does not guarantee protection against a privileged attacker with access to the running process.
 
 Secure memory reduces exposure to offline forensics and accidental core dumps. It does not provide protection against a compromised live process.
+
+---
+
+## CI/CD workflows
+
+Repository automation is defined in `.github/workflows/`. Third-party GitHub Actions are pinned to full commit SHAs. Python dependencies are pinned to exact versions in the workflow or committed constraints files (`packaging/constraints-linux.txt`, `packaging/constraints-windows.txt`); Linux test/build installs use `--only-binary :all:` and `PIP_CONSTRAINT`, while the Windows build script relies on `PIP_CONSTRAINT` without forcing wheels.
+
+### PR Tests (`.github/workflows/pr_tests.yml`)
+
+Runs the test suite and SonarCloud analysis for pull requests targeting `main`. It does not run tests on direct commits to `main`.
+
+**Triggers:**
+
+- `pull_request` targeting `main` with types `opened`, `synchronize`, `reopened`.
+- `push` to `main`: the `detect` job queries the GitHub API for pull requests associated with the pushed commit and enables the test job only when the commit belongs to a merged PR.
+- `workflow_dispatch`: manual run, always enables the test job.
+
+**Jobs:**
+
+- `detect` (`Detect PR or merged PR`): evaluates whether the run should execute tests. For `pull_request` and `workflow_dispatch` it sets `run-tests=true`. For `push`, it calls `GET /repos/{repo}/commits/{sha}/pulls` and checks for an associated PR with `merged_at != null`; direct pushes to `main` produce `run-tests=false` and skip the test job.
+- `test` (`Test suite`, needs `detect`, condition `run-tests == 'true'`): runs on `ubuntu-22.04` with Python `3.12.16` x64.
+  - Checks out the repository with `fetch-depth: 0` (full history for SonarCloud blame/new-code detection) and `persist-credentials: false`.
+  - Installs system libraries/dev headers (`build-essential`, `python3-dev`, `libsqlcipher-dev`, `libssl-dev`, `libffi-dev`) and Tor.
+  - Installs exact pinned runtime and test dependencies in `--only-binary :all: --no-deps` mode (including `pytest`, `pytest-cov`, `coverage`), with `PIP_CONSTRAINT="$PWD/packaging/constraints-linux.txt"` acting as a consistency check for the runtime/build packages; test tools are pinned inline in the workflow because they are not listed in the constraints file. Tests run against the checked-out source via `PYTHONPATH="$PWD"` rather than an editable install.
+  - Runs `python -m pytest tests -v -rs --cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=75`.
+  - Runs the SonarCloud scan after a green test step (see below). Fork PRs skip the scan because they do not receive the `SONAR_TOKEN` secret.
+
+**Permissions and concurrency:** workflow permissions are `contents: read` and `pull-requests: read`. Concurrency is grouped per PR number (or per commit SHA on `main`/manual runs) with `cancel-in-progress: true`, so superseded runs are cancelled.
+
+### Build and publish release assets (`.github/workflows/build-release.yml`)
+
+Builds, verifies and publishes the release artifacts for a release tag.
+
+**Triggers:**
+
+- `push` of tags matching `v*` (e.g. `v2.3.4-rc.1`, `v2.3.4`).
+- `workflow_dispatch` with the required `tag` input, allowing an existing tag to be rebuilt/verified through the same pipeline.
+
+Concurrency is grouped per tag (`release-build-<tag>`) with `cancel-in-progress: false` to avoid interrupting a release build.
+
+**Job graph:**
+
+```text
+validate
+ ├── test ──────┐
+ └── security ──┤
+                ├── build-linux ───┐
+                └── build-windows ─┴── package ── publish
+```
+
+`test` and `security` run in parallel after `validate`; both artifact builds need `validate`, `test` and `security`; `package` needs `validate` and both builds; `publish` needs `validate` and `package`.
+
+**Jobs:**
+
+- `validate` (`Validate tag and versions`): checks the tag format (`vMAJOR.MINOR.PATCH[-rc.N]`), confirms the tag is annotated and points to the checked-out commit, runs `developers/verify_versions.sh` to require `redoubt/__init__.py` and `pyproject.toml` to match the tag version, and exports `version` and `commit` outputs.
+- `test` (`Test suite`, needs `validate`): on `ubuntu-22.04` with Python `3.12.16` x64, installs system libraries + Tor and the same exact pinned runtime/test dependency set as PR Tests, prints the cryptography OpenSSL and SQLCipher versions, and runs the full pytest suite with:
+  - `--cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml`
+  - `--cov-fail-under=75`
+  - `--junitxml=junit.xml`
+  - After tests pass it runs the pinned SonarCloud scan with `-Dsonar.branch.name=main` (tag builds are release builds of `main`), then uploads `junit.xml` and `coverage.xml` as the `test-reports` artifact (`if: always()`, 7-day retention).
+- `security` (`Security scans`, needs `validate`): installs pinned `pip-audit==2.10.1` and `bandit==1.9.4` with `--only-binary :all:`, runs `pip-audit -r requirements.txt` against the fully pinned runtime dependency list, and runs `bandit -r redoubt -ll --skip B104` (medium+ severity findings fail; B104 bind `0.0.0.0` is intentional for the P2P listener).
+- `build-linux` (`Build Linux AppImage`, needs `validate`, `test`, `security`): on `ubuntu-22.04` with Python `3.12.16` x64, installs build/AppImage system packages, downloads and checksum-verifies pinned `appimagetool` `1.9.1`, runs `packaging/build-appimage.sh` with `PIP_CONSTRAINT` pointing at `packaging/constraints-linux.txt`, verifies the AppImage with `developers/p2_appimage.sh` (glibc ceiling `2.35`), and uploads `Redoubt-<version>-x86_64.AppImage` as the `linux-appimage` artifact (14-day retention).
+- `build-windows` (`Build Windows ZIP`, needs `validate`, `test`, `security`): on `windows-2022` with Python `3.12.10` x64, runs `packaging/build-windows.ps1` with `PIP_CONSTRAINT` pointing at `packaging/constraints-windows.txt`, verifies ZIP structure (`redoubt/Redoubt.exe`, `redoubt/_internal/...`), hygiene (no `__pycache__`, `*.pyc`, `*.pyo`, `.pytest_cache`) and x86_64 PE architecture, and uploads `Redoubt-<version>-windows-x86_64.zip` as the `windows-zip` artifact (14-day retention).
+- `package` (`Assemble release assets`, needs `validate`, `build-linux`, `build-windows`): downloads both artifacts, verifies there are exactly the two expected files, re-checks the Windows ZIP from Linux, generates `SHA256SUMS`, validates it with `developers/p1_checksums.sh` and `sha256sum -c`, and uploads the AppImage, ZIP and `SHA256SUMS` as the `release-assets` artifact.
+- `publish` (`Publish GitHub Release`, needs `validate`, `package`): has `contents: write` (the only workflow job with write permission), refuses if a GitHub Release for the tag already exists, creates the Release with `RELEASE_NOTES.md` as its description and the AppImage, Windows ZIP and `SHA256SUMS` attached, and marks `-rc.*` tags as pre-releases and other tags as latest.
+
+### SonarCloud integration
+
+- **Project:** `FreyFlyy_Redoubt` in organization `freyflyy`; configuration is committed in `sonar-project.properties` at the repository root:
+  - `sonar.sources=redoubt`, `sonar.tests=tests`, `sonar.python.version=3.12`, `sonar.sourceEncoding=UTF-8`
+  - `sonar.python.coverage.reportPaths=coverage.xml`
+- **Analysis mode:** CI-based analysis via `SonarSource/sonarqube-scan-action` pinned to `v9.0.0`. Automatic Analysis does not support Python coverage import, so it must remain off for this project.
+- **Authentication:** the `SONAR_TOKEN` GitHub Actions secret. The scan step runs only after a green test step; fork PRs skip it because repository secrets are not exposed to fork workflows.
+- **Coverage report:** `pytest-cov` writes coverage XML `coverage.xml` (`--cov-report=xml:coverage.xml`) after the test step. `pyproject.toml` sets `[tool.coverage.run] relative_files = true` so paths in the report are repository-relative. The scanner imports the report on both PR runs (`PR Tests`) and release tag builds (`build-release`); release builds pass `-Dsonar.branch.name=main` because they analyze tagged commits from `main`.
+- **Badges:** `README.md` displays SonarCloud Quality Gate and Reliability Rating badges, plus a coverage badge fed from the SonarCloud API via Shields.io (green value color).

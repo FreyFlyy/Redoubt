@@ -44,6 +44,8 @@ source .venv/bin/activate
 
 ```bash
 python -m pip install -r requirements.txt
+# Test tools used by CI (pytest-cov pulls in coverage/pluggy/iniconfig):
+python -m pip install pytest==9.2.0 pytest-cov==7.1.0 coverage==7.18.0
 ```
 
 ## 2. Making Changes
@@ -70,7 +72,7 @@ All contributions involving code must be tested before submission.
 Run the complete test suite from the repository root:
 
 ```bash
-PYTHONPATH=. python -m pytest -v -ra tests/
+PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing --cov-fail-under=75 tests/
 ```
 
 Pull requests must not introduce unexpected test failures, errors, or regressions.

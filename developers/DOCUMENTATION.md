@@ -133,7 +133,7 @@ Procedure P2: static checks on a Linux AppImage.
 
 1. the file exists and is executable;
 2. `file` reports `x86-64` architecture;
-3. the filename matches `Redoubt-<version>-x86_64.AppImage`;
+3. the filename matches the pattern `Redoubt-*-x86_64.AppImage` (the script does not validate the version string itself);
 4. `--appimage-extract` succeeds and the extracted tree contains:
    - `AppRun` (executable);
    - `usr/bin/Redoubt` (executable);
