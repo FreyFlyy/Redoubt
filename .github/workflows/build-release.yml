@@ -165,9 +165,19 @@ jobs:
       - name: Run tests
         run: |
           PYTHONPATH="$PWD" python -m pytest tests -v \
-            --cov=redoubt --cov-report=term-missing --cov-report=xml \
+            --cov=redoubt --cov-report=term-missing \
+            --cov-report=xml:coverage.xml \
             --cov-fail-under=75 \
             --junitxml=junit.xml
+
+      - name: SonarCloud Scan
+        # Runs only after a green test step. Release tags are built from main,
+        # so analyze them on the main branch with the coverage report.
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: -Dsonar.branch.name=main
 
       - name: Upload test reports
         if: always()
