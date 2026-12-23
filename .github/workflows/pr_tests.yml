@@ -1,0 +1,85 @@
+name: PR Tests
+
+# Runs on pull requests targeting main, and once more when one is merged.
+# Direct pushes to main do not trigger it.
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  test:
+    name: Test suite
+    # Skip pull requests closed without being merged.
+    if: github.event.action != 'closed' || github.event.pull_request.merged == true
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # After a merge, test the commit that landed on main.
+          ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || '' }}
+          persist-credentials: false
+
+      - name: Set up Python 3.12.16
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+          architecture: x64
+
+      - name: System libraries and Tor
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3-dev libsqlcipher-dev libssl-dev libffi-dev tor
+          if ! command -v tor >/dev/null 2>&1; then
+            sudo ln -sf /usr/sbin/tor /usr/local/bin/tor
+          fi
+          tor --version
+
+      - name: Install dependencies and test tools
+        # Exact versions are kept in sync with packaging/constraints-linux.txt
+        # by the PIP_CONSTRAINT check. Installing them explicitly (with
+        # --no-deps) avoids an unpinned editable install resolving runtime
+        # dependencies from pyproject.toml at test time. The tests run against
+        # the checked-out source, which python -m pytest puts on sys.path.
+        run: |
+          PIP_CONSTRAINT="$PWD/packaging/constraints-linux.txt" \
+            pip install --only-binary :all: --no-deps \
+            cryptography==51.0.1 \
+            sqlcipher3==0.7.0 \
+            textual==8.2.8 \
+            rich==15.0.0 \
+            cffi==2.1.1 \
+            pycparser==3.12 \
+            linkify-it-py==2.2.3 \
+            markdown-it-py==4.4.0 \
+            mdit-py-plugins==0.8.0 \
+            mdurl==0.1.2 \
+            packaging==26.4 \
+            platformdirs==4.16.0 \
+            pygments==2.21.0 \
+            typing-extensions==4.16.0 \
+            pytest==9.2.0 \
+            pytest-cov==7.1.0 \
+            coverage==7.18.0 \
+            pluggy==1.7.0 \
+            iniconfig==2.3.1
+
+      - name: Run tests
+        run: |
+          PYTHONPATH="$PWD" python -m pytest tests -v -rs \
+            --cov=redoubt --cov-report=term-missing \
+            --cov-fail-under=75
