@@ -49,15 +49,37 @@ jobs:
           fi
           tor --version
 
-      - name: Install package and test tools
+      - name: Install dependencies and test tools
+        # Exact versions are kept in sync with packaging/constraints-linux.txt
+        # by the PIP_CONSTRAINT check. Installing them explicitly (with
+        # --no-deps) avoids an unpinned editable install resolving runtime
+        # dependencies from pyproject.toml at test time. The tests run against
+        # the checked-out source, which python -m pytest puts on sys.path.
         run: |
           PIP_CONSTRAINT="$PWD/packaging/constraints-linux.txt" \
-            pip install --only-binary :all: -e . \
-            pytest==9.2.0 pytest-cov==7.1.0 coverage==7.18.0 \
-            pluggy==1.7.0 iniconfig==2.3.1
+            pip install --only-binary :all: --no-deps \
+            cryptography==51.0.1 \
+            sqlcipher3==0.7.0 \
+            textual==8.2.8 \
+            rich==15.0.0 \
+            cffi==2.1.1 \
+            pycparser==3.12 \
+            linkify-it-py==2.2.3 \
+            markdown-it-py==4.4.0 \
+            mdit-py-plugins==0.8.0 \
+            mdurl==0.1.2 \
+            packaging==26.4 \
+            platformdirs==4.16.0 \
+            pygments==2.21.0 \
+            typing-extensions==4.16.0 \
+            pytest==9.2.0 \
+            pytest-cov==7.1.0 \
+            coverage==7.18.0 \
+            pluggy==1.7.0 \
+            iniconfig==2.3.1
 
       - name: Run tests
         run: |
-          python -m pytest tests -v -rs \
+          PYTHONPATH="$PWD" python -m pytest tests -v -rs \
             --cov=redoubt --cov-report=term-missing \
             --cov-fail-under=75
