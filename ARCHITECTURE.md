@@ -222,6 +222,17 @@ This is not an external-facing plaintext exposure: the entire database file rema
 
 **At-rest protection model:** all persistent secrets (identity private key, contacts, messages) are ultimately protected by the **vault passphrase**. The Argon2id KDF (256 MiB, 4 iterations, 4 lanes) slows brute-force, but a weak passphrase remains the single point of failure. If an attacker obtains `~/.redoubt/identity.enc` and `~/.redoubt/redoubt.db` and cracks the passphrase (or extracts the master vault key from a live process), **all stored data is compromised**. The Double Ratchet does not protect messages already stored in the database against vault key compromise.
 
+### Vault migration
+
+Legacy vault formats (the pre-v2.1.1 single-key format and the legacy Argon2id `time_cost=3` derivation) are migrated automatically to the current key-separated format (identity subkey and database subkey derived from the master vault key, see the storage key model above) with the current KDF parameters. The user confirms the migration interactively; in non-interactive contexts it is auto-confirmed.
+
+- **Persistent journal.** Progress is recorded in `redoubt.db.migration-journal` next to the database (mode `0600`) as versioned JSON with a monotonic phase: `started` → `backups_created` → `identity_migrated` → `migrating_built` → `db_swapped` → `complete`. Each checkpoint is written atomically (temp file + `fsync` + `os.replace` + best-effort directory `fsync`) after the step completes. The journal contains file basenames and phase metadata only, never key material, salts or passphrases. It is deleted on successful completion or clean rollback/cancel.
+- **Crash-atomic swap.** The current database is *copied* (never moved) to a verified `.pre-migration-backup`, including its `-wal`/`-shm` sidecars; the old WAL is then checkpointed (`PRAGMA wal_checkpoint(TRUNCATE)`). The replacement `.migrating` database is built with streamed, re-encrypted row copies, committed, and verified to open with the database subkey and contain all required tables. The live path is updated by a single atomic `os.replace`, after removing the old sidecars, so there is no moment when `redoubt.db` is missing or paired with foreign WAL/SHM files. Any skipped/undecryptable rows are reported on stderr and the backup is retained.
+- **Startup recovery.** On the next launch the journal is read first and recovery is phase-driven: discard an unswapped `.migrating`, finalize a verified swapped database (with the usual confirmation prompt) and move its sidecars, restore a backup, or clean up artifacts. If the journal is missing, corrupt, or has an unknown version/phase, recovery falls back to artifact-presence heuristics; a corrupt or misleading journal never deletes a valid database or backup or locks the user out.
+- **KDF cost control.** Master-key derivations are cached per `migrate_if_needed()` call, keyed on the salt and actual Argon2id parameters, reducing worst-case derivations from up to 8 to 2. The cache is strictly per-call and cleared on exit, consistent with the key-lifetime stance in **Secure memory**.
+
+**Residual risks:** WAL with `synchronous=NORMAL` protects against process kill, not sudden power loss. Concurrent app instances are not serialized by a migration lock (a concurrent-launch guard is a possible follow-up).
+
 ---
 
 ## Rate limiting
