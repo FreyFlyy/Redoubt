@@ -98,7 +98,9 @@ def _open_db_with_migration(master_vault_key: bytes, db_path: str):
 
 
 class Storage:
-    def __init__(self, master_vault_key: bytes, db_path: str = DB_FILE):
+    def __init__(self, master_vault_key: bytes, db_path: str | None = None):
+        if db_path is None:
+            db_path = DB_FILE
         parent = os.path.dirname(db_path)
         if parent:
             os.makedirs(parent, exist_ok=True)
@@ -128,16 +130,16 @@ class Storage:
         """Decrypts a contact entry for reading"""
         try:
             data = json.loads(crypto.vault_decrypt(self.db_key, blob).decode("utf-8"))
+            return (
+                fingerprint,
+                data["name"],
+                data["ip"],
+                data["port"],
+                data["public_key_b64"],
+            )
         except Exception as e:
             logger.exception(f"Contact {fingerprint[:12]}... impossible to decrypt (wrong vault_key or corrupted database): {e}")
             return (fingerprint, "[CONTACT DECRYPT ERROR]", "?", 0, "")
-        return (
-            fingerprint,
-            data["name"],
-            data["ip"],
-            data["port"],
-            data["public_key_b64"],
-        )
 
     def _encrypt_message(self, text: str, peer_ip) -> bytes:
         """Encrypts a message entry for storage"""
@@ -356,7 +358,11 @@ class Storage:
             ).fetchall()
         out = []
         for mid, blob in fetched:
-            text = crypto.vault_decrypt(self.db_key, blob).decode("utf-8")
+            try:
+                text = crypto.vault_decrypt(self.db_key, blob).decode("utf-8")
+            except Exception as e:
+                logger.exception(f"Outbox message {mid} impossible to decrypt (wrong vault_key or corrupted database), skipped: {e}")
+                continue
             out.append((mid, text))
         return out
 

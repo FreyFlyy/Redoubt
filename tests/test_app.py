@@ -543,3 +543,45 @@ def test_main_maps_interrupts_to_exit_code_130(monkeypatch, capsys, exc):
 def test_main_returns_the_exit_code_of_run(monkeypatch):
     monkeypatch.setattr(app, "_run", lambda: 7)
     assert app.main() == 7
+
+
+def test_launcher_propagates_exit_code_and_sets_encoding_before_importing_app():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parent.parent / "launcher.py").read_text(encoding="utf-8")
+    assert "sys.exit(main())" in source
+    assert source.index("PYTHONIOENCODING") < source.index("from redoubt.app import main")
+    assert "sys.stdin.reconfigure" in source
+
+
+def test_cleanup_closes_storage_and_wipes_identity_even_if_onion_disable_raises(run_env, ident, monkeypatch, capsys):
+    calls, argv, _port, _ = run_env
+    real_storage = calls["storage_cls"]
+    real_close = real_storage.close
+    closed = []
+
+    def spy_close(self):
+        closed.append(self)
+        return real_close(self)
+
+    monkeypatch.setattr(real_storage, "close", spy_close)
+
+    wiped = []
+    real_wipe = ident.wipe
+
+    def spy_wipe():
+        wiped.append(True)
+        return real_wipe()
+
+    monkeypatch.setattr(ident, "wipe", spy_wipe)
+
+    class BrokenOnion:
+        def __init__(self, storage, network):
+            pass
+        def disable(self):
+            raise RuntimeError("disable failed")
+
+    monkeypatch.setattr(app.onion_service_mod, "OnionService", BrokenOnion)
+    argv()
+    assert app._run() == 0      # cleanup failures are contained
+    assert len(closed) == 1 and wiped == [True]
+    assert "Closing..." in capsys.readouterr().out

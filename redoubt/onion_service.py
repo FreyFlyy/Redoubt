@@ -127,7 +127,12 @@ class OnionService:
             if self.state == READY or self.state in BUSY_STATES:
                 raise RuntimeError("Turn the Tor/Onion network off before generating a new onion address.")
             self.storage.delete_secret(SECRET_NAME)
-            return self.ensure_key()
+            address = self.ensure_key()
+            if self.state == ERROR:    # a new key invalidates the stored-key error: do not leave a stale retry prompt
+                if self.tor is not None:
+                    self._teardown()
+                self._set(OFF, "New onion key generated.")
+            return address
 
     ## Lifecycle
 
@@ -142,8 +147,8 @@ class OnionService:
     def enable(self) -> bool:
         """Turn the onion side on (blocking). True when Tor is up and the onion service is created; on False see .state:
         NEED_INSTALL (call enable() again after installing Tor), ERROR (see .message), or OFF (cancelled)"""
-        self._cancel.clear()
         with self._op_lock:
+            self._cancel.clear()
             if self.state == READY:
                 if self.tor is not None and self.tor.state == "ready":
                     return True
@@ -170,6 +175,8 @@ class OnionService:
                 holder["tor"] = self.tor
                 self._set(STARTING)
                 self.tor.start()
+                if self._cancel.is_set():
+                    return self._cancelled()
 
                 seed = bytearray(self.storage.get_secret(SECRET_NAME))
                 try:
@@ -188,6 +195,9 @@ class OnionService:
                     raise tor_manager.TorError(detail)
                 if self._cancel.is_set():
                     return self._cancelled()
+                if self.tor.state != "ready":    # Tor failed in the window between wait_ready() and READY
+                    detail = self.tor.error or "Tor is no longer running."
+                    raise tor_manager.TorError(detail)
 
                 self.network.enable_onion_dialing(self.tor.socks)
                 self._set(READY, expected)

@@ -3,7 +3,7 @@
 HERE="$(dirname "$(readlink -f "$0")")"
 APP="$HERE/usr/bin/Redoubt"
 
-if [ -t 0 ] && [ -t 1 ]; then
+if [ "$#" -gt 0 ] || { [ -t 0 ] && [ -t 1 ]; }; then
     exec "$APP" "$@"
 fi
 

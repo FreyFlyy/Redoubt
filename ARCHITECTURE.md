@@ -67,7 +67,7 @@ Connections, in both directions, require the peer to already be a saved contact:
 | Outbound | Authenticated handshake against the static key saved for that contact. If the peer responds with a fingerprint different from the expected one, the connection is dropped (`PeerMismatch`). |
 | Inbound | The sender's IP must match at least one saved contact's IP, otherwise the handshake fails immediately. If several contacts share the same IP, every matching static key is tried against the incoming HELLO (`_establish_wire_key_candidates`); the fingerprint claimed inside the HELLO payload is then checked against the fingerprint of the specific candidate whose key actually decrypted it (`_read_packet_multi_key` → `_do_handshake_inbound`). A mismatch is a `PeerMismatch`, and no session is created. |
 
-Revocation: from the UI (`Settings` → `Contact list` → `Revoke`, with a confirmation dialog) or via `--remove-contact` (which additionally requires the contact's fingerprint and public key as an anti-mistake confirmation, not as a security check, since a public key is not secret). Both paths delete the contact along with its history and outbox. The UI path also calls `NetworkManager.drop_contact()`: it closes the live session, wipes the Double Ratchet state, drops pending ACKs and in-RAM presence, and any handshake still in flight for that contact is discarded (`_install_session`).
+Revocation: from the UI (`Menu` → `Contact list` → `Revoke`, with a confirmation dialog) or via `--remove-contact` (which additionally requires the contact's fingerprint and public key as an anti-mistake confirmation, not as a security check, since a public key is not secret). Both paths delete the contact along with its history and outbox. The UI path also calls `NetworkManager.drop_contact()`: it closes the live session, wipes the Double Ratchet state, drops pending ACKs and in-RAM presence, and any handshake still in flight for that contact is discarded (`_install_session`).
 
 ---
 
@@ -85,7 +85,7 @@ The packet's JSON (type included) is never visible in plaintext on the wire: it 
 
 ### Padding
 
-Fixed 4096-byte block for every packet, regardless of type: the serialized JSON packet is padded up to 4096 bytes before transport encryption. The resulting wire frame is 4124 bytes: 4-byte length + 12-byte nonce + 4096-byte ciphertext + 16-byte GCM tag (`MAX_FRAME_SIZE`).
+Fixed 4096-byte block for every packet, regardless of type: the serialized JSON packet is padded up to 4096 bytes before transport encryption. The encrypted body is 4124 bytes (`MAX_FRAME_SIZE`): 12-byte nonce + 4096-byte ciphertext + 16-byte GCM tag. With the 4-byte big-endian length prefix, the full wire frame is 4128 bytes.
 
 A message at the `MAX_MESSAGE_BYTES` limit (2500 bytes) comfortably stays under the threshold once encrypted and base64-encoded.
 

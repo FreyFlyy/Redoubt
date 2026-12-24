@@ -1076,7 +1076,10 @@ def test_outbox_retry_skips_contacts_without_live_session(peers, monkeypatch):
 
 def test_flush_lock_timeout_is_logged_and_keeps_the_message_queued(peers, monkeypatch):
     a, b = peers
-    monkeypatch.setattr(network, "CONNECT_TIMEOUT", -9.9)       # lock wait = CONNECT_TIMEOUT + 10 = 0.1 s
+    # lock wait = _connect_budget(False) = CONNECT_TIMEOUT + WIRE_KEY_EXCHANGE_TIMEOUT + 2*HANDSHAKE_TIMEOUT + 10 = 0.1 s
+    monkeypatch.setattr(network, "CONNECT_TIMEOUT", -9.9)
+    monkeypatch.setattr(network, "WIRE_KEY_EXCHANGE_TIMEOUT", 0)
+    monkeypatch.setattr(network, "HANDSHAKE_TIMEOUT", 0)
     warnings = []
     monkeypatch.setattr(network.logger, "warning", lambda msg, *args, **kw: warnings.append(msg))
     a.storage.enqueue_outbox(proto.new_message_id(), b.fp, "waiting")
@@ -1511,3 +1514,177 @@ def test_message_ack_for_another_contacts_message_is_ignored(peers):
     assert other_mid in a.net.pending_acks
     assert a.storage.outbox_has(other_mid) and a.storage.outbox_has(outbox_only_mid)
     assert other_mid not in a.acked
+
+
+## ---------------------------------------------------------------- lock wait budgets (FIX 6)
+
+def test_connect_budget_covers_full_worst_case_handshake(monkeypatch):
+    monkeypatch.setattr(network, "CONNECT_TIMEOUT", 1)
+    monkeypatch.setattr(network, "WIRE_KEY_EXCHANGE_TIMEOUT", 2)
+    monkeypatch.setattr(network, "HANDSHAKE_TIMEOUT", 3)
+    monkeypatch.setattr(network, "ONION_CONNECT_TIMEOUT", 4)
+    monkeypatch.setattr(network, "ONION_HANDSHAKE_TIMEOUT", 5)
+    assert network._connect_budget(False) == 1 + 2 + 2 * 3 + 10
+    assert network._connect_budget(True) == 4 + 5 + 2 * 5 + 10
+
+
+def test_get_or_connect_waits_full_handshake_budget_on_connect_lock(peers, monkeypatch):
+    a, b = peers
+    monkeypatch.setattr(network, "CONNECT_TIMEOUT", 1)
+    monkeypatch.setattr(network, "WIRE_KEY_EXCHANGE_TIMEOUT", 2)
+    monkeypatch.setattr(network, "HANDSHAKE_TIMEOUT", 3)
+    timeouts = []
+
+    class RecordingLock:
+        def acquire(self, timeout=None):
+            timeouts.append(timeout)
+            return False
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(a.net, "_get_connect_lock", lambda contact_id: RecordingLock())
+    with pytest.raises(RuntimeError, match="Timed out connecting"):
+        a.net._get_or_connect(a.contact_of(b))
+    assert timeouts == [1 + 2 + 2 * 3 + 10]
+
+
+def test_flush_lock_uses_full_handshake_budget(peers, monkeypatch):
+    a, b = peers
+    monkeypatch.setattr(network, "CONNECT_TIMEOUT", 1)
+    monkeypatch.setattr(network, "WIRE_KEY_EXCHANGE_TIMEOUT", 2)
+    monkeypatch.setattr(network, "HANDSHAKE_TIMEOUT", 3)
+    timeouts = []
+
+    class RecordingLock:
+        def acquire(self, timeout=None):
+            timeouts.append(timeout)
+            return False
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(a.net, "_get_flush_lock", lambda contact_id: RecordingLock())
+    a.net._flush_outbox_for(b.fp)
+    assert timeouts == [1 + 2 + 2 * 3 + 10]
+
+
+## ---------------------------------------------------------------- shared-IP candidate loop (FIX 5)
+
+def test_handshake_succeeds_with_one_corrupt_candidate_key_sharing_the_ip(tmp_path, fast_kdf):
+    a, b = Peer(tmp_path, "alice"), Peer(tmp_path, "bob")
+    try:
+        a.add_contact(b)
+        b.add_contact(a)
+        # Another contact with the same IP whose stored key is a low-order X25519 point:
+        # x25519_shared_secret raises for it; the valid candidate must still complete the handshake.
+        b.storage.add_contact("c" * 64, "bad", "127.0.0.1", free_port(), proto.b64(bytes(32)))
+        sa, sb = connect(a, b)
+        assert sa.alive and sb.alive
+        send_and_wait(a, b, "still works")
+    finally:
+        a.close()
+        b.close()
+
+
+def test_establish_wire_key_candidates_all_invalid_raises_peer_mismatch(peers):
+    a, _b = peers
+    s_server, s_client = socket.socketpair()
+    try:
+        eph_pub = crypto.public_key_to_raw(crypto.generate_x25519_keypair().public_key())
+        s_client.sendall(eph_pub)
+        with pytest.raises(network.PeerMismatch):
+            a.net._establish_wire_key_candidates(s_server, [bytes(32)])
+    finally:
+        for s in (s_server, s_client):
+            try:
+                s.close()
+            except OSError:
+                pass
+
+
+def test_inbound_handshake_from_unknown_ip_is_clean_peer_mismatch(peers, monkeypatch):
+    _a, b = peers
+    s_server, s_client = socket.socketpair()
+    logged = []
+    monkeypatch.setattr(network.logger, "exception", lambda *args, **kwargs: logged.append(args))
+    try:
+        assert b.net._accept_inbound(s_server, ("203.0.113.55", 12345), False) is None
+        assert b.net.sessions == {}
+        assert s_server.fileno() == -1
+        assert any("Failed handshake" in m and "203.0.113.55" in m for _, m in b.statusbar)
+        assert logged == []
+    finally:
+        for s in (s_server, s_client):
+            try:
+                s.close()
+            except OSError:
+                pass
+
+
+## ---------------------------------------------------------------- stop / stop_onion race guards (FIX 7)
+
+def test_presence_loop_stops_during_sleep_without_broadcasting_after_stop(peers, monkeypatch):
+    a, _b = peers
+    monkeypatch.setattr(network, "PRESENCE_INTERVAL", 60)
+    calls = []
+    monkeypatch.setattr(a.net, "broadcast_presence", lambda status: calls.append(status))
+    t = a.net.start_presence_worker()
+    assert wait_for(lambda: calls == ["online"], 5)
+    a.net.stop()
+    assert a.net._closing.is_set()
+    t.join(2)
+    assert not t.is_alive()
+    time.sleep(0.2)
+    assert calls == ["online"]
+
+
+def test_inbound_onion_session_rejected_after_onion_disabled(peers, monkeypatch):
+    a, b = peers
+    s_server, s_client = socket.socketpair()
+    b.net.stop_onion()                                  # onion disabled while the handshake was in flight
+    monkeypatch.setattr(
+        b.net, "_do_handshake_inbound",
+        lambda sock, addr, onion=False: (a.fp, "alice", _ratchet_pair()[0], 60717, b"w" * 32),
+    )
+    try:
+        assert b.net._accept_inbound(s_server, ("127.0.0.1", 12345), True) is None
+        assert b.net.sessions == {}
+        assert s_server.fileno() == -1
+    finally:
+        for s in (s_server, s_client):
+            try:
+                s.close()
+            except OSError:
+                pass
+
+
+## ---------------------------------------------------------------- decryption/flush error handling (FIX 8)
+
+def test_flush_tolerates_pending_for_and_flush_body_exceptions(peers, monkeypatch):
+    a, b = peers
+    connect(a, b)
+    a.storage.enqueue_outbox(proto.new_message_id(), b.fp, "queued")
+    errors = []
+
+    def fake_exception(msg, *args, **kwargs):
+        errors.append(msg)
+
+    monkeypatch.setattr(network.logger, "exception", fake_exception)
+    monkeypatch.setattr(
+        a.storage, "pending_for",
+        lambda cid: (_ for _ in ()).throw(RuntimeError("db corrupt")),
+    )
+    a.net._flush_outbox_for(b.fp)
+    assert any("Failed to read pending messages" in e for e in errors)
+    assert not a.net._get_flush_lock(b.fp).locked()
+
+    errors.clear()
+    monkeypatch.setattr(a.storage, "pending_for", lambda cid: [])
+    monkeypatch.setattr(
+        a.net, "_flush_outbox_for_locked",
+        lambda cid: (_ for _ in ()).throw(RuntimeError("flush boom")),
+    )
+    a.net._flush_outbox_for(b.fp)
+    assert any("Unexpected error flushing outbox" in e for e in errors)
+    assert not a.net._get_flush_lock(b.fp).locked()

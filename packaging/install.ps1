@@ -7,18 +7,11 @@ $ErrorActionPreference = "Stop"
 
 $AppName = "Redoubt"
 $Repo = "FreyFlyy/Redoubt"
-$Branch = "main"
 
 $InstallDir = Join-Path $env:USERPROFILE ".redoubt"
 
 $ExePath = Join-Path $InstallDir "Redoubt.exe"
 $IconIco = Join-Path $InstallDir "redoubt.ico"
-
-$ReleaseApi = "https://api.github.com/repos/$Repo/releases/latest"
-$RawBaseUrl = "https://raw.githubusercontent.com/$Repo/$Branch"
-
-$IconUrl = "$RawBaseUrl/packaging/redoubt.ico"
-$FontBaseUrl = "$RawBaseUrl/packaging/fonts"
 
 $FontFiles = @(
     "MesloLGS NF Regular.ttf",
@@ -46,41 +39,101 @@ Write-Host ""
 
 Write-Host "[1/5] Downloading latest Redoubt release..." -ForegroundColor Cyan
 
-$Release = Invoke-RestMethod `
-    -Uri $ReleaseApi `
-    -Headers @{
-        "Accept" = "application/vnd.github+json"
-        "User-Agent" = "Redoubt-Installer"
+# Resolve the latest release tag via the /releases/latest redirect: no unauthenticated API call,
+# so no API rate limit (same approach as packaging/install.sh).
+$LatestUrl = "https://github.com/$Repo/releases/latest"
+$Response = $null
+try {
+    $Request = [System.Net.HttpWebRequest]::Create($LatestUrl)
+    $Request.AllowAutoRedirect = $false
+    $Request.UserAgent = "Redoubt-Installer"
+    try {
+        $Response = $Request.GetResponse()
     }
-
-$Version = $Release.tag_name -replace '^v', ''
-$ExpectedAssetName = "Redoubt-$Version-windows-x86_64.zip"
-
-$Asset = $Release.assets |
-    Where-Object {
-        $_.name -eq $ExpectedAssetName -and
-        $_.state -eq "uploaded" -and
-        $_.size -gt 0
-    } |
-    Select-Object -First 1
-
-if (-not $Asset) {
-    throw "Windows archive not found: $ExpectedAssetName"
+    catch [System.Net.WebException] {
+        $Response = $_.Exception.Response
+    }
+    if ($null -ne $Response) {
+        $Location = $Response.Headers["Location"]
+        if ($Location) {
+            $Tag = ($Location -split '/')[-1]
+        }
+    }
 }
+finally {
+    if ($null -ne $Response) {
+        $Response.Close()
+    }
+}
+
+if (-not $Tag) {
+    throw "Could not determine the latest Redoubt release tag."
+}
+if ($Tag -notmatch '^v[0-9][0-9A-Za-z.+-]*$') {
+    throw "Unexpected release tag: '$Tag'"
+}
+
+$Version = $Tag -replace '^v', ''
+$ExpectedAssetName = "Redoubt-$Version-windows-x86_64.zip"
+$ReleaseBaseUrl = "https://github.com/$Repo/releases/download/$Tag"
+$ZipUrl = "$ReleaseBaseUrl/$ExpectedAssetName"
+$SumsUrl = "$ReleaseBaseUrl/SHA256SUMS"
+# Auxiliary files come from the SAME tag as the binary, never from the moving main branch
+$RawBaseUrl = "https://raw.githubusercontent.com/$Repo/$Tag"
+$IconUrl = "$RawBaseUrl/packaging/redoubt.ico"
+$FontBaseUrl = "$RawBaseUrl/packaging/fonts"
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 $TempZip = Join-Path $env:TEMP "$([guid]::NewGuid()).zip"
 $TempExtract = Join-Path $env:TEMP "$([guid]::NewGuid())"
+$TempSums = Join-Path $env:TEMP "$([guid]::NewGuid()).SHA256SUMS"
 
 try {
     Invoke-WebRequest `
-        -Uri $Asset.browser_download_url `
+        -Uri $ZipUrl `
         -OutFile $TempZip
 
     if ((Get-Item $TempZip).Length -eq 0) {
         throw "Downloaded archive is empty."
     }
+
+    # Verify the ZIP against the release SHA256SUMS before extracting anything
+    try {
+        Invoke-WebRequest `
+            -Uri $SumsUrl `
+            -OutFile $TempSums
+    }
+    catch {
+        throw "Failed to download SHA256SUMS for release $Tag : refusing to install an unverified archive."
+    }
+
+    if (-not (Test-Path -LiteralPath $TempSums) -or (Get-Item $TempSums).Length -eq 0) {
+        throw "Release $Tag has no usable SHA256SUMS manifest: refusing to install an unverified archive."
+    }
+
+    $ExpectedHash = $null
+    foreach ($Line in Get-Content -LiteralPath $TempSums) {
+        if ($Line -match '^\s*([0-9A-Fa-f]{64})\s+\*?(.+?)\s*$') {
+            $HashName = $Matches[2].Trim()
+            if ($HashName.StartsWith("./")) {
+                $HashName = $HashName.Substring(2)
+            }
+            if ($HashName -eq $ExpectedAssetName) {
+                $ExpectedHash = $Matches[1].ToLowerInvariant()
+                break
+            }
+        }
+    }
+    if (-not $ExpectedHash) {
+        throw "SHA256SUMS has no entry for $ExpectedAssetName."
+    }
+
+    $ActualHash = (Get-FileHash -LiteralPath $TempZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($ActualHash -ne $ExpectedHash) {
+        throw "SHA-256 mismatch for $ExpectedAssetName (expected $ExpectedHash, got $ActualHash): download discarded."
+    }
+    Write-Host "SHA-256 verified: $ActualHash" -ForegroundColor Green
 
     Expand-Archive `
         -Path $TempZip `
@@ -97,35 +150,78 @@ try {
         throw "_internal directory not found inside archive."
     }
 
-    # Replace previous installation only after validation
-    # Update application files without deleting user data
+    # Replace previous installation only after validation.
+    # Update application files without deleting user data.
     $AppFiles = @(
         "Redoubt.exe",
         "_internal"
     )
 
-    foreach ($File in $AppFiles) {
-        $Destination = Join-Path $InstallDir $File
+    # Stage the new files next to the installation, then swap them in: a mid-install
+    # failure leaves the previous working installation in place (or restores it).
+    $StagingDir = Join-Path $InstallDir ".redoubt-install-$([guid]::NewGuid())"
+    $BackupDir = Join-Path $InstallDir ".redoubt-backup-$([guid]::NewGuid())"
 
-        if (Test-Path $Destination) {
-            Remove-Item $Destination -Recurse -Force
+    New-Item -ItemType Directory -Force -Path $StagingDir | Out-Null
+    try {
+        Copy-Item `
+            -Path (Join-Path $SourceDir "*") `
+            -Destination $StagingDir `
+            -Recurse -Force
+
+        foreach ($File in $AppFiles) {
+            if (-not (Test-Path -LiteralPath (Join-Path $StagingDir $File))) {
+                throw "Staged installation is incomplete: $File"
+            }
+        }
+
+        New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
+        try {
+            foreach ($File in $AppFiles) {
+                $Destination = Join-Path $InstallDir $File
+                if (Test-Path -LiteralPath $Destination) {
+                    Move-Item -LiteralPath $Destination -Destination (Join-Path $BackupDir $File) -Force
+                }
+            }
+            foreach ($File in $AppFiles) {
+                Move-Item -LiteralPath (Join-Path $StagingDir $File) -Destination (Join-Path $InstallDir $File) -Force
+            }
+        }
+        catch {
+            # Roll back to the previous installation, if any
+            foreach ($File in $AppFiles) {
+                $Destination = Join-Path $InstallDir $File
+                if (Test-Path -LiteralPath $Destination) {
+                    Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue
+                }
+                $Saved = Join-Path $BackupDir $File
+                if (Test-Path -LiteralPath $Saved) {
+                    Move-Item -LiteralPath $Saved -Destination $Destination -Force
+                }
+            }
+            throw
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $StagingDir) {
+            Remove-Item -LiteralPath $StagingDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $BackupDir) {
+            Remove-Item -LiteralPath $BackupDir -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 
-    Copy-Item `
-        -Path (Join-Path $SourceDir "*") `
-        -Destination $InstallDir `
-        -Recurse -Force
-
-    Write-Host "Installed version: $($Release.tag_name)" -ForegroundColor Green
+    Write-Host "Installed version: $Tag" -ForegroundColor Green
 }
 finally {
-    if (Test-Path $TempZip) {
-        Remove-Item $TempZip -Force
+    foreach ($TempFile in @($TempZip, $TempSums)) {
+        if (Test-Path -LiteralPath $TempFile) {
+            Remove-Item -LiteralPath $TempFile -Force -ErrorAction SilentlyContinue
+        }
     }
 
-    if (Test-Path $TempExtract) {
-        Remove-Item $TempExtract -Recurse -Force
+    if (Test-Path -LiteralPath $TempExtract) {
+        Remove-Item -LiteralPath $TempExtract -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 

@@ -174,6 +174,43 @@ def test_close_while_other_threads_query_does_not_crash_the_interpreter():
     assert r.returncode == 0 and r.stdout.strip() == "ok", f"rc={r.returncode}\n{r.stderr[-800:]}"
 
 
+def test_pending_for_skips_corrupt_outbox_row_and_returns_healthy_ones(db):
+    db.enqueue_outbox("good", FP1, "hello")
+    with db._lock:
+        db.conn.execute(
+            "INSERT INTO outbox (id, contact_fingerprint, message_at_rest, created_at, attempts) "
+            "VALUES (?, ?, ?, ?, 0)",
+            ("bad", FP1, b"garbage-blob", 1),
+        )
+        db.conn.commit()
+    assert db.pending_for(FP1) == [("good", "hello")]
+
+
+def test_get_contact_with_missing_json_field_returns_placeholder_without_raising(db):
+    blob = migration._vault_encrypt(db.db_key, json.dumps({"name": "No IP"}).encode())
+    with db._lock:
+        db.conn.execute(
+            "INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)",
+            (FP1, "1.1.1.1", blob),
+        )
+        db.conn.commit()
+    assert db.get_contact(FP1) == (FP1, "[CONTACT DECRYPT ERROR]", "?", 0, "")
+    assert db.list_contacts() == [(FP1, "[CONTACT DECRYPT ERROR]", "?", 0, "")]
+
+
+def test_storage_default_path_follows_db_file_setting(tmp_path, vault_key, monkeypatch):
+    target = tmp_path / "custom" / "redoubt.db"
+    monkeypatch.setattr(st, "DB_FILE", str(target))
+    store = st.Storage(vault_key)
+    try:
+        store.add_contact(FP1, "Bob", "10.0.0.2", 60717, "cHVi")
+        assert store.get_contact(FP1)[1] == "Bob"
+    finally:
+        store.close()
+    assert target.exists()
+    assert not (tmp_path / "redoubt.db").exists()
+
+
 def test_reopen_with_same_key_and_reject_wrong_key(tmp_path, vault_key):
     path = str(tmp_path / "t.db")
     s = st.Storage(vault_key, path)

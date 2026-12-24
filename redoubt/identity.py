@@ -49,7 +49,11 @@ class Identity:
 
 def _ensure_dir():
     """Ensures the existence of the identity/storage folder exists (~/.redoubt)"""
-    os.makedirs(IDENTITY_DIR, exist_ok=True)
+    os.makedirs(IDENTITY_DIR, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(IDENTITY_DIR, 0o700)
+    except OSError:
+        pass  # best-effort on exotic filesystems, where chmod may be unsupported
 
 def identity_exists() -> bool:
     """Checks for any identity in the folder"""
@@ -72,13 +76,24 @@ def create_identity(vault_passphrase: str) -> Identity:
     encrypted = crypto.vault_encrypt(identity_vault_key, bytes(raw_priv))
     secure_memory.zero_bytearray(raw_priv)  # zeroing of raw_private key
 
-    with open(IDENTITY_FILE, "wb") as f:
-        f.write(salt + encrypted)
-
+    # Atomic write: write to a private temp file in the same directory, then replace.
+    tmp_file = IDENTITY_FILE + ".tmp"
     try:
-        os.chmod(IDENTITY_FILE, 0o600)
-    except OSError:
-        pass  # best-effort on Windows, where chmod ha limited effect
+        fd = os.open(tmp_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            try:
+                os.chmod(tmp_file, 0o600)
+            except OSError:
+                pass  # best-effort on Windows, where chmod has limited effect
+            f.write(salt + encrypted)
+        os.replace(tmp_file, IDENTITY_FILE)
+    except BaseException:
+        try:
+            if os.path.exists(tmp_file):
+                os.unlink(tmp_file)
+        except OSError:
+            pass
+        raise
 
     return Identity(priv, master_vault_key)
 

@@ -113,7 +113,7 @@ Redoubt focuses on protecting communications and locally stored information agai
 | Threat | Protection |
 |---|---|
 | Passive network interception | Message contents and protocol fields are encrypted before transmission. |
-| Packet-size analysis | Packets are padded to a fixed 4096-byte block before wire encryption (4124-byte wire frame). |
+| Packet-size analysis | Packets are padded to a fixed 4096-byte block before wire encryption (4-byte length prefix + 4124-byte `MAX_FRAME_SIZE` = 4128-byte wire frame). |
 | Unauthorized peer authentication | Static public-key authentication requires knowledge of the expected peer key. |
 | Offline database inspection | SQLCipher database encryption and additional field-level encryption. |
 | Offline identity theft | Identity material is protected by a passphrase-derived vault key using Argon2id. |

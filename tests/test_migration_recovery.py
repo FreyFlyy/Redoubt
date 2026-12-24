@@ -1158,3 +1158,232 @@ def test_new_format_legacy_tc_identity_with_corrupt_database_is_wrong_passphrase
     db_file.write_bytes(b"garbage database bytes" * 20)
     with pytest.raises(migration.WrongPassphraseError):
         migration.migrate_if_needed(passphrase)
+
+
+## ---------------------------------------------------------------- crash-partial legacy key recovery (FIX 1)
+
+def _seed_payloads(key, fp):
+    contact = crypto.vault_encrypt(key, json.dumps(
+        {"name": "Old Contact", "ip": "10.0.0.1", "port": 60717, "public_key_b64": "cHVi"}
+    ).encode())
+    message = crypto.vault_encrypt(key, json.dumps(
+        {"text": "Kept message", "peer_ip": "10.0.0.1"}
+    ).encode())
+    secret_value = bytes(range(64, 96))
+    secret = crypto.vault_encrypt(key, SECRET_NAME.encode("utf-8") + b"\x00" + secret_value)
+    return contact, message, secret, secret_value
+
+
+@pytest.mark.parametrize("db_format", ["old-single-key", "new-legacy-subkey"])
+def test_current_identity_with_legacy_keyed_db_recovers_migrates_and_second_launch_is_noop(
+    tmp_path, monkeypatch, fast_kdf, db_format
+):
+    passphrase = f"crash-partial-{db_format}"
+    identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
+    priv = crypto.generate_x25519_keypair()
+    salt = os.urandom(16)
+    master_current = crypto.derive_vault_key(passphrase, salt)
+    master_legacy = migration._derive_vault_key_with_time_cost(
+        passphrase, salt, migration.ARGON2ID_LEGACY_TIME_COST
+    )
+    identity_key = crypto.derive_subkey(master_current, crypto.VAULT_KEY_IDENTITY_LABEL)
+    _write_raw_identity(identity_file, salt, identity_key, crypto.private_key_to_raw(priv))
+    fp = crypto.fingerprint_of(crypto.public_key_to_raw(priv.public_key()))
+
+    if db_format == "old-single-key":
+        db_key = payload_key = master_legacy
+    else:
+        db_key = crypto.derive_subkey(master_legacy, crypto.VAULT_KEY_DATABASE_LABEL)
+        payload_key = db_key
+    contact, message, secret, secret_value = _seed_payloads(payload_key, fp)
+    _seed_raw_db(
+        db_file, db_key,
+        contacts=[(fp, "10.0.0.1", contact)],
+        messages=[("m1", fp, "in", 1000, message, 0)],
+        secrets=[(SECRET_NAME, secret)],
+    )
+
+    migrated, key = migration.migrate_if_needed(passphrase)
+    assert migrated is True and key == master_current
+
+    store = storage.Storage(key, db_path=str(db_file))
+    try:
+        assert store.get_contact(fp)[1] == "Old Contact"
+        assert [m["text"] for m in store.get_history(fp)] == ["Kept message"]
+        assert store.get_secret(SECRET_NAME) == secret_value
+    finally:
+        store.close()
+    names = _backup_names(db_file)
+    assert any(n.startswith("redoubt.db.") for n in names)
+
+    # Next launches are a no-op
+    assert migration.migrate_if_needed(passphrase) == (False, master_current)
+
+
+## ---------------------------------------------------------------- crash window in the database rename (FIX 2)
+
+def test_try_open_db_does_not_create_a_missing_database(tmp_path, fast_kdf):
+    missing = tmp_path / "missing.db"
+    assert migration._try_open_db_new_format(os.urandom(32), str(missing)) == (None, None)
+    assert not missing.exists()
+    assert migration._try_open_db_old_format(os.urandom(32), str(missing)) == (None, None)
+    assert not missing.exists()
+
+
+def test_crash_in_db_rename_window_recovers_original_data_from_backup(tmp_path, monkeypatch, fast_kdf):
+    passphrase = "rename-window-backup"
+    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    migration._migrate_identity_file(passphrase, salt)     # identity current format, DB still legacy
+    backup = db_file.parent / (db_file.name + ".pre-migration-backup")
+    migrating = db_file.parent / (db_file.name + ".migrating")
+    os.rename(db_file, backup)                              # crash after the first rename
+    new_db_key = crypto.derive_subkey(master, crypto.VAULT_KEY_DATABASE_LABEL)
+    _seed_db_with_contact(migrating, new_db_key, fp, "Migrated Contact")
+    assert not db_file.exists()
+
+    migrated, key = migration.migrate_if_needed(passphrase)
+    assert migrated is True and key == master
+
+    store = storage.Storage(key, db_path=str(db_file))
+    try:
+        assert store.get_contact(fp)[1] == "Old Contact"    # original data, not the empty/new DB
+    finally:
+        store.close()
+    assert migration.migrate_if_needed(passphrase) == (False, master)
+
+
+def test_crash_after_db_migration_only_migrating_exists_is_finalized(tmp_path, monkeypatch, fast_kdf):
+    passphrase = "rename-window-migrating"
+    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    migration._migrate_identity_file(passphrase, salt)
+    db_file.unlink()
+    migrating = db_file.parent / (db_file.name + ".migrating")
+    new_db_key = crypto.derive_subkey(master, crypto.VAULT_KEY_DATABASE_LABEL)
+    _seed_db_with_contact(migrating, new_db_key, fp, "Migrated Contact")
+
+    _migrated, key = migration.migrate_if_needed(passphrase)
+    assert key == master
+    assert db_file.exists() and not migrating.exists()
+    store = storage.Storage(key, db_path=str(db_file))
+    try:
+        assert store.get_contact(fp)[1] == "Migrated Contact"
+    finally:
+        store.close()
+
+
+def test_crash_with_only_invalid_migrating_artifact_raises_instead_of_creating_empty_db(
+    tmp_path, monkeypatch, fast_kdf
+):
+    passphrase = "rename-window-invalid"
+    identity_file, db_file, salt, _master, _fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    migration._migrate_identity_file(passphrase, salt)
+    db_file.unlink()
+    (db_file.parent / (db_file.name + ".migrating")).write_bytes(b"not a database")
+
+    with pytest.raises(ValueError):
+        migration.migrate_if_needed(passphrase)
+    assert not db_file.exists()
+
+
+def test_create_storage_with_migration_recovers_missing_db_from_backup(tmp_path, monkeypatch, fast_kdf):
+    passphrase = "create-storage-recover"
+    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    migration._migrate_identity_file(passphrase, salt)
+    backup = db_file.parent / (db_file.name + ".pre-migration-backup")
+    os.rename(db_file, backup)
+    assert not db_file.exists()
+
+    store = migration.create_storage_with_migration(master, db_path=str(db_file))
+    try:
+        assert store.get_contact(fp)[1] == "Old Contact"
+    finally:
+        store.close()
+
+
+## ---------------------------------------------------------------- connection cleanup on failure (FIX 3)
+
+class _CountingConn:
+    def __init__(self, conn):
+        self._conn = conn
+        self.close_calls = 0
+        self.closed = False
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def close(self):
+        self.close_calls += 1
+        if not self.closed:
+            self._conn.close()
+            self.closed = True
+
+
+def test_migrate_if_needed_closes_db_connection_on_failure_and_retry_succeeds(tmp_path, monkeypatch, fast_kdf):
+    passphrase = "close-leak-pass"
+    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    real_open = migration._try_open_db_old_format
+    opened = []
+
+    def spy_open(key, *args, **kwargs):
+        conn, db_key = real_open(key, *args, **kwargs)
+        if conn is None:
+            return None, None
+        wrapped = _CountingConn(conn)
+        opened.append(wrapped)
+        return wrapped, db_key
+
+    monkeypatch.setattr(migration, "_try_open_db_old_format", spy_open)
+    real_migrate = migration._migrate_database
+    monkeypatch.setattr(
+        migration, "_migrate_database",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("mid migration boom")),
+    )
+    with pytest.raises(RuntimeError, match="mid migration boom"):
+        migration.migrate_if_needed(passphrase)
+    assert opened and opened[-1].closed and opened[-1].close_calls >= 1
+
+    monkeypatch.setattr(migration, "_migrate_database", real_migrate)
+    migrated, key = migration.migrate_if_needed(passphrase)
+    assert migrated is True and key == master
+    assert all(w.closed for w in opened)
+    assert _db_has_contact(db_file, crypto.derive_subkey(key, crypto.VAULT_KEY_DATABASE_LABEL), fp)
+
+
+def test_migrate_database_closes_both_connections_on_mid_migration_failure(tmp_path, monkeypatch, fast_kdf):
+    db_file = tmp_path / "redoubt.db"
+    old_key, master = os.urandom(32), os.urandom(32)
+    _seed_db_with_contact(db_file, old_key, FP, "Old Contact")
+    conn = sqlcipher.connect(str(db_file), check_same_thread=False)
+    conn.execute(f"PRAGMA key = \"x'{old_key.hex()}'\"")
+    old_spy = _CountingConn(conn)
+
+    real_connect = migration.sqlcipher.connect
+    created = []
+
+    def tracked_connect(path, *args, **kwargs):
+        real = real_connect(path, *args, **kwargs)
+        if os.fspath(path) == str(db_file) + ".migrating":
+            wrapped = _CountingConn(real)
+            created.append(wrapped)
+            return wrapped
+        return real
+
+    monkeypatch.setattr(migration.sqlcipher, "connect", tracked_connect)
+    real_encrypt = migration._vault_encrypt
+    monkeypatch.setattr(
+        migration, "_vault_encrypt",
+        lambda key, plaintext: (_ for _ in ()).throw(RuntimeError("encrypt boom")),
+    )
+    with pytest.raises(RuntimeError, match="encrypt boom"):
+        migration._migrate_database(old_spy, old_key, master, str(db_file))
+    assert old_spy.closed and old_spy.close_calls >= 1
+    assert created and created[0].closed and created[0].close_calls >= 1
+
+    # Remove the injected fault and verify a retry succeeds
+    monkeypatch.setattr(migration.sqlcipher, "connect", real_connect)
+    monkeypatch.setattr(migration, "_vault_encrypt", real_encrypt)
+    retry_conn = sqlcipher.connect(str(db_file), check_same_thread=False)
+    retry_conn.execute(f"PRAGMA key = \"x'{old_key.hex()}'\"")
+    skipped = migration._migrate_database(retry_conn, old_key, master, str(db_file))
+    assert skipped == {"contacts": 0, "messages": 0, "outbox": 0, "secrets": 0}
+    assert _db_has_contact(db_file, crypto.derive_subkey(master, crypto.VAULT_KEY_DATABASE_LABEL))

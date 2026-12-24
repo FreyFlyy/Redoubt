@@ -10,7 +10,6 @@ import json
 from datetime import datetime
 from . import __version__
 from . import contact_validation
-from . import onion as onion_mod
 from . import onion_service as onion_service_mod
 from . import tor_manager
 from . import update_check
@@ -223,6 +222,8 @@ class ConfirmClearScreen(ModalScreen):
     # Set CSS
     CSS = MODAL_CSS
 
+    BINDINGS = [Binding("escape", "no", show=False)]
+
     def compose(self) -> ComposeResult:
         """Compose the popup"""
         with Vertical(id="dialog"):
@@ -234,10 +235,14 @@ class ConfirmClearScreen(ModalScreen):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Set behaviour when pressing different buttons"""
+        event.stop()
         if event.button.id == "yes":
             self.dismiss(True)
         else:
             self.dismiss(False)
+
+    def action_no(self) -> None:
+        self.dismiss(False)
 
 
 ## Confirm quit app class
@@ -245,6 +250,8 @@ class ConfirmClearScreen(ModalScreen):
 class ConfirmQuitScreen(ModalScreen):
     # Set CSS
     CSS = MODAL_CSS
+
+    BINDINGS = [Binding("escape", "no", show=False)]
 
     def compose(self) -> ComposeResult:
         """Compose the popup"""
@@ -257,10 +264,14 @@ class ConfirmQuitScreen(ModalScreen):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Set behaviour when pressing different buttons"""
+        event.stop()
         if event.button.id == "yes":
             self.dismiss(True)
         else:
             self.dismiss(False)
+
+    def action_no(self) -> None:
+        self.dismiss(False)
 
 
 
@@ -727,6 +738,8 @@ class ShowCardScreen(ModalScreen):
 class ConfirmRevokeScreen(ModalScreen):
     CSS = MODAL_CSS
 
+    BINDINGS = [Binding("escape", "no", show=False)]
+
     def __init__(self, contact_name: str):
         super().__init__()
         self.revoke_name = contact_name
@@ -747,6 +760,9 @@ class ConfirmRevokeScreen(ModalScreen):
         """Set behaviour when pressing different buttons"""
         event.stop()
         self.dismiss(event.button.id == "yes")
+
+    def action_no(self) -> None:
+        self.dismiss(False)
 
 
 ## Contact list class
@@ -1165,6 +1181,10 @@ class RedoubtApp(App):
         i = self.THEME_ORDER.index(self.theme)
         self.theme = self.THEME_ORDER[(i + 1) % len(self.THEME_ORDER)]
 
+        settings = load_settings()  # merge: other keys must survive
+        settings["theme"] = self.theme
+        save_settings(settings)
+
         self.update_theme_indicator()
 
         for item in self._items.values():   # update label
@@ -1172,6 +1192,9 @@ class RedoubtApp(App):
 
         if self.current_contact:    # update render history
             self.render_history(self.current_contact)
+
+        if self.is_running:    # warning color depends on the active theme
+            self.update_byte_counter(self.query_one("#msg_input", Input).value)
 
     def action_clear_chat(self):
         """Textual action to clear chat history | ctrl+L"""
@@ -1314,8 +1337,14 @@ class RedoubtApp(App):
             logger.debug("App closed before the onion shutdown finished")
 
     def _onion_disable_done(self):
-        if self.is_running:
-            self.query_one("#statusbar", Static).update("[dim]Tor/Onion network off[/]")
+        if not self.is_running:
+            return
+        self.query_one("#statusbar", Static).update("[dim]Tor/Onion network off[/]")
+        # The switch may have been turned back on while the disable worker was pending/running:
+        # reconcile the desired state with the actual one so Tor does not stay off.
+        if (self.onion is not None and load_settings().get(SETTING_USE_TOR) is True
+                and not self.onion.busy and self.onion.state != onion_service_mod.READY):
+            self.start_onion()
 
 
     ## Version check
@@ -1433,6 +1462,9 @@ class RedoubtApp(App):
 
         if self.current_contact in self._items:
             self.call_after_refresh(self.restore_selection)
+        elif self.current_contact is not None:     # selected contact disappeared (e.g. revoked elsewhere)
+            self.current_contact = None
+            self.query_one("#chatlog", RichLog).clear()
 
     def restore_selection(self):
         """Re-highlight the open chat in the sidebar after a reload"""
@@ -1481,9 +1513,12 @@ class RedoubtApp(App):
         log = self.query_one("#chatlog", RichLog)
         log.clear()
 
+        item = self._items.get(fingerprint)
+        if item is None:    # contact vanished from storage/sidebar: keep an empty log
+            return
+
         # Get contact item, name and history
         history = self.storage.get_history(fingerprint)
-        item = self._items[fingerprint]
         name = item.contact_name
 
         # Set colors
@@ -1525,7 +1560,6 @@ class RedoubtApp(App):
                 else:
                     log.write(f"[dim][{ts}][/] [bold {primary}]You:[/] {escape(m['text'])}")
             else:   # show message as "THEIR_NAME: ..."
-                name = self._items[fingerprint].contact_name
                 log.write(f"[dim][{ts}][/] [bold {secondary}]{escape(name)}[/]: {escape(m['text'])}")
 
 

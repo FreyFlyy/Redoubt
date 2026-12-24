@@ -42,6 +42,12 @@ def test_unb64_rejects_non_ascii_with_a_value_error():
         p.unb64("\u00e9")
 
 
+@pytest.mark.parametrize("bad", [b"QUJD", None, 123, ["x"]])
+def test_unb64_rejects_non_str_with_type_error(bad):
+    with pytest.raises(TypeError):
+        p.unb64(bad)
+
+
 @pytest.mark.parametrize("bad", ["!!!!", "QUJD!", "QUJ", "QUJD===="])
 def test_unb64_rejects_malformed_base64(bad):
     with pytest.raises(ValueError):
@@ -52,6 +58,35 @@ def test_unb64_tolerates_pasted_whitespace():
     raw = b"hello world"
     b64 = p.b64(raw)
     assert p.unb64(" \n" + b64[:4] + "\t" + b64[4:] + "\r\n") == raw
+
+
+def test_uppercase_fingerprints_are_accepted_and_normalized():
+    upper = FP.upper()
+    hello = p.build_hello("HELLO_ACK", b"x" * 32, upper, b"n" * 16, "bob", 60717)
+    p.validate_packet(hello)
+    assert hello["fingerprint"] == FP
+
+    msg = p.build_message("id-1", upper, 1, b"n" * 12, b"c" * 32, 0, DH, 0)
+    p.validate_packet(msg)
+    assert msg["sender"] == FP
+
+    ack = p.build_message_ack("id-1", upper)
+    p.validate_packet(ack)
+    assert ack["sender"] == FP
+
+    close = p.build_close(upper)
+    p.validate_packet(close)
+    assert close["sender"] == FP
+
+    pres = p.build_presence("PRESENCE_ACK", upper, "online")
+    p.validate_packet(pres)
+    assert pres["sender"] == FP
+
+
+def test_canonical_uppercase_fingerprints_in_hello_are_accepted():
+    pkt = p.build_hello("HELLO", b"x" * 32, FP.upper(), b"n" * 16, "bob", 60717)
+    p.validate_packet(pkt)
+    assert pkt["fingerprint"] == FP
 
 
 @pytest.mark.parametrize("packet", valid_packets(), ids=lambda x: x["type"])

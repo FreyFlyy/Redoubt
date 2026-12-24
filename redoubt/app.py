@@ -10,6 +10,7 @@ from . import crypto
 from . import secure_memory
 from . import contact_validation
 from . import identity as identity_mod
+from . import logger as logger_mod
 from . import network as network_mod
 from . import onion_service as onion_service_mod
 from . import protocol as protocol_mod
@@ -17,6 +18,7 @@ from . import storage as storage_mod
 from .contact_validation import format_fingerprint, normalize_fingerprint  # re-exported (kept importable from app)
 from .contact_validation import contact_id_for, contact_fingerprint, display_name, is_onion_contact_id, make_contact_id
 from .ui import RedoubtApp
+logger = logger_mod.get_logger(__name__)
 
 
 ## Commands and helper functions
@@ -184,17 +186,31 @@ def _run() -> int:
         return 0
     finally:    # at quit, on errors and after CLI commands
         if network_running:
-            network.broadcast_presence("offline", wait=1.0)   # parallel, live sessions only, 1s global cap
-            network.stop()
-        if onion is not None:
-            onion.disable()     # stops Tor (it would exit by itself anyway: it is bound to this process)
-        if storage is not None:
             try:
-                storage.close()
-            except Exception as e:
-                print(f"[ERROR] Error closing database: {e}")
-        ident.wipe()
-        print("Closing...")
+                network.broadcast_presence("offline", wait=1.0)   # parallel, live sessions only, 1s global cap
+            except Exception:
+                logger.exception("Error broadcasting offline presence")
+            try:
+                network.stop()
+            except Exception:
+                logger.exception("Error stopping the network")
+        if onion is not None:
+            try:
+                onion.disable()     # stops Tor (it would exit by itself anyway: it is bound to this process)
+            except Exception:
+                logger.exception("Error stopping the onion service")
+        try:
+            if storage is not None:
+                try:
+                    storage.close()
+                except Exception as e:
+                    print(f"[ERROR] Error closing database: {e}")
+        finally:
+            try:
+                ident.wipe()
+            except Exception:
+                logger.exception("Error wiping the identity")
+            print("Closing...")
 
 
 def main() -> int:

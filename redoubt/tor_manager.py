@@ -366,6 +366,7 @@ class ControlConnection:
                 self.close()    # poisoned: a late reply must never be consumed by the next command
                 raise TorError("Tor did not answer on the control port in time") from None
             except OSError as e:
+                self.close()    # do not leave the reader thread and socket behind
                 raise TorError(f"Tor control connection failed: {e}") from e
             if reply is None:
                 raise TorError("Tor control connection was closed")
@@ -625,6 +626,7 @@ class TorManager:
         if not expected:
             tail = self.log_tail()
             self._fail("Tor stopped unexpectedly." + (f"\n{tail}" if tail else ""))
+            self._terminate()   # do not leave the Tor process running without its control connection
 
     def wait_ready(self, timeout: float = BOOTSTRAP_TIMEOUT, cancel: threading.Event = None) -> bool:
         """Block until Tor finished bootstrapping. False on timeout, cancellation or failure"""
@@ -682,8 +684,8 @@ class TorManager:
     def _terminate(self, graceful: bool = False):
         with self._lock:
             self._closing = True
-        control, proc = self._control, self._proc
-        self._control, self._proc = None, None
+            control, proc = self._control, self._proc
+            self._control, self._proc = None, None
         if control is not None:
             if not control.closed.is_set():
                 try:
@@ -712,7 +714,10 @@ class TorManager:
                     proc.wait(timeout=STOP_TIMEOUT)
                 except subprocess.TimeoutExpired:
                     proc.kill()
-                    proc.wait(timeout=STOP_TIMEOUT)
+                    try:
+                        proc.wait(timeout=STOP_TIMEOUT)
+                    except subprocess.TimeoutExpired:
+                        logger.warning("Tor did not exit after being killed")
             except OSError:
                 pass
 

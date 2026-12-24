@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import os
+import queue
 import socket
 import subprocess
 import threading
@@ -257,6 +258,36 @@ def test_request_timeout_poisons_the_connection_instead_of_leaking_a_stale_reply
         conn.request("DEL_ONION stale", timeout=2.0)    # must not return the late ADD_ONION reply
 
 
+def test_request_closes_the_connection_when_sendall_fails():
+    conn = object.__new__(tm.ControlConnection)
+    events = []
+
+    class BrokenSock:
+        def sendall(self, data):
+            raise OSError("broken pipe")
+        def shutdown(self, how):
+            events.append("shutdown")
+        def close(self):
+            events.append("sock.close")
+
+    class DummyFile:
+        def close(self):
+            events.append("file.close")
+
+    conn._sock = BrokenSock()
+    conn._file = DummyFile()
+    conn._replies = queue.Queue()
+    conn._request_lock = threading.Lock()
+    conn.closed = threading.Event()
+    conn._on_event = lambda line: None
+    conn._on_close = lambda: None
+
+    with pytest.raises(tm.TorError, match="failed"):
+        conn.request("GETINFO version")
+    assert conn.closed.is_set()
+    assert "shutdown" in events and "sock.close" in events and "file.close" in events
+
+
 def test_close_releases_the_file_descriptor():
     fc = FakeControl()
     conn = tm.ControlConnection("127.0.0.1", fc.port)
@@ -357,6 +388,44 @@ def test_graceful_stop_skips_halt_when_tor_exits_within_grace(tmp_path):
     m._control, m._proc, m.state = control, proc, "ready"
     m.stop()
     assert control.commands == ["SIGNAL SHUTDOWN"] and proc.waits == [tm.SHUTDOWN_GRACE, tm.STOP_TIMEOUT]
+
+
+def test_terminate_does_not_raise_when_the_final_wait_times_out(tmp_path):
+    m = tm.TorManager(tor_dir=str(tmp_path))
+    calls = []
+
+    class StubbornProc:
+        def wait(self, timeout=None):
+            calls.append("wait")
+            raise tm.subprocess.TimeoutExpired("tor", timeout)
+        def terminate(self):
+            calls.append("terminate")
+        def kill(self):
+            calls.append("kill")
+
+    m._proc = StubbornProc()
+    m._terminate()      # must not propagate the TimeoutExpired
+    assert calls == ["wait", "terminate", "wait", "kill", "wait"]
+
+
+def test_unexpected_control_close_terminates_the_tor_process(tmp_path):
+    m = tm.TorManager(tor_dir=str(tmp_path))
+    calls = []
+
+    class Proc:
+        def wait(self, timeout=None):
+            calls.append("wait")
+            return 0
+        def terminate(self):
+            calls.append("terminate")
+        def kill(self):
+            calls.append("kill")
+
+    m._proc = Proc()
+    m.state = "ready"
+    m._control_closed()
+    assert m.state == "failed" and "unexpectedly" in m.error
+    assert calls == ["wait"] and m._proc is None
 
 
 ## ---------------------------------------------------------------- real tor (skipped where it is not installed)

@@ -324,6 +324,32 @@ def test_confirm_revoke_screen_escapes_name_and_supports_no(env):
     run(go())
 
 
+def test_confirm_dialogs_escape_cancels_without_destructive_action(env):
+    ident, store = env
+    pub, fp = card()
+    store.add_contact(fp, "Bob", "10.0.0.1", 60717, pub)
+    store.store_message("m1", fp, "in", 1000, "keep me")
+
+    async def go():
+        app = _make_app(ident, store)
+        results = []
+        async with app.run_test(size=(120, 50)) as pilot:
+            for screen_cls in (ui.ConfirmClearScreen, ui.ConfirmQuitScreen):
+                app.push_screen(screen_cls(), results.append)
+                await settle(pilot, 4)
+                await pilot.press("escape")
+                await settle(pilot, 4)
+                assert results[-1] is False and not isinstance(app.screen, screen_cls)
+
+            app.push_screen(ui.ConfirmRevokeScreen("Bob"), results.append)
+            await settle(pilot, 4)
+            await pilot.press("escape")
+            await settle(pilot, 4)
+            assert results[-1] is False and not isinstance(app.screen, ui.ConfirmRevokeScreen)
+        assert store.get_contact(fp) is not None and store.get_history(fp)
+    run(go())
+
+
 ## ---------------------------------------------------------------- ContactListScreen
 
 def test_contact_list_empty_closes(env):
@@ -657,6 +683,33 @@ def test_app_toggle_theme_updates_sidebar_and_open_history(env):
     run(go())
 
 
+def test_action_toggle_theme_persists_immediately_and_refreshes_byte_counter(env, monkeypatch):
+    ident, store = env
+
+    async def go():
+        app = _make_app(ident, store)
+        async with app.run_test(size=(120, 50)) as pilot:
+            await settle(pilot, 5)
+            inp = app.query_one("#msg_input", Input)
+            inp.value = "hello"
+            await settle(pilot, 2)
+            refreshed = []
+            real_update = app.update_byte_counter
+
+            def spy_update(text):
+                refreshed.append(text)
+                real_update(text)
+
+            monkeypatch.setattr(app, "update_byte_counter", spy_update)
+            before = app.theme
+            app.action_toggle_theme()
+            await settle(pilot, 2)
+            assert app.theme != before
+            assert ui.load_settings()["theme"] == app.theme      # saved without quit_confirmed()
+            assert refreshed == ["hello"]
+    run(go())
+
+
 def test_app_clear_chat_action_and_confirmed_updates_item(env):
     ident, store = env
     pub, fp = card()
@@ -780,6 +833,30 @@ def test_set_use_tor_without_onion_and_start_onion_noops(env, monkeypatch):
     app.set_use_tor(False)
     assert [fn for fn, _ in calls] == [app._disable_onion_worker]
     assert ui.load_settings()[ui.SETTING_USE_TOR] is False
+
+
+def test_onion_disable_done_reconciles_a_pending_toggle_on(env, monkeypatch):
+    ident, store = env
+    fake = FakeOnion(outcome=osvc.OFF)
+
+    async def go():
+        app = _make_app(ident, store, onion=fake)
+        started = []
+        monkeypatch.setattr(app, "start_onion", lambda: started.append(True))
+        async with app.run_test(size=(120, 50)) as pilot:
+            await settle(pilot, 4)
+            ui.save_settings({ui.SETTING_USE_TOR: True})
+            fake.state = osvc.OFF
+            app._onion_disable_done()       # desired state is ON, actual OFF: re-apply
+            await settle(pilot, 2)
+            assert started == [True]
+
+            started.clear()
+            ui.save_settings({ui.SETTING_USE_TOR: False})
+            app._onion_disable_done()       # desired state is OFF: do not restart Tor
+            await settle(pilot, 2)
+            assert started == []
+    run(go())
 
 
 def test_enable_disable_workers_handle_exceptions_and_closed_app(env, monkeypatch):
@@ -1176,6 +1253,38 @@ def test_ui_callbacks_running_app(env, monkeypatch):
             app.current_contact = "f" * 64
             app.on_message_ui("f" * 64, "unknown current", 4000)   # no sidebar item: nothing to crash or update
             monkeypatch.setattr(app, "render_history", real_render)
+    run(go())
+
+
+def test_render_history_and_callbacks_survive_a_missing_sidebar_item(env):
+    ident, store = env
+    pub, fp = card()
+    store.add_contact(fp, "Bob", "10.0.0.1", 60717, pub)
+    store.store_message("m1", fp, "in", 1000, "hello")
+    stale = "f" * 64
+
+    async def go():
+        app = _make_app(ident, store)
+        async with app.run_test(size=(120, 50)) as pilot:
+            await settle(pilot, 6)
+            app.current_contact = stale
+            app.render_history(stale)                       # no KeyError
+            await settle(pilot, 2)
+            assert len(app.query_one("#chatlog", RichLog).lines) == 0
+            app.on_message_ui(stale, "late", 2000)
+            await settle(pilot, 2)
+            app.on_ack_ui(stale, "m1")
+            await settle(pilot, 2)
+
+            app.current_contact = fp
+            app.render_history(fp)
+            await settle(pilot, 3)
+            assert len(app.query_one("#chatlog", RichLog).lines) > 0
+            store.delete_contact(fp)                        # vanished externally
+            app.reload_contacts()
+            await settle(pilot, 3)
+            assert app.current_contact is None
+            assert len(app.query_one("#chatlog", RichLog).lines) == 0
     run(go())
 
 

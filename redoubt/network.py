@@ -60,6 +60,20 @@ RTO_MAX = 60.0      # ceiling: avoids indefinite stalls on extreme links
 INITIAL_RTO = 5.0   # fallback used until the first real RTT sample is collected
 RTO_BACKOFF_CAP = 6 # max doubling exponent per pending message (2^6 = 64x RTO ceiling on retries)
 
+# Lock wait budgets are derived from the worst-case outbound dial + handshake duration
+LOCK_WAIT_MARGIN = 10
+
+
+def _connect_budget(onion: bool) -> float:
+    """Worst-case duration of an outbound dial + handshake (plus margin), used as connect/flush lock wait budget.
+    Does not change the actual socket timeouts themselves."""
+    connect, wire, handshake = (
+        (ONION_CONNECT_TIMEOUT, ONION_HANDSHAKE_TIMEOUT, ONION_HANDSHAKE_TIMEOUT)
+        if onion else
+        (CONNECT_TIMEOUT, WIRE_KEY_EXCHANGE_TIMEOUT, HANDSHAKE_TIMEOUT)
+    )
+    return connect + wire + 2 * handshake + LOCK_WAIT_MARGIN
+
 
 ## Exceptions
 
@@ -208,7 +222,7 @@ class NetworkManager:
         # tie-breaks (each peer keeps "first installed") and both connections could end up closed.
         # Lock order: flush-lock -> connect-lock -> sessions_lock (never the reverse).
         connect_lock = self._get_connect_lock(fp)
-        wait = ((ONION_CONNECT_TIMEOUT + ONION_HANDSHAKE_TIMEOUT) if onion else (CONNECT_TIMEOUT + HANDSHAKE_TIMEOUT)) + 10
+        wait = _connect_budget(onion)
         if not connect_lock.acquire(timeout=wait):
             raise RuntimeError(f"Timed out connecting to {fp[:16]}...: another connect attempt is still running")
         try:
@@ -421,6 +435,16 @@ class NetworkManager:
                 logger.exception("OS error in _listen_loop: conn, addr = listener.accept()")
                 break
 
+            # Re-check after accept(): stop()/stop_onion() may have raced with the accepted connection
+            if self._stop.is_set() or (onion and self._onion_listener_sock is not listener):
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                if self._stop.is_set() or onion:
+                    break
+                continue
+
             # Per-IP connection flood protection
             if not guard.allow(addr[0]):
                 logger.warning(f"Connection flood protection: too many tried connections from {origin or addr[0]}, new connection dropped")
@@ -479,15 +503,17 @@ class NetworkManager:
         for cand_raw in candidate_pubkeys_raw:
             try:
                 peer_static_pub = crypto.public_key_from_raw(cand_raw)
+                # Compute last shared secret (inside the try: a corrupt/low-order stored key must not abort the loop)
+                dh_es = crypto.x25519_shared_secret(eph_priv, peer_static_pub)
             except Exception:
                 logger.exception("Can't derive candidate PubKey from raw bytes")
                 continue
-            # Compute last shared secret
-            dh_es = crypto.x25519_shared_secret(eph_priv, peer_static_pub)
 
             wire_key = crypto.derive_wire_key(dh_ee, dh_es, dh_se)
             candidates.append((crypto.fingerprint_of(cand_raw), KeyExchange(wire_key, eph_priv, their_eph_raw, dh_ee + dh_es + dh_se)))
 
+        if not candidates:
+            raise PeerMismatch("Cannot establish authenticated wire key: no valid peer PubKey available")
         return candidates
 
     def _read_packet_multi_key(self, sock, candidates: list[tuple[str, KeyExchange]], timeout=HANDSHAKE_TIMEOUT):
@@ -802,15 +828,20 @@ class NetworkManager:
 
     def _presence_loop(self):
         """Loop to regularly send presence packets to all peers"""
-        time.sleep(1) # wait for listener at first broadcast
+        if self._stop.wait(1):  # wait for listener at first broadcast
+            return
 
         try:    # send inital presence to all contacts
-            self.broadcast_presence("online")
+            if not (self._stop.is_set() or self._closing.is_set()):
+                self.broadcast_presence("online")
         except Exception:
             logger.exception("Initial broadcast_presence failed")
 
         while not self._stop.is_set():  # if network is still up
-            time.sleep(PRESENCE_INTERVAL)   # wait some time before another presence
+            if self._stop.wait(PRESENCE_INTERVAL):   # wait some time before another presence
+                break
+            if self._stop.is_set() or self._closing.is_set():
+                break
             try:    # send periodical preence to all contacts
                 self.broadcast_presence("online")
             except Exception:
@@ -878,8 +909,13 @@ class NetworkManager:
             # Get old session
             old = self.sessions.get(fp)
             old_is_alive = old is not None and old is not new_session and old.alive
+            # Onion was disabled while the handshake was in flight: never install an onion session
+            if cv.is_onion_contact_id(fp) and self._onion_socks is None:
+                to_close = new_session
+                new_was_discarded = True
+                logger.warning(f"Onion disabled, discarding new session for {fp[:16]}...")
             # If the contact was revoked while the handshake was running: never install (pairs with drop_contact())
-            if self.storage.get_contact(fp) is None:
+            elif self.storage.get_contact(fp) is None:
                 to_close = new_session
                 new_was_discarded = True
                 logger.warning(f"Contact {fp[:16]}... no longer in contacts (revoked?), discarding new session")
@@ -997,7 +1033,7 @@ class NetworkManager:
         try:
             try:    # try getting inbound handshake
                 their_fp, _their_name, ratchet, _their_listen_port, wire_key = self._do_handshake_inbound(sock, addr, onion=onion)
-            except (proto.InvalidPacket, OSError) as e:
+            except (proto.InvalidPacket, PeerMismatch, OSError) as e:
                 self._safe_callback(self.on_statusbar_message, "?", f"Failed handshake from {origin}: {e}")
                 return None
             except Exception as e:
@@ -1189,13 +1225,15 @@ class NetworkManager:
     def _flush_outbox_for(self, contact_id: str):
         """Flush outbox with an acquired lock"""
         lock = self._get_flush_lock(contact_id)
-        acquired = lock.acquire(timeout=(ONION_CONNECT_TIMEOUT if cv.is_onion_contact_id(contact_id) else CONNECT_TIMEOUT) + 10)
+        acquired = lock.acquire(timeout=_connect_budget(cv.is_onion_contact_id(contact_id)))
         if not acquired:
             logger.warning(f"Flush lock timeout for {contact_id[:16]}...: another flush is still running, the outbox is retried automatically")
             self._safe_callback(self.on_statusbar_message, contact_id, "Failed to flush outbox, lock is too busy: messages stay queued and are retried automatically")
             return
         try:
             self._flush_outbox_for_locked(contact_id)
+        except Exception:
+            logger.exception(f"Unexpected error flushing outbox for {contact_id[:16]}...")
         finally:
             lock.release()
 
@@ -1215,7 +1253,14 @@ class NetworkManager:
             self._safe_callback(self.on_statusbar_message, contact[0], f"Failed connection: {e}")
             return
 
-        for msg_id, text in self.storage.pending_for(contact_id):   # for every pending message
+        try:
+            pending = self.storage.pending_for(contact_id)
+        except Exception as e:
+            logger.exception(f"Failed to read pending messages for {contact_id[:16]}...: {e}")
+            self._safe_callback(self.on_statusbar_message, contact_id, "Failed to read outbox, messages stay queued and are retried automatically")
+            return
+
+        for msg_id, text in pending:   # for every pending message
             # Already sent on this live session: leave any retry to the ACK watchdog, which reuses the original
             # key/chain_index. Checking this also closes the race with a fast ACK that clears pending_acks
             # while the outbox row is not deleted yet (without it the message would be re-encrypted).
@@ -1355,6 +1400,7 @@ class NetworkManager:
 
     def stop(self):
         """Stop all network activity"""
+        self._closing.set()
         self._stop.set()
         self.stop_onion()
         if self._listener_sock: # close sock

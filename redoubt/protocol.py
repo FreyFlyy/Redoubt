@@ -43,7 +43,9 @@ def b64(data: bytes) -> str:
 
 
 def unb64(s: str) -> bytes:
-    """Return raw bytes from a base64 string. Malformed input (non-ASCII included) always raises ValueError"""
+    """Return raw bytes from a base64 string. Non-str input raises TypeError; malformed base64 (non-ASCII included) always raises ValueError"""
+    if not isinstance(s, str):
+        raise TypeError("base64 input must be a string")
     try:
         s.encode("ascii")
     except UnicodeEncodeError:
@@ -172,6 +174,7 @@ def validate_packet(packet: dict):
             raise InvalidPacket(f"Invalid base64 or field size in {t}")
         if not _is_hex_fingerprint(packet["fingerprint"]):
             raise InvalidPacket("Invalid Fingerprint (expected 64 hex SHA256 chars)")
+        packet["fingerprint"] = packet["fingerprint"].lower()
         if not isinstance(packet["name"], str) or len(packet["name"]) > 128:
             raise InvalidPacket("Invalid name field")
         if isinstance(packet["listen_port"], bool) or not isinstance(packet["listen_port"], int) or not (0 < packet["listen_port"] < 65536):
@@ -194,6 +197,7 @@ def validate_packet(packet: dict):
             raise InvalidPacket("Invalid id field")
         if not _is_hex_fingerprint(packet["sender"]):
             raise InvalidPacket("Invalid sender field")
+        packet["sender"] = packet["sender"].lower()
         if isinstance(packet["timestamp"], bool) or not isinstance(packet["timestamp"], int) or not (0 <= packet["timestamp"] <= 2**42):
             raise InvalidPacket("Invalid timestamp field")
         if isinstance(packet["chain_index"], bool) or not isinstance(packet["chain_index"], int) or not (0 <= packet["chain_index"] < 2**31):
@@ -209,12 +213,14 @@ def validate_packet(packet: dict):
             raise InvalidPacket("Invalid id field")
         if not _is_hex_fingerprint(packet["sender"]):
             raise InvalidPacket("Invalid sender field")
+        packet["sender"] = packet["sender"].lower()
 
     elif t == "CLOSE":
         if "sender" not in packet:
             raise InvalidPacket("Missing field in CLOSE: sender")
         if not _is_hex_fingerprint(packet["sender"]):
             raise InvalidPacket("Invalid sender field")
+        packet["sender"] = packet["sender"].lower()
 
     elif t in ("PRESENCE", "PRESENCE_ACK"):
         for field in ("sender", "status", "timestamp"):
@@ -222,6 +228,7 @@ def validate_packet(packet: dict):
                 raise InvalidPacket(f"Missing field in {t}: {field}")
         if not _is_hex_fingerprint(packet["sender"]):
             raise InvalidPacket("Invalid sender field")
+        packet["sender"] = packet["sender"].lower()
         if packet["status"] not in ("online", "offline"):
             raise InvalidPacket(f"Presence status not valid: {packet['status']}")
         if isinstance(packet["timestamp"], bool) or not isinstance(packet["timestamp"], int) or not (0 <= packet["timestamp"] <= 2**42):

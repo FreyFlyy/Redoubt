@@ -282,6 +282,44 @@ def test_skipped_key_is_single_use():
         recv(b, p0)
 
 
+def test_commit_skipped_is_single_use_and_bumps_state_generation():
+    a, b = pair()
+    p0, p1 = send(a, "0"), send(a, "1")
+    recv(b, p1)                                   # p0 skipped
+    h0 = p0[0]
+    mk, commit = b.prepare_receive(h0)
+    assert (h0.dh, h0.n) in b._skipped
+    gen = b._gen
+    commit()
+    assert (h0.dh, h0.n) not in b._skipped and b._gen == gen + 1
+    gen_after = b._gen
+    commit()                                      # second call: safe no-op, no state change
+    assert b._gen == gen_after and not b._destroyed
+
+
+def test_commit_skipped_after_destroy_does_not_mutate_state():
+    a, b = pair()
+    p0, p1 = send(a, "0"), send(a, "1")
+    recv(b, p1)
+    mk, commit = b.prepare_receive(p0[0])
+    b.destroy()
+    commit()                                      # must not resurrect or raise
+    assert b._destroyed and not b._skipped and b._rk == bytearray(32)
+
+
+def test_stale_commit_skipped_is_refused_and_keeps_the_key():
+    a, b = pair()
+    p0, p1 = send(a, "0"), send(a, "1")
+    recv(b, p1)
+    h0 = p0[0]
+    mk, commit = b.prepare_receive(h0)
+    b.prepare_send()                              # state advances before commit
+    with pytest.raises(RatchetError):
+        commit()
+    assert (h0.dh, h0.n) in b._skipped            # key not consumed by the refused commit
+    assert recv(b, p0) == "0"
+
+
 def test_replay_of_consumed_message_is_rejected_and_harmless():
     a, b = pair()
     pkt = send(a, "x")

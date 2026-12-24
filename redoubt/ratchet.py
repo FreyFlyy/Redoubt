@@ -150,7 +150,17 @@ class DoubleRatchet:
         key = (h.dh, h.n)
         if key in self._skipped:    # late message of a previous/current chain
             mk = self._skipped[key]
+            gen = self._gen
+            done = []
             def commit_skipped():
+                if done:                # single use: a second call must not touch live state
+                    return
+                done.append(True)
+                if self._destroyed:     # session died meanwhile: never resurrect key state
+                    return
+                if self._gen != gen:    # state moved on since prepare_receive
+                    raise RatchetError("stale commit: ratchet state changed since prepare_receive")
+                self._gen += 1
                 self._skipped.pop(key, None)
             return mk, commit_skipped
 
@@ -221,8 +231,6 @@ class DoubleRatchet:
             _zero(self._ckr); self._ckr = ckr
             self._nr = nr
             self._skipped.update(new_skipped)
-            while len(self._skipped) > MAX_SKIPPED_KEYS:
-                self._skipped.popitem(last=False)   # evict oldest
         return mk, commit
 
     def destroy(self):

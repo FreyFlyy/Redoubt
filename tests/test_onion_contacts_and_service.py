@@ -352,6 +352,46 @@ def test_disable_undoes_everything_and_regenerate_is_blocked_while_on(svc):
     assert s.regenerate_key() != old
 
 
+def test_tor_failure_between_wait_ready_and_ready_is_an_error(svc, monkeypatch):
+    s, net = svc
+    real_wait = FakeTorManager.wait_ready
+
+    def wait_then_fail(self, cancel=None):
+        ok = real_wait(self, cancel)
+        if ok:      # Tor dies right after wait_ready() reports ready
+            self.state, self.error = "failed", "tor died after ready"
+        return ok
+
+    monkeypatch.setattr(FakeTorManager, "wait_ready", wait_then_fail)
+    assert s.enable() is False
+    assert s.state == osvc.ERROR and "tor died after ready" in s.message
+    assert s.state != osvc.READY and s.tor is None and net.calls[-1] == "stop"
+
+
+def test_cancel_during_start_aborts_without_ready(svc, monkeypatch):
+    s, net = svc
+
+    def start_then_cancel(self):
+        self.state = "bootstrapping"
+        s._cancel.set()
+
+    monkeypatch.setattr(FakeTorManager, "start", start_then_cancel)
+    assert s.enable() is False
+    assert s.state == osvc.OFF and s.tor is None
+    assert FakeTorManager.instances and FakeTorManager.instances[0].stopped
+    assert FakeTorManager.instances[0].added is None and net.calls[-1] == "stop"
+
+
+def test_regenerate_key_clears_the_stale_error_state(svc, store):
+    s, _ = svc
+    store.set_secret(osvc.SECRET_NAME, b"short")
+    assert s.enable() is False and s.state == osvc.ERROR and "invalid" in s.message
+    new_address = s.regenerate_key()
+    assert new_address.endswith(".onion") and s.address == new_address
+    assert s.state != osvc.ERROR
+    assert "new" in s.message.lower() and "toggle" not in s.message.lower()
+
+
 def test_status_text_follows_the_state(svc):
     s, _ = svc
     assert s.status_text == "Off"

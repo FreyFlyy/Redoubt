@@ -1,10 +1,10 @@
 ### themes.py
 
-from textual.theme import Theme
-
 """
 Themes module for Redoubt
 """
+
+from textual.theme import Theme
 
 # Rules for creating a new theme:
 # 1. Add a Theme() object following the structure below

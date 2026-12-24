@@ -1,60 +1,86 @@
-# Redoubt v2.3.4
+# Redoubt v2.3.5-rc.1
 
-This stable release rolls up everything introduced in v2.3.4-rc.1, v2.3.4-rc.2 and v2.3.4-rc.3 on top of v2.3.3. There are no new features or database/wire-format changes: the release adds pull-request CI with SonarCloud coverage analysis, hardens dependency installation and base64 input validation, and aligns packaging, scripts and documentation with the actual release process.
+This release candidate is a bugfix and robustness release on top of v2.3.4. It contains no new features and no database or wire-format changes: existing identities, databases, settings and contacts continue to work.
 
 ## Security
 
 No known exploited vulnerability fixes. Hardening:
 
-- `protocol.unb64()` now verifies that decoded base64 re-encodes to the exact input string (after whitespace normalization) and rejects non-canonical encodings, including excess `=` padding. Previously `base64.b64decode(..., validate=True)` accepted some non-canonical forms.
-- `requirements.txt` now lists the complete runtime dependency closure with exact pinned versions (`cryptography==51.0.1`, `sqlcipher3==0.7.0`, `textual==8.2.8`, `rich==15.0.0`, `cffi==2.1.1`, `pycparser==3.12`, `linkify-it-py==2.2.3`, `markdown-it-py==4.4.0`, `mdit-py-plugins==0.8.0`, `mdurl==0.1.2`, `platformdirs==4.16.0`, `pygments==2.21.0`, `typing-extensions==4.16.0`), aligned with `packaging/constraints-linux.txt` and `packaging/constraints-windows.txt`. This makes local installs and `pip-audit -r requirements.txt` audit the actual resolved versions instead of `>=` ranges.
-- The release and PR test workflows install the pinned runtime and test dependencies explicitly with `--only-binary :all:` and `--no-deps`, while `PIP_CONSTRAINT` verifies they stay in sync with `packaging/constraints-linux.txt`. Tests run against the checked-out source rather than resolving an unpinned editable install from `pyproject.toml`.
-- Release security scanners are pinned to exact versions: `pip-audit==2.10.1` and `bandit==1.9.4`, installed with `--only-binary :all:`.
-- `packaging/build-appimage.sh` passes `--only-binary :all:` to both `pip` invocations, preventing source-distribution setup scripts from running during AppImage builds.
-- Shell conditionals in the developer/release scripts and `packaging/build-appimage.sh` now use Bash `[[ ... ]]` instead of `[ ... ]`, including combined conditions where applicable.
+- Identity creation now writes `identity.enc` atomically (temp file + `os.replace`) and creates `~/.redoubt` with `0700` permissions instead of `0755`.
+- Network: one corrupt stored public key no longer aborts the whole shared-IP inbound handshake candidate loop; `PeerMismatch` from unknown IPs is now handled through the clean handshake-failure path instead of being logged as an unexpected error with a traceback.
+- The Windows installer now verifies the downloaded ZIP against the release `SHA256SUMS` before extraction, downloads auxiliary assets (icon, fonts) from the release tag instead of the moving `main` branch, stages the new files next to the installation and swaps them into place so a mid-install failure does not leave a broken installation, and resolves the latest release through the `/releases/latest` redirect instead of the unauthenticated GitHub API.
+- The release workflow's Windows ZIP hygiene checks materialize the archive listing once instead of piping `unzip -Z1` into `grep -q`, removing the risk of SIGPIPE-induced false passes or failures under `set -euo pipefail`.
+- `pyproject.toml` raises the `textual` floor from `>=0.60.0` to `>=8.2.8`, matching the APIs actually imported at module import time (`textual.theme.Theme`, etc.).
 
 ## Improvements
 
-### CI and SonarCloud coverage
+### Vault migration
 
-- Added `.github/workflows/pr_tests.yml`, which runs the full test suite with coverage on pull requests targeting `main`, on pushes to `main` associated with a merged pull request, and on manual `workflow_dispatch`. Direct pushes to `main` not associated with a merged PR are skipped; closed-without-merge PRs are skipped.
-- The PR Tests workflow uses read-only repository permissions, cancels superseded runs per pull request, pins GitHub Actions by commit SHA, sets up Python 3.12.16, installs SQLCipher/OpenSSL/Tor system packages, enforces `--cov-fail-under=75` and writes no repository credentials back to the checkout.
-- Added `sonar-project.properties` for project `FreyFlyy_Redoubt` (organization `freyflyy`), configuring `redoubt` as source, `tests` as test sources, Python 3.12 and `coverage.xml` as the Cobertura coverage report path.
-- `.github/workflows/build-release.yml` generates `coverage.xml` explicitly (`--cov-report=xml:coverage.xml`) and runs the pinned `SonarSource/sonarqube-scan-action` (`v9.0.0`) after a green test suite, with `-Dsonar.branch.name=main` so release tags update the main-branch SonarCloud analysis and coverage.
-- Both test workflows import the Cobertura report into SonarCloud only after tests pass; fork PRs skip the scan because repository secrets are unavailable.
-- `pyproject.toml` adds `[tool.coverage.run] relative_files = true` so the Cobertura report uses repository-relative paths resolvable by the SonarScanner.
+- Migration recovery: two crash-partial states (identity migrated to the current cost, database still on the legacy-derived key) no longer lock the user out with `WrongPassphraseError`; a legacy-key fallback was added.
+- Migration recovery: a crash between the database rename steps no longer silently starts with a fresh empty database: pre-migration backup/`.migrating` artifacts are detected at startup and recovery/completion runs, and database-open probes no longer create missing database files.
+- SQLCipher connections are now reliably closed when a migration fails, avoiding leaked connections on the failure path (especially on Windows).
 
-### Packaging and release tooling
+### Network and storage
 
-- AppImage builds now install `pip` and project dependencies in binary-only mode, using the existing exact constraints for resolved versions.
-- `developers/p2_appimage.sh`, `p6_verify_tag.sh`, `promote_rc_to_stable.sh`, `release_checks.sh`, `verify_versions.sh` and `packaging/build-appimage.sh` consistently use Bash `[[ ... ]]` conditions.
-- Documentation pins the `appimagetool` `1.9.1` release and checksum used by the release workflow.
+- Per-contact connect-lock and flush-lock wait budgets now match the true worst-case handshake duration (connect + wire-key exchange + two handshake reads + margin), avoiding spurious "Timed out connecting"/flush-lock skips for concurrent operations.
+- Network shutdown: `stop()` now closes the presence loop and in-flight onion handshakes deterministically, so no post-stop dials or onion sessions are installed after `stop_onion`.
+- Storage: a corrupt outbox row no longer wedges all pending messages for a contact (per-row decrypt error handling), and contacts whose stored JSON is missing fields render the existing decrypt-error placeholder instead of raising.
+- Ratchet: removed an unreachable skipped-key eviction loop and tightened the `commit_skipped` stale/destroyed-state contract.
+- Protocol/storage cleanups: `unb64()` now raises `TypeError` on non-string input as documented; fingerprint hex validation normalizes case so uppercase fingerprints match; `Storage`'s `db_path` default no longer freezes the import-time database path.
 
-### Documentation
+### Tor/onion and UI
 
-- `README.md` adds SonarCloud **Quality gate status**, **Reliability Rating** and **Coverage** badges, documents the pinned `appimagetool` `1.9.1` release/checksum and binary-only build behavior, and clarifies packet padding (4096-byte padded packet, 4124-byte wire frame), contact revocation, installer checksum verification and Windows archive layout (`redoubt\Redoubt.exe`).
-- `ARCHITECTURE.md` adds a **CI/CD workflows** section documenting `PR Tests` and `Build and publish release assets` (triggers, job graphs, steps, permissions, artifacts and concurrency) plus SonarCloud project configuration, authentication, coverage import and badges.
-- `CONTRIBUTING.md` and `RELEASE_WORKFLOW.md` document the pinned CI test tools (`pytest==9.2.0`, `pytest-cov==7.1.0`, `coverage==7.18.0`) and the local coverage command (`--cov=redoubt --cov-report=term-missing --cov-fail-under=75`).
-- `RELEASE_STRUCTURE.md`, `RELEASE_WORKFLOW.md` and `developers/DOCUMENTATION.md` correct document filename references (`RELEASE_STRUCTURE.md`, `RELEASE_WORKFLOW.md`), include `*.pyo` in hygiene checks and clarify that P2 validates the AppImage filename pattern rather than the version string.
+- UI: the Tor off→on toggle race is reconciled — when a pending disable completes and the saved `use_tor_onion` setting is on while Tor is not ready, the onion service is restarted.
+- `OnionService.enable()` cancellation and Tor-failure window fixed: cancellation is cleared inside the operation lock, cancellation during startup aborts cleanly, and a Tor failure between `wait_ready()` and the READY transition is reported as an error instead of leaving the service READY over a dead Tor.
+- UI: regenerating the onion key clears the stale stored-key error state, so the settings dialog no longer suggests toggling the switch off and on to retry.
+- UI: the theme choice is persisted immediately on toggle instead of only on confirmed quit, and the byte counter warning color is refreshed for the current input.
+- UI: `render_history` no longer crashes with `KeyError` when the selected contact disappears; stale selection and the chat log are cleared on contact reload.
+- UI: Escape now cancels the clear-screen, quit and revoke confirmation dialogs like every other modal.
 
-### Testing
+### Shutdown, launcher and Tor manager
 
-- `tests/test_protocol.py`: rewrote the message-ID uniqueness assertion to use two distinct variables and verify the 64-character bound, preserving semantics while removing the SonarCloud duplicate-expression finding.
-- Full test suite: **788 passed** at v2.3.4-rc.1; no new test dependencies were introduced.
+- Application shutdown cleanup is exception-isolated: each step is guarded and the database close and identity wipe always run even if an earlier cleanup step raises.
+- Launcher: the application exit code is now propagated (`sys.exit(main())`), and the Windows console encoding (including stdin) is configured before importing the application.
+- `tor_manager`: an unexpected control-connection close now terminates the Tor process, the final post-kill wait handles `TimeoutExpired` instead of letting it escape, and a failed control send closes the connection/socket before raising `TorError`.
+
+### Packaging, build and documentation
+
+- The Windows build script's cache cleanup now removes files before their containing directories (and tolerates already-removed paths), keeping the remaining-content verification intact.
+- Documentation: corrected the wire-frame size description (4-byte length prefix + 4124-byte `MAX_FRAME_SIZE` = 4128-byte wire frame) and the contact-revocation UI path (`Menu` → `Contact list`).
+- `themes.py`: moved the module docstring above the `textual.theme` import so the module documentation is preserved.
+
+## Testing
+
+- Added regression tests covering the Tor toggle reconciliation, `OnionService` cancellation/failure windows, onion key regeneration state cleanup, immediate theme persistence, stale-contact history rendering, Escape cancellation on confirmation modals, shutdown cleanup isolation, launcher source ordering/exit code, Tor manager control-close/termination/send failure paths, and the updated core fixes.
+- Full test suite: **836 passed** (788 baseline tests, 43 new regression tests from this release and 5 from the merged high-delay/onion-fix work). No new test dependencies were introduced.
 
 ## Bug Fixes
 
-- Fixed `protocol.unb64()` accepting non-canonical base64 encodings (including excess padding); such inputs are now rejected with `ValueError`.
-- Fixed documentation filename references in `RELEASE_STRUCTURE.md`, `RELEASE_WORKFLOW.md` and `developers/DOCUMENTATION.md`.
-- Fixed AppImage hygiene checks to include `*.pyo` in both documentation and `developers/p2_appimage.sh`.
-- No other application runtime behaviour changes.
+- Fixed vaults being permanently locked out when the identity was already migrated but the database remained on the legacy-derived key.
+- Fixed a crash between database rename steps silently starting with a fresh empty database instead of recovering from pre-migration artifacts.
+- Fixed leaked SQLCipher connections when a migration fails.
+- Fixed identity file creation not being atomic and `~/.redoubt` permissions being too permissive.
+- Fixed a single corrupt stored public key aborting the shared-IP inbound handshake candidate loop, and `PeerMismatch` from unknown IPs being logged as an unexpected error.
+- Fixed spurious connect/flush-lock timeouts under concurrent operations and non-deterministic network shutdown.
+- Fixed a corrupt outbox row wedging pending messages and contacts with incomplete JSON raising instead of showing the decrypt-error placeholder.
+- Fixed `OnionService` reporting READY over a dead Tor, losing cancellation during startup, and leaving a stale error after key regeneration.
+- Fixed the Tor off→on toggle race leaving Tor off despite `use_tor_onion=true`.
+- Fixed UI theme changes not being saved without a confirmed quit and stale theme colors in the byte counter.
+- Fixed `render_history` raising `KeyError` when the selected contact disappeared and stale selection surviving contact reload.
+- Fixed Escape not cancelling the clear-history, quit and revoke confirmation dialogs.
+- Fixed shutdown cleanup skipping database close and identity wipe if an earlier step raised.
+- Fixed the launcher discarding the application exit code and configuring Windows encoding too late.
+- Fixed `tor_manager` leaving the Tor process alive on an unexpected control close, letting a final wait timeout escape, and leaking the control socket on a failed send.
+- Fixed the Windows installer trusting a moving branch for assets and installing non-atomically without checksum verification.
+- Fixed the release workflow ZIP hygiene check risking SIGPIPE-induced false results under `pipefail`.
+- Fixed the Windows build script cache cleanup failing on the caches it removes.
+- Fixed the declared `textual` dependency floor being incompatible with imported APIs.
+- Fixed documentation describing the wire-frame size and contact-revocation UI path incorrectly.
 
 ## Compatibility
 
-**Full backward compatibility with 2.3.3, with stricter base64 validation:**
+**Full backward compatibility with 2.3.4:**
 
-- No application feature behaviour change, no database schema change and no wire format change. Existing identities, databases, settings and contacts continue to work.
-- `protocol.unb64()` is stricter: non-canonical base64 strings (for example with redundant padding) are now rejected. Base64 values produced by Redoubt peers are canonical and unaffected.
-- Runtime dependency versions are unchanged; `requirements.txt` now records the exact versions already selected by the packaging constraints instead of `>=` ranges.
-- CI and release tooling changes only affect build/validation workflows, not the installed application runtime.
-- Release artifact names follow the stable version: `Redoubt-2.3.4-x86_64.AppImage` (x86_64, glibc baseline 2.35) and `Redoubt-2.3.4-windows-x86_64.zip` (`redoubt/Redoubt.exe` + `redoubt/_internal/...`), with `SHA256SUMS`.
+- No new features, no database schema change and no wire-format change. Existing identities, databases, settings and contacts continue to work.
+- Runtime dependency versions are unchanged; only the declared `textual` floor is raised to the version already pinned by the packaging constraints.
+- Release artifact names follow the release candidate version: `Redoubt-2.3.5-rc.1-x86_64.AppImage` (x86_64, glibc baseline 2.35) and `Redoubt-2.3.5-rc.1-windows-x86_64.zip` (`redoubt/Redoubt.exe` + `redoubt/_internal/...`), with `SHA256SUMS`.

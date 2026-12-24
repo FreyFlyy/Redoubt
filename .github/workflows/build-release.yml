@@ -427,12 +427,17 @@ jobs:
           fi
 
           # Static inspection of the Windows ZIP (P4) from Linux as well.
-          if unzip -Z1 "$ZIP" | grep -Eq '__pycache__|\.pyc$|\.pyo$|\.pytest_cache'; then
+          # Materialize the listing once: `unzip -Z1 | grep -q` can make grep exit
+          # early, SIGPIPE unzip and bypass/fail the checks under `set -o pipefail`.
+          LIST="$(mktemp)"
+          trap 'rm -f "$LIST"' EXIT
+          unzip -Z1 "$ZIP" > "$LIST"
+          if grep -Eq '__pycache__|\.pyc$|\.pyo$|\.pytest_cache' "$LIST"; then
             echo "::error::Prohibited content found in $ZIP"
             exit 1
           fi
-          unzip -Z1 "$ZIP" | grep -Fxq 'redoubt/Redoubt.exe'
-          unzip -Z1 "$ZIP" | grep -Eq '^redoubt/_internal/'
+          grep -Fxq 'redoubt/Redoubt.exe' "$LIST"
+          grep -Eq '^redoubt/_internal/' "$LIST"
           TMP_EXE="$(mktemp)"
           unzip -p "$ZIP" redoubt/Redoubt.exe > "$TMP_EXE"
           file "$TMP_EXE" | grep -Eq 'PE32\+.*x86-64'

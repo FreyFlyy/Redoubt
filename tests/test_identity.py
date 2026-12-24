@@ -35,6 +35,26 @@ def test_identity_file_permissions():
     identity.create_identity("passphrase-123")
     mode = stat.S_IMODE(os.stat(identity.IDENTITY_FILE).st_mode)
     assert mode == 0o600
+    dir_mode = stat.S_IMODE(os.stat(identity.IDENTITY_DIR).st_mode)
+    assert dir_mode == 0o700
+
+
+def test_create_identity_atomic_replace_failure_leaves_no_corruption_and_can_retry(monkeypatch):
+    real_replace = identity.os.replace
+
+    def fail_replace(src, dst):
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(identity.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="simulated replace failure"):
+        identity.create_identity("passphrase-123")
+    assert not identity.identity_exists()
+    assert not os.path.exists(identity.IDENTITY_FILE + ".tmp")
+
+    monkeypatch.setattr(identity.os, "replace", real_replace)
+    created = identity.create_identity("passphrase-123")
+    loaded = identity.load_identity("passphrase-123")
+    assert loaded.fingerprint == created.fingerprint
 
 
 def test_private_key_not_stored_in_clear():
@@ -148,9 +168,9 @@ def test_migration_from_old_format(tmp_path, vault_key, fast_kdf, monkeypatch):
     loaded_ident = identity.load_identity(passphrase)
     assert loaded_ident.fingerprint == fp
 
-    # Verify database was migrated and data is accessible
-    # Pass db_path explicitly because Storage.__init__ default is evaluated at definition time
-    store = storage.Storage(loaded_ident.vault_key, db_path=str(old_db_file))
+    # Verify database was migrated and data is accessible.
+    # Storage's default db_path follows storage.DB_FILE at call time (patched above).
+    store = storage.Storage(loaded_ident.vault_key)
     contact = store.get_contact(fp)
     assert contact is not None
     assert contact[1] == "Old Contact"
@@ -169,7 +189,7 @@ def test_migration_from_old_format(tmp_path, vault_key, fast_kdf, monkeypatch):
     # Verify subsequent load works without re-migration (fast path)
     loaded_ident2 = identity.load_identity(passphrase)
     assert loaded_ident2.fingerprint == loaded_ident.fingerprint
-    store2 = storage.Storage(loaded_ident2.vault_key, db_path=str(old_db_file))
+    store2 = storage.Storage(loaded_ident2.vault_key)
     assert store2.get_contact(fp)[1] == "Old Contact"
     assert store2.get_contact(fp2)[1] == "New Contact"
 

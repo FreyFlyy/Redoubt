@@ -66,12 +66,16 @@ if (-not (Test-Path $Internal -PathType Container)) {
 }
 
 # Hygiene: remove generated caches before packaging and refuse if anything remains.
+# Files first, then directories: removing a .pyc after its __pycache__ directory
+# is already gone would throw under $ErrorActionPreference = "Stop".
 $Prohibited = Get-ChildItem -Path $DistDir -Recurse -Force | Where-Object {
     $_.Name -in @("__pycache__", ".pytest_cache") -or
     ((-not $_.PSIsContainer) -and $_.Extension -in @(".pyc", ".pyo"))
-}
+} | Sort-Object { $_.PSIsContainer }
 foreach ($Item in $Prohibited) {
-    Remove-Item $Item -Recurse -Force
+    if (Test-Path -LiteralPath $Item.FullName) {
+        Remove-Item -LiteralPath $Item.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 $Remaining = Get-ChildItem -Path $DistDir -Recurse -Force | Where-Object {
     $_.Name -in @("__pycache__", ".pytest_cache") -or
