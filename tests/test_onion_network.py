@@ -223,6 +223,17 @@ def test_presence_skips_onion_contacts_while_tor_is_off_and_throttles_retries(du
     assert tor.requests == []
 
 
+def test_onion_retry_bookkeeping_is_noop_with_live_session(duo):
+    alice, bob, _ = duo
+    cid = cid_on(bob)
+    dial(alice, bob)
+    net = alice.net
+    net._onion_last_attempt.pop(cid, None)
+    assert net._onion_due(cid) is True
+    net._mark_onion_attempt(cid)
+    assert cid not in net._onion_last_attempt
+
+
 def test_presence_roundtrip_over_onion_marks_both_online(duo):
     alice, bob, _ = duo
     alice.net.broadcast_presence("online")

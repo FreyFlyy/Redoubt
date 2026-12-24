@@ -219,6 +219,15 @@ class FakeNet:
         self.calls.append("stop")
 
 
+class BroadcastingNet(FakeNet):
+    def __init__(self):
+        super().__init__()
+        self.broadcasts = []
+
+    def broadcast_presence(self, status):
+        self.broadcasts.append(status)
+
+
 class FakeTorManager:
     instances = []
     mismatch = False
@@ -274,6 +283,15 @@ def test_enable_runs_the_whole_sequence_and_publishes_the_stored_address(svc, st
     assert FakeTorManager.instances[0].added == (network.DEFAULT_PORT, "127.0.0.1", 4242)
     assert osvc.stored_address(store) == s.address
     assert s.enable() is True and len(FakeTorManager.instances) == 1                 # already on: nothing restarts
+
+
+def test_enable_dials_contacts_immediately_when_tor_is_ready(svc):
+    s, _ = svc
+    net = BroadcastingNet()
+    s.network = net
+    assert s.enable() is True
+    assert net.broadcasts == ["online"]
+    assert net.calls == ["listen", ("dial", ("127.0.0.1", 9999))]
 
 
 def test_the_address_is_stable_across_restarts_of_the_switch(svc):

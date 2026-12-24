@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import os
 import socket
+import subprocess
 import threading
 import time
 
@@ -287,6 +288,75 @@ def test_stop_is_idempotent(tmp_path):
     m = tm.TorManager(tor_dir=str(tmp_path))
     m.stop(); m.stop()
     assert m.state == "stopped"
+
+
+class _FakeTermControl:
+    def __init__(self, fail=False):
+        self.fail = fail
+        self.commands = []
+        self.closed = threading.Event()
+        self.closed_called = False
+
+    def request(self, command, timeout=2.0):
+        self.commands.append(command)
+        if self.fail:
+            raise tm.TorError("control timed out")
+        return tm.Reply(250, ["OK"])
+
+    def close(self):
+        self.closed_called = True
+        self.closed.set()
+
+
+class _FakeProc:
+    def __init__(self, wait_error=None, poll_result=None):
+        self.wait_error = wait_error
+        self.poll_result = poll_result
+        self.waits = []
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        if timeout == tm.SHUTDOWN_GRACE and self.wait_error is not None:
+            err = self.wait_error
+            self.wait_error = None      # only the graceful wait fails; the final wait succeeds
+            raise err
+        return 0
+
+    def poll(self):
+        return self.poll_result
+
+    def terminate(self):
+        pass
+
+    def kill(self):
+        pass
+
+
+def test_stop_gracefully_waits_then_forces_halt_when_tor_does_not_exit(tmp_path):
+    m = tm.TorManager(tor_dir=str(tmp_path))
+    control, proc = _FakeTermControl(), _FakeProc(wait_error=subprocess.TimeoutExpired("tor", tm.SHUTDOWN_GRACE))
+    m._control, m._proc, m.state = control, proc, "ready"
+    m.stop()
+    assert control.commands == ["SIGNAL SHUTDOWN", "SIGNAL HALT"]
+    assert proc.waits == [tm.SHUTDOWN_GRACE, tm.STOP_TIMEOUT]
+    assert control.closed_called and m.state == "stopped"
+
+
+def test_graceful_stop_tolerates_control_and_process_errors(tmp_path):
+    m = tm.TorManager(tor_dir=str(tmp_path))
+    control, proc = _FakeTermControl(fail=True), _FakeProc(wait_error=OSError("gone"))
+    m._control, m._proc, m.state = control, proc, "ready"
+    m._terminate(graceful=True)
+    assert control.commands == ["SIGNAL SHUTDOWN", "SIGNAL HALT"]
+    assert control.closed_called and proc.waits == [tm.SHUTDOWN_GRACE, tm.STOP_TIMEOUT]
+
+
+def test_graceful_stop_skips_halt_when_tor_exits_within_grace(tmp_path):
+    m = tm.TorManager(tor_dir=str(tmp_path))
+    control, proc = _FakeTermControl(), _FakeProc(poll_result=0)
+    m._control, m._proc, m.state = control, proc, "ready"
+    m.stop()
+    assert control.commands == ["SIGNAL SHUTDOWN"] and proc.waits == [tm.SHUTDOWN_GRACE, tm.STOP_TIMEOUT]
 
 
 ## ---------------------------------------------------------------- real tor (skipped where it is not installed)
