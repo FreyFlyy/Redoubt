@@ -191,6 +191,9 @@ class OnionService:
 
                 self.network.enable_onion_dialing(self.tor.socks)
                 self._set(READY, expected)
+                broadcast = getattr(self.network, "broadcast_presence", None)
+                if callable(broadcast):
+                    broadcast("online")   # dial onion contacts right away instead of waiting for the next presence tick
                 return True
             except tor_manager.TorNotInstalled:
                 self._teardown()

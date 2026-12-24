@@ -41,6 +41,7 @@ START_TIMEOUT = 30.0            # tor process up, control port written and authe
 BOOTSTRAP_TIMEOUT = 180.0       # Tor can take a while on a cold start / slow network
 CONTROL_TIMEOUT = 15.0
 STOP_TIMEOUT = 5.0
+SHUTDOWN_GRACE = 2.0            # time Tor gets to flush pending stream data/END cells before forced shutdown
 
 _IS_WINDOWS = sys.platform == "win32"
 _TOR_EXE = "tor.exe" if _IS_WINDOWS else "tor"
@@ -678,7 +679,7 @@ class TorManager:
         self._terminate()
         self._fail(message)
 
-    def _terminate(self):
+    def _terminate(self, graceful: bool = False):
         with self._lock:
             self._closing = True
         control, proc = self._control, self._proc
@@ -686,7 +687,19 @@ class TorManager:
         if control is not None:
             if not control.closed.is_set():
                 try:
-                    control.request("SIGNAL HALT", timeout=2.0)     # immediate exit (no 30 s relay-style delay)
+                    # Graceful stop lets Tor flush queued offline presence/CLOSE data and stream END cells; HALT
+                    # immediately discards them, leaving the peer waiting for its idle read timeout.
+                    control.request("SIGNAL SHUTDOWN" if graceful else "SIGNAL HALT", timeout=2.0)
+                except TorError:
+                    pass
+            if graceful and proc is not None:
+                try:
+                    proc.wait(timeout=SHUTDOWN_GRACE)
+                except (subprocess.TimeoutExpired, OSError):
+                    pass
+            if graceful and not control.closed.is_set() and proc is not None and proc.poll() is None:
+                try:
+                    control.request("SIGNAL HALT", timeout=2.0)     # grace expired: immediate exit (no 30 s relay-style delay)
                 except TorError:
                     pass
             control.close()
@@ -710,5 +723,5 @@ class TorManager:
                 return
             self._set(state="stopped")
             self._service_id = None
-        self._terminate()
+        self._terminate(graceful=True)
         self._set(state="stopped", socks=None, published=False, bootstrap_percent=0, bootstrap_tag="")

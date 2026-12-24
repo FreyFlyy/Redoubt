@@ -36,7 +36,7 @@ HANDSHAKE_TIMEOUT = 10  # socket timeout for handshake completion
 # Onion (Tor) timeouts: building a circuit to an onion service and every round trip through 6 relays are much slower than a LAN/clearnet TCP
 ONION_CONNECT_TIMEOUT = 60      # CONNECT through the SOCKS proxy (circuit + introduction + rendezvous)
 ONION_HANDSHAKE_TIMEOUT = 30    # wire key exchange and HELLO/HELLO_ACK over an onion connection
-ONION_RETRY_INTERVAL = 60       # seconds between presence attempts to an onion contact with no live session (do not hammer the HSDirs)
+ONION_RETRY_INTERVAL = 15       # seconds between presence attempts to an onion contact with no live session (same cadence as PRESENCE_INTERVAL)
 ONION_CONN_MAX_PER_WINDOW = 20  # every inbound onion connection comes from Tor on 127.0.0.1: ONE shared bucket, so a higher cap than a single IP
 
 # Connection limiting
@@ -379,7 +379,8 @@ class NetworkManager:
         self._onion_last_attempt.clear()
 
     def _onion_due(self, cid) -> bool:
-        """Should presence try this onion contact now? Never while Tor is off; with no live session, at most every ONION_RETRY_INTERVAL"""
+        """Should presence try this onion contact now? Never while Tor is off; with no live session, at most every ONION_RETRY_INTERVAL.
+        Read-only: the caller records the attempt only when it actually starts one."""
         if self._onion_socks is None:
             return False
         with self.sessions_lock:
@@ -390,8 +391,15 @@ class NetworkManager:
         last = self._onion_last_attempt.get(cid)
         if last is not None and now - last < ONION_RETRY_INTERVAL:
             return False
-        self._onion_last_attempt[cid] = now
         return True
+
+    def _mark_onion_attempt(self, cid):
+        """Record the start of an onion connect attempt (no-op when a live session already makes presence a plain write)"""
+        with self.sessions_lock:
+            live = self.sessions.get(cid)
+        if live is not None and live.alive:
+            return
+        self._onion_last_attempt[cid] = time.monotonic()
 
     def _listen_loop(self, listener=None, onion=False):
         """Loop for socket connection listening (the classic IP listener, or the loopback one behind the onion service)"""
@@ -770,14 +778,17 @@ class NetworkManager:
         workers = []
         for contact in self.storage.list_contacts():
             fp = contact[0]
-            if connect and cv.is_onion_contact_id(fp) and not self._onion_due(fp):
-                continue    # Tor is off, or this onion contact was tried too recently
             with self._presence_inflight_lock:
                 already_inflight = fp in self._presence_inflight
                 if already_inflight and connect:
                     continue    # only "online" dials: never pile up a second attempt
+                onion_dial = connect and cv.is_onion_contact_id(fp)
+                if onion_dial and not self._onion_due(fp):
+                    continue    # Tor is off, or this onion contact was tried too recently
                 if not already_inflight:
                     self._presence_inflight.add(fp)
+            if onion_dial:
+                self._mark_onion_attempt(fp)    # only a real launched dial counts, never a skipped/superseded tick
             # "offline" must still reach live peers even if an "online" broadcast is in flight for them
             t = threading.Thread(target=self._presence_task,
                                  args=(contact, status, connect, not already_inflight), daemon=True)
