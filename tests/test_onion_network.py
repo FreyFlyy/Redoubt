@@ -210,11 +210,15 @@ def test_peer_offline_is_silent_but_other_socks_errors_are_reported(duo):
 def test_presence_skips_onion_contacts_while_tor_is_off_and_throttles_retries(duo, monkeypatch):
     alice, bob, tor = duo
     net = alice.net
-    assert net._onion_due(cid_on(bob)) is True and net._onion_due(cid_on(bob)) is False   # second try inside the interval
+    cid = cid_on(bob)
+    assert net._onion_due(cid) is True
+    assert net._onion_due(cid) is True                                            # read-only: querying does not consume the attempt
+    net._mark_onion_attempt(cid)                                                  # a real launched dial starts the interval
+    assert net._onion_due(cid) is False and net._onion_due(cid) is False
     monkeypatch.setattr(network, "ONION_RETRY_INTERVAL", 0)
-    assert net._onion_due(cid_on(bob)) is True
+    assert net._onion_due(cid) is True
     net.stop_onion()
-    assert net._onion_due(cid_on(bob)) is False
+    assert net._onion_due(cid) is False
     alice.net.broadcast_presence("online")                                          # must not raise nor dial anything
     assert tor.requests == []
 
