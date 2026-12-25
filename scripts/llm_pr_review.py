@@ -128,25 +128,33 @@ def _extract_text(data):
             elif isinstance(part, dict) and isinstance(part.get("text"), str):
                 parts.append(part["text"])
         return "".join(parts).strip()
-    for key in ("reasoning_content", "reasoning"):
-        value = message.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
     return ""
 
 
-def _finish_reason(data):
+def _response_debug(data):
     try:
-        return (data.get("choices") or [{}])[0].get("finish_reason")
+        choice = (data.get("choices") or [{}])[0]
+        message = choice.get("message") or {}
+        content = message.get("content")
+        reasoning = message.get("reasoning") or message.get("reasoning_content")
+        return {
+            "model": data.get("model"),
+            "finish_reason": choice.get("finish_reason"),
+            "usage": data.get("usage"),
+            "message_keys": sorted(message.keys()),
+            "content_len": len(content) if isinstance(content, str) else None,
+            "reasoning_len": len(reasoning) if isinstance(reasoning, str) else None,
+            "content_preview": content[:300] if isinstance(content, str) else None,
+        }
     except (AttributeError, IndexError, TypeError):
-        return None
+        return {"raw_keys": sorted(data.keys()) if isinstance(data, dict) else str(type(data))}
 
 
 def call_llm(diff):
     payload = {
         "model": LLM_MODEL,
         "temperature": 0,
-        "max_tokens": 4096,
+        "max_tokens": 8192,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": diff},
@@ -168,7 +176,7 @@ def call_llm(diff):
         # Alcuni modelli OpenRouter non supportano response_format=json_object.
         if e.code != 400:
             raise
-    finish_reason = _finish_reason(data)
+    finish_reason = (data.get("choices") or [{}])[0].get("finish_reason") if data else None
     content = _extract_text(data) if data is not None else ""
     if not content or finish_reason == "length":
         # OpenRouter/auto:free può restituire content=None o troncare la risposta:
@@ -176,12 +184,10 @@ def call_llm(diff):
         if "response_format" in payload:
             payload.pop("response_format", None)
             data = _post_llm(payload, headers)
-            finish_reason = _finish_reason(data)
+            finish_reason = (data.get("choices") or [{}])[0].get("finish_reason") if data else None
             content = _extract_text(data)
     if not content:
-        raise RuntimeError(
-            f"LLM returned no content (finish_reason={finish_reason}): {json.dumps(data)[:1000]}"
-        )
+        raise RuntimeError(f"LLM returned no content: {_response_debug(data)}")
 
     if content.startswith("```"):
         content = content.split("\n", 1)[1]
@@ -193,10 +199,12 @@ def call_llm(diff):
     except json.JSONDecodeError:
         start, end = content.find("{"), content.rfind("}")
         if start != -1 and end > start:
-            return json.loads(content[start:end + 1])
-        raise RuntimeError(
-            f"LLM returned non-JSON content (finish_reason={finish_reason}): {content[:1000]}"
-        )
+            try:
+                return json.loads(content[start:end + 1])
+            except json.JSONDecodeError:
+                pass
+        raise RuntimeError(f"LLM returned non-JSON content: {_response_debug(data)}")
+
 
 
 def main():
