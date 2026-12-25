@@ -135,16 +135,28 @@ def _extract_text(data):
     return ""
 
 
+def _finish_reason(data):
+    try:
+        return (data.get("choices") or [{}])[0].get("finish_reason")
+    except (AttributeError, IndexError, TypeError):
+        return None
+
+
 def call_llm(diff):
     payload = {
         "model": LLM_MODEL,
         "temperature": 0,
+        "max_tokens": 4096,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": diff},
         ],
         "response_format": {"type": "json_object"},
     }
+    if "openrouter.ai" in LLM_BASE_URL:
+        # OpenRouter auto:free può instradare su modelli reasoning (es. LFM 3 1.7B):
+        # limita il reasoning per lasciare token al JSON finale.
+        payload["reasoning"] = {"effort": "low"}
     headers = {
         "Authorization": f"Bearer {os.environ['LLM_API_KEY']}",
         "Content-Type": "application/json",
@@ -156,15 +168,20 @@ def call_llm(diff):
         # Alcuni modelli OpenRouter non supportano response_format=json_object.
         if e.code != 400:
             raise
+    finish_reason = _finish_reason(data)
     content = _extract_text(data) if data is not None else ""
-    if not content:
-        # OpenRouter/auto:free può restituire content=None (o rifiutare il JSON mode):
+    if not content or finish_reason == "length":
+        # OpenRouter/auto:free può restituire content=None o troncare la risposta:
         # ritenta senza response_format prima di arrendersi.
-        payload.pop("response_format", None)
-        data = _post_llm(payload, headers)
-        content = _extract_text(data)
+        if "response_format" in payload:
+            payload.pop("response_format", None)
+            data = _post_llm(payload, headers)
+            finish_reason = _finish_reason(data)
+            content = _extract_text(data)
     if not content:
-        raise RuntimeError(f"LLM returned no content: {json.dumps(data)[:1000]}")
+        raise RuntimeError(
+            f"LLM returned no content (finish_reason={finish_reason}): {json.dumps(data)[:1000]}"
+        )
 
     if content.startswith("```"):
         content = content.split("\n", 1)[1]
@@ -177,7 +194,9 @@ def call_llm(diff):
         start, end = content.find("{"), content.rfind("}")
         if start != -1 and end > start:
             return json.loads(content[start:end + 1])
-        raise
+        raise RuntimeError(
+            f"LLM returned non-JSON content (finish_reason={finish_reason}): {content[:1000]}"
+        )
 
 
 def main():
