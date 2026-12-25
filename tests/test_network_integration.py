@@ -1046,6 +1046,59 @@ def test_ack_watchdog_survives_an_exception_and_keeps_retransmitting(peers, fast
     assert wait_for(lambda: not a.storage.has_pending(b.fp))
 
 
+def test_watchdog_does_not_remove_a_newer_pending_entry_for_the_same_message():
+    """A stale watchdog snapshot for session A must not pop the entry re-registered by session B for the same message."""
+    net = network.NetworkManager(identity=None, storage=None, on_statusbar_message=lambda *a: None)
+    mid = proto.new_message_id()
+    contact_id = "b" * 64
+
+    class NewSession:
+        alive = True
+
+        def current_rto(self):
+            return 5.0
+
+        def send(self, packet):
+            pass
+
+    new_entry = {
+        "contact_id": contact_id,
+        "packet": {},
+        "sent_at": 1.0,
+        "session": NewSession(),
+        "retries": 0,
+    }
+
+    class OldSession:
+        def current_rto(self):
+            return 0.0
+
+        @property
+        def alive(self):
+            # Simulate a concurrent flush installing a new pending entry for the
+            # same message ID after the watchdog took its snapshot.
+            net.pending_acks[mid] = new_entry
+            return False
+
+        def send(self, packet):
+            pass
+
+    with net.pending_acks_lock:
+        net.pending_acks[mid] = {
+            "contact_id": contact_id,
+            "packet": {},
+            "sent_at": 0.0,
+            "session": OldSession(),
+            "retries": 0,
+        }
+
+    net._ack_watchdog_tick()
+
+    assert net.pending_acks.get(mid) is new_entry, (
+        "the watchdog removed a newer pending_acks entry for the same message"
+    )
+
+
 def test_outbox_is_retried_periodically_on_a_live_session(peers, fast_retransmit, monkeypatch):
     """A message left in the outbox without any flush (lock timeout / enqueue race) is delivered by the safety net."""
     monkeypatch.setattr(network, "OUTBOX_RETRY_INTERVAL", 0.3)
