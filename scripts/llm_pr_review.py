@@ -8,10 +8,7 @@ import urllib.request
 
 GITHUB_API = "https://api.github.com"
 LLM_BASE_URL = (os.getenv("LLM_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
-LLM_MODEL = os.getenv("LLM_MODEL") or "deepseek/deepseek-v4.1-flash-1214"
-if "openrouter.ai" in LLM_BASE_URL and LLM_MODEL.startswith("opencode/"):
-    # "opencode/<provider>/<model>" is OpenCode's naming; OpenRouter uses "<provider>/<model>".
-    LLM_MODEL = LLM_MODEL[len("opencode/"):]
+LLM_MODEL = os.getenv("LLM_MODEL") or "openrouter/deepseek/deepseek-v4.1-flash-1214"
 MAX_DIFF_CHARS = int(os.getenv("MAX_DIFF_CHARS") or "200000")
 
 SYSTEM_PROMPT = """You are a strict code reviewer.
