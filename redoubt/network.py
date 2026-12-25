@@ -1330,10 +1330,15 @@ class NetworkManager:
 
     ## ACK watchdog
 
-    def _requeue_unacked(self, msg_id: str, contact_id: str):
+    def _requeue_unacked(self, msg_id: str, contact_id: str, expected_entry: dict = None):
         """To use when the session dies while waiting for an ACK: remove the dead pending_acks entry; the message
-        remains in the outbox and will be retried on a new session"""
+        remains in the outbox and will be retried on a new session.
+
+        When expected_entry is given, only remove it if it is still the current pending entry: a newer
+        session may already have re-registered the same message id."""
         with self.pending_acks_lock:
+            if expected_entry is not None and self.pending_acks.get(msg_id) is not expected_entry:
+                return
             self.pending_acks.pop(msg_id, None)
         self._safe_callback(self.on_statusbar_message, contact_id, "connection lost waiting for message ack: message remains in outbox, will be retried on reconnect")
 
@@ -1342,30 +1347,36 @@ class NetworkManager:
         now = time.time()
         with self.pending_acks_lock:    # define "due" packets as ones without acks sent more than this session's backed-off RTO ago
             due = [
-                (mid, dict(entry)) for mid, entry in self.pending_acks.items()
+                (mid, entry) for mid, entry in self.pending_acks.items()
                 if now - entry["sent_at"] >= entry["session"].current_rto() * (2 ** min(entry["retries"], RTO_BACKOFF_CAP))
             ]
 
         for mid, entry in due:  # for every message to send again
             try:    # one bad entry must not starve the others
                 session = entry["session"]
+                with self.pending_acks_lock:
+                    if self.pending_acks.get(mid) is not entry:    # replaced by a newer session after the snapshot
+                        continue
                 if not session.alive:   # session dies
-                    self._requeue_unacked(mid, entry["contact_id"])
+                    self._requeue_unacked(mid, entry["contact_id"], expected_entry=entry)
                     continue
-                with self.pending_acks_lock:    # cleared/dropped after the snapshot: never retransmit it
-                    if self.pending_acks.get(mid) is None:
+                with self.pending_acks_lock:    # cleared/dropped/replaced after the snapshot: never retransmit it
+                    if self.pending_acks.get(mid) is not entry:
                         continue
                 try:    # send SAME EXACT packet (same nonce, same key, same chain_index...) to avoid wasting ratchet steps and possibly misaligning the chains
                     session.send(entry["packet"])
+                    updated = False
                     with self.pending_acks_lock:
-                        if mid in self.pending_acks:    # edit last sent timestamp and retries
-                            self.pending_acks[mid]["sent_at"] = time.time()
-                            self.pending_acks[mid]["retries"] += 1
-                    self._safe_callback(self.on_statusbar_message, entry["contact_id"], f"message not confirmed (rto={session.current_rto():.2f}s), re-sent (try {entry['retries'] + 1})")
+                        if self.pending_acks.get(mid) is entry:    # edit last sent timestamp and retries only if still current
+                            entry["sent_at"] = time.time()
+                            entry["retries"] += 1
+                            updated = True
+                    if updated:
+                        self._safe_callback(self.on_statusbar_message, entry["contact_id"], f"message not confirmed (rto={session.current_rto():.2f}s), re-sent (try {entry['retries']})")
                 except OSError as e:
                     logger.warning(f"OS Error: retry for message {mid} failed: {e}")
                     session.alive = False
-                    self._requeue_unacked(mid, entry["contact_id"])
+                    self._requeue_unacked(mid, entry["contact_id"], expected_entry=entry)
             except Exception:
                 logger.exception(f"ACK watchdog: unexpected error retrying message {mid}, will try again")
 
