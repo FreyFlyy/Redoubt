@@ -482,18 +482,32 @@ class SettingsScreen(ModalScreen):
             new_btn.disabled = True
             return
 
+        own = onion.address
+        key_status = getattr(onion, "stored_key_status", None)
+        if key_status is None:
+            key_status = onion_service_mod.KEY_INVALID if (own is None and onion.state == onion_service_mod.ERROR) else (
+                onion_service_mod.KEY_VALID if own else onion_service_mod.KEY_MISSING
+            )
+        key_invalid = key_status == onion_service_mod.KEY_INVALID
+
         text = onion.status_text
         if onion.state == onion_service_mod.ERROR:
-            text = f"[b]{escape(text)}[/]\nToggle the switch off and on to retry."
+            text = f"[b]{escape(text)}[/]"
+            if not key_invalid:
+                text += "\nToggle the switch off and on to retry."
         elif onion.state == onion_service_mod.READY:
             text = f"[b]{escape(text)}[/]"
         else:
             text = escape(text)
         status.update(f"Tor status: {text}")
 
-        own = onion.address
-        address.update(f"Your onion address:\n[b]{own}[/]" if own else "[dim]Your onion address will be created when you first turn Tor on.[/]")
-        new_btn.disabled = own is None or onion.state in (onion_service_mod.READY, *onion_service_mod.BUSY_STATES)
+        if key_invalid:
+            address.update("[dim]The stored onion key is invalid. Generate a new onion address.[/]")
+        elif own:
+            address.update(f"Your onion address:\n[b]{own}[/]")
+        else:
+            address.update("[dim]Your onion address will be created when you first turn Tor on.[/]")
+        new_btn.disabled = (own is None and not key_invalid) or onion.state in (onion_service_mod.READY, *onion_service_mod.BUSY_STATES)
 
     def on_switch_changed(self, event: Switch.Changed) -> None:
         """Save the new value right away (merging, so other settings are kept)"""

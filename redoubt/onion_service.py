@@ -37,6 +37,10 @@ READY = "ready"
 ERROR = "error"
 BUSY_STATES = (CHECKING, STARTING, BOOTSTRAPPING)
 
+KEY_MISSING = "missing"
+KEY_VALID = "valid"
+KEY_INVALID = "invalid"
+
 
 ## Helpers
 
@@ -49,6 +53,16 @@ def stored_address(storage):
         return onion_mod.address_from_seed(seed)
     except ValueError:
         return None
+
+
+def stored_key_status(storage):
+    """Return 'missing', 'valid' or 'invalid' for the onion seed stored in the vault."""
+    seed = storage.get_secret(SECRET_NAME)
+    if seed is None:
+        return KEY_MISSING
+    if len(seed) != onion_mod.SEED_LEN:
+        return KEY_INVALID
+    return KEY_VALID
 
 
 ## OnionService class
@@ -78,6 +92,11 @@ class OnionService:
     def address(self):
         """Own onion address (from the stored key), or None if no key exists yet"""
         return stored_address(self.storage)
+
+    @property
+    def stored_key_status(self) -> str:
+        """'missing' (no key yet), 'valid' or 'invalid' (stored key unusable)"""
+        return stored_key_status(self.storage)
 
     @property
     def busy(self) -> bool:
