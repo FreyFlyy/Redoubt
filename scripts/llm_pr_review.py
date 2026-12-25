@@ -8,7 +8,7 @@ import urllib.request
 
 GITHUB_API = "https://api.github.com"
 LLM_BASE_URL = (os.getenv("LLM_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
-LLM_MODEL = os.getenv("LLM_MODEL") or "openrouter/free"
+LLM_MODEL = os.getenv("LLM_MODEL") or "openrouter/auto:free"
 MAX_DIFF_CHARS = int(os.getenv("MAX_DIFF_CHARS") or "200000")
 
 SYSTEM_PROMPT = """You are a strict code reviewer.
@@ -100,6 +100,41 @@ def parse_diff_lines(diff):
     return allowed
 
 
+def _post_llm(payload, headers):
+    req = urllib.request.Request(
+        f"{LLM_BASE_URL}/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers=headers,
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return json.loads(resp.read())
+
+
+def _extract_text(data):
+    """Extract assistant text from an OpenAI-compatible response, tolerating content=None."""
+    try:
+        message = (data.get("choices") or [{}])[0].get("message") or {}
+    except (AttributeError, IndexError, TypeError):
+        return ""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, str):
+                parts.append(part)
+            elif isinstance(part, dict) and isinstance(part.get("text"), str):
+                parts.append(part["text"])
+        return "".join(parts).strip()
+    for key in ("reasoning_content", "reasoning"):
+        value = message.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
 def call_llm(diff):
     payload = {
         "model": LLM_MODEL,
@@ -114,36 +149,35 @@ def call_llm(diff):
         "Authorization": f"Bearer {os.environ['LLM_API_KEY']}",
         "Content-Type": "application/json",
     }
-    req = urllib.request.Request(
-        f"{LLM_BASE_URL}/chat/completions",
-        data=json.dumps(payload).encode("utf-8"),
-        method="POST",
-        headers=headers,
-    )
+    data = None
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            data = json.loads(resp.read())
+        data = _post_llm(payload, headers)
     except urllib.error.HTTPError as e:
-        # Alcuni modelli gratuiti OpenRouter non supportano response_format=json_object.
+        # Alcuni modelli OpenRouter non supportano response_format=json_object.
         if e.code != 400:
             raise
+    content = _extract_text(data) if data is not None else ""
+    if not content:
+        # OpenRouter/auto:free può restituire content=None (o rifiutare il JSON mode):
+        # ritenta senza response_format prima di arrendersi.
         payload.pop("response_format", None)
-        req = urllib.request.Request(
-            f"{LLM_BASE_URL}/chat/completions",
-            data=json.dumps(payload).encode("utf-8"),
-            method="POST",
-            headers=headers,
-        )
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            data = json.loads(resp.read())
+        data = _post_llm(payload, headers)
+        content = _extract_text(data)
+    if not content:
+        raise RuntimeError(f"LLM returned no content: {json.dumps(data)[:1000]}")
 
-    content = data["choices"][0]["message"]["content"].strip()
     if content.startswith("```"):
         content = content.split("\n", 1)[1]
         if content.endswith("```"):
             content = content[:-3]
         content = content.strip()
-    return json.loads(content)
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        start, end = content.find("{"), content.rfind("}")
+        if start != -1 and end > start:
+            return json.loads(content[start:end + 1])
+        raise
 
 
 def main():
