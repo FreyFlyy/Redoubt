@@ -546,6 +546,38 @@ def test_settings_screen_onion_error_state_and_regenerate_failure(env, monkeypat
     run(go())
 
 
+def test_settings_enables_new_onion_address_for_an_invalid_stored_key(env, monkeypatch):
+    ident, store = env
+    store.set_secret(osvc.SECRET_NAME, b"short")
+    onion = osvc.OnionService(store, FakeNet())
+    monkeypatch.setattr(osvc.tor_manager, "find_tor_binary", lambda *a, **k: "/bin/true")
+
+    assert onion.enable() is False
+    assert onion.state == osvc.ERROR
+    assert onion.address is None
+    assert onion.stored_key_status == osvc.KEY_INVALID
+
+    async def go():
+        app = _make_app(ident, store, onion=onion)
+        async with app.run_test(size=(120, 50)) as pilot:
+            app.push_screen(ui.SettingsScreen())
+            await settle(pilot, 4)
+            screen = app.screen
+            btn = screen.query_one("#new_onion", Button)
+            assert not btn.disabled
+            assert "invalid" in str(screen.query_one("#onion_address", Static).render()).lower()
+
+            btn.press()
+            await settle(pilot, 4)
+            assert isinstance(app.screen, ui.ConfirmScreen)
+            app.screen.query_one("#yes", Button).press()
+            await settle(pilot, 10)
+            assert onion.state != osvc.ERROR
+            assert onion.address is not None
+            assert onion.stored_key_status == osvc.KEY_VALID
+    run(go())
+
+
 ## ---------------------------------------------------------------- TorSetupScreen
 
 def test_tor_setup_screen_manual_plan_check_and_cancel(env, monkeypatch):

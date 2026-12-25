@@ -319,6 +319,14 @@ def test_a_corrupt_stored_key_is_an_error_and_is_never_silently_replaced(svc, st
     assert s.enable() is True
 
 
+def test_stored_key_status_distinguishes_missing_invalid_and_valid(store):
+    assert osvc.stored_key_status(store) == osvc.KEY_MISSING
+    store.set_secret(osvc.SECRET_NAME, b"short")
+    assert osvc.stored_key_status(store) == osvc.KEY_INVALID
+    store.set_secret(osvc.SECRET_NAME, onion.generate_seed())
+    assert osvc.stored_key_status(store) == osvc.KEY_VALID
+
+
 def test_address_mismatch_from_tor_aborts_and_tears_everything_down(svc):
     s, net = svc
     FakeTorManager.mismatch = True
