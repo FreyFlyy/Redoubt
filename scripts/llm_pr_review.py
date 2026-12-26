@@ -7,8 +7,8 @@ import urllib.error
 import urllib.request
 
 GITHUB_API = "https://api.github.com"
-LLM_BASE_URL = (os.getenv("LLM_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
-LLM_MODEL = os.getenv("LLM_MODEL") or "openrouter/deepseek/deepseek-v4.1-flash-1214"
+LLM_BASE_URL = (os.getenv("LLM_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
+LLM_MODEL = os.getenv("LLM_MODEL") or "deepseek/deepseek-v4.1-flash-1214"
 MAX_DIFF_CHARS = int(os.getenv("MAX_DIFF_CHARS") or "200000")
 
 SYSTEM_PROMPT = """You are a strict code reviewer.
@@ -107,8 +107,13 @@ def _post_llm(payload, headers):
         method="POST",
         headers=headers,
     )
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        return json.loads(resp.read())
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:1000]
+        print(f"LLM HTTP {e.code}: {detail}", file=sys.stderr)
+        raise
 
 
 def _extract_text(data):
@@ -248,7 +253,7 @@ def main():
         comments.append({"path": path, "line": line, "side": side, "body": body})
 
     event_name = result.get("event")
-    if event_name not in ("COMMENT", "REQUEST_CHANGES", "APPROVE"):
+    if event_name not in ("COMMENT", "REQUEST_CHANGES"):
         event_name = "COMMENT"
 
     review = {
