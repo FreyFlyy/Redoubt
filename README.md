@@ -21,6 +21,12 @@
 </p>
 
 <p align="center">
+    <a href="https://github.com/sponsors/FreyFlyy">
+        <img src="https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors" alt="Sponsor">
+    </a>
+</p>
+
+<p align="center">
   <img src="https://img.shields.io/badge/Download-GitHub%20Releases-7B2D8E?style=for-the-badge&logo=github&logoColor=white" alt="Download GitHub Releases">
 </p>
 
@@ -410,6 +416,10 @@ For additional implementation details, see:
 - GitHub: [@FreyFlyy](https://github.com/FreyFlyy)
 - LinkedIn: [Francesco Scolz](https://www.linkedin.com/in/francesco-scolz)
 - Hugging Face: [@FreyFlyy](https://huggingface.co/FreyFlyy)
+
+## Support
+
+If you find this project useful, consider supporting its development. Thank you in advance! [See Here](https://github.com/sponsors/FreyFlyy)
 
 ---
 
