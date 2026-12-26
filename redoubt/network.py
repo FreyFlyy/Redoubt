@@ -1209,8 +1209,7 @@ class NetworkManager:
         """
         if msg_id is None:  # generate new message id if not present
             msg_id = proto.new_message_id()
-        if not self.storage.outbox_has(msg_id):     # UI/send callers may already have persisted it atomically
-            self.storage.enqueue_outgoing_message(msg_id, contact_id, proto.now_ms(), text)
+        self.storage.enqueue_outgoing_message(msg_id, contact_id, proto.now_ms(), text)
         threading.Thread(target=self._flush_outbox_for, args=(contact_id,), daemon=True).start()
         return msg_id
 
