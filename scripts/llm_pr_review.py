@@ -31,6 +31,8 @@ Return ONLY valid JSON with this shape:
 }
 
 Rules:
+    - Be concise: summary at most 3 sentences, each comment at most 2 sentences.
+    - Report only real, actionable problems. No praise, no restating the diff.
 - Only comment on lines present in the provided diff.
 - Do not invent paths or line numbers.
 - Use REQUEST_CHANGES for blocking issues, COMMENT for non-blocking suggestions, APPROVE only if there are no findings.
@@ -53,7 +55,7 @@ def github_request(method, path, token, body=None, accept="application/vnd.githu
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
+        with urllib.request.urlopen(req, timeout=600) as resp:
             return resp.read()
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")
@@ -159,7 +161,7 @@ def call_llm(diff):
     payload = {
         "model": LLM_MODEL,
         "temperature": 0,
-        "max_tokens": 8192,
+        "max_tokens": 65536,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": diff},
@@ -188,6 +190,8 @@ def call_llm(diff):
         # ritenta senza response_format prima di arrendersi.
         if "response_format" in payload:
             payload.pop("response_format", None)
+            if "openrouter.ai" in LLM_BASE_URL:
+                payload["reasoning"] = {"effort": "high"}
             data = _post_llm(payload, headers)
             finish_reason = (data.get("choices") or [{}])[0].get("finish_reason") if data else None
             content = _extract_text(data)
