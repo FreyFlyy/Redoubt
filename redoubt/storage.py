@@ -311,6 +311,13 @@ class Storage:
             cur = self.conn.execute("SELECT 1 FROM messages WHERE id = ? LIMIT 1", (msg_id,))
             return cur.fetchone() is not None
 
+    def get_message_timestamp(self, msg_id):
+        """Return the stored timestamp (ms) of a message, or None if it does not exist"""
+        with self._lock:
+            cur = self.conn.execute("SELECT timestamp FROM messages WHERE id = ? LIMIT 1", (msg_id,))
+            row = cur.fetchone()
+        return row[0] if row else None
+
     def get_history(self, contact_fingerprint, limit=200):
         """Get message history for a specific contact (last N messages, oldest first)"""
         with self._lock:
@@ -337,6 +344,34 @@ class Storage:
 
     ## Outbox
 
+    def enqueue_outgoing_message(self, msg_id, contact_fingerprint, timestamp, plaintext):
+        """Atomically store an outgoing history row and enqueue it in the outbox.
+
+        Both writes share the same message id and timestamp and are committed in
+        a single transaction. INSERT OR IGNORE keeps retries idempotent. If either
+        write fails, the transaction is rolled back so no orphan history row remains.
+        """
+        message_blob = self._encrypt_message(plaintext, None)
+        outbox_blob = crypto.vault_encrypt(self.db_key, plaintext.encode("utf-8"))
+        with self._lock:
+            try:
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO messages "
+                    "(id, contact_fingerprint, direction, timestamp, encrypted_blob, unreceived) "
+                    "VALUES (?, ?, 'out', ?, ?, 0)",
+                    (msg_id, contact_fingerprint, timestamp, message_blob),
+                )
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO outbox "
+                    "(id, contact_fingerprint, message_at_rest, created_at, attempts) "
+                    "VALUES (?, ?, ?, ?, 0)",
+                    (msg_id, contact_fingerprint, outbox_blob, timestamp),
+                )
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise
+
     def enqueue_outbox(self, msg_id, contact_fingerprint, plaintext):
         """Enqueue a message for a contact in the "outbox" table"""
         blob = crypto.vault_encrypt(self.db_key, plaintext.encode("utf-8"))
@@ -344,14 +379,14 @@ class Storage:
             self.conn.execute(
                 "INSERT INTO outbox (id, contact_fingerprint, message_at_rest, created_at, attempts) "
                 "VALUES (?, ?, ?, ?, 0)",
-                (msg_id, contact_fingerprint, blob, int(time.time())),
+                (msg_id, contact_fingerprint, blob, int(time.time() * 1000)),
             )
             self.conn.commit()
 
     def pending_for(self, contact_fingerprint):
         """Get "pending" messages for a specific contact (a row exists in outbox <=> it's pending)"""
         with self._lock:
-            fetched = self.conn.execute(    # created_at has 1-second resolution: rowid keeps the insertion order inside the same second
+            fetched = self.conn.execute(    # created_at has 1-ms resolution: rowid keeps the insertion order inside the same millisecond
                 "SELECT id, message_at_rest FROM outbox "
                 "WHERE contact_fingerprint = ? ORDER BY created_at ASC, rowid ASC",
                 (contact_fingerprint,),

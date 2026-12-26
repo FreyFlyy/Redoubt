@@ -1135,6 +1135,33 @@ def test_message_submission_edge_cases_and_success(env):
     run(go())
 
 
+def test_failed_outgoing_enqueue_leaves_no_history_and_does_not_send(env, monkeypatch):
+    ident, store = env
+    pub, fp = card()
+    store.add_contact(fp, "Bob", "10.0.0.1", 60717, pub)
+    net = FakeNet()
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("disk full")
+    monkeypatch.setattr(store, "enqueue_outgoing_message", fail)
+
+    async def go():
+        app = _make_app(ident, store, net)
+        async with app.run_test(size=(120, 50)) as pilot:
+            await settle(pilot, 5)
+            app.current_contact = fp
+            inp = app.query_one("#msg_input", Input)
+            inp.value = "hello"
+            app.on_input_submitted(SimpleNamespace(value="hello", input=inp))
+            await settle(pilot, 2)
+            assert net.sent == []
+            assert store.get_history(fp) == []
+            assert not store.has_pending(fp)
+            assert inp.value == "hello"
+            assert "cannot send" in str(app.query_one("#statusbar", Static).render()).lower()
+    run(go())
+
+
 ## ---------------------------------------------------------------- sidebar / history / callbacks
 
 def test_sidebar_reload_selection_preview_and_render_history(env, monkeypatch):
