@@ -285,6 +285,7 @@ jobs:
           APPIMAGE="Redoubt-${VERSION}-x86_64.AppImage"
           FIRST="$(sha256sum "$APPIMAGE")"
           export PIP_CONSTRAINT="$PWD/packaging/constraints-linux.txt"
+          rm -rf .build-venv
           ARCH=x86_64 ./packaging/build-appimage.sh
           echo "$FIRST" | sha256sum -c -
 
