@@ -46,6 +46,13 @@ if ($LASTEXITCODE -ne 0) { throw "pip freeze failed" }
 
 Remove-Item build, dist -Recurse -Force -ErrorAction SilentlyContinue
 
+# Reproducible builds: fixed timestamps and hash ordering
+if (-not $env:SOURCE_DATE_EPOCH) {
+    $env:SOURCE_DATE_EPOCH = (& git log -1 --format=%ct)
+    if ($LASTEXITCODE -ne 0) { throw "Could not read the commit timestamp" }
+}
+$env:PYTHONHASHSEED = "0"
+
 & $Py -m PyInstaller --clean --noconfirm `
     --name Redoubt `
     --console `
@@ -90,18 +97,23 @@ $Zip = Join-Path $Root "Redoubt-$Version-windows-x86_64.zip"
 Remove-Item $Zip -Force -ErrorAction SilentlyContinue
 
 $ZipScript = @'
+import os
 import pathlib
 import sys
+import time
 import zipfile
 
 src = pathlib.Path("dist") / "Redoubt"
 out = pathlib.Path(sys.argv[1])
+date_time = time.gmtime(int(os.environ["SOURCE_DATE_EPOCH"]))[:6]
 
 with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     for path in sorted(src.rglob("*")):
         if path.is_file():
             rel = path.relative_to(src).as_posix()
-            zf.write(path, "redoubt/" + rel)
+            info = zipfile.ZipInfo("redoubt/" + rel, date_time)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, path.read_bytes(), compresslevel=9)
 
 with zipfile.ZipFile(out) as zf:
     names = zf.namelist()
