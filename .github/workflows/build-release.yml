@@ -50,7 +50,7 @@ jobs:
           python-version: "3.12.16"
           architecture: x64
 
-      - name: Check annotated tag, commit and versions
+      - name: Check annotated, signed tag, commit and versions
         id: tag
         shell: bash
         run: |
@@ -65,6 +65,15 @@ jobs:
             echo "::error::Tag $TAG is not annotated (object type: ${TYPE:-missing})"
             exit 1
           fi
+
+          ALLOWED_SIGNERS="$(mktemp)"
+          trap 'rm -f "$ALLOWED_SIGNERS"' EXIT
+          printf '%s %s\n' "francesco.scolz@gmail.com" "$(cat docs/release-signing-key.pub)" > "$ALLOWED_SIGNERS"
+          if ! git -c gpg.ssh.allowedSignersFile="$ALLOWED_SIGNERS" verify-tag "$TAG"; then
+            echo "::error::Tag $TAG does not have a valid SSH signature from the release signing key"
+            exit 1
+          fi
+          echo "Verified SSH signature of $TAG"
 
           TAG_COMMIT="$(git rev-parse "refs/tags/$TAG^{commit}")"
           HEAD_COMMIT="$(git rev-parse HEAD)"

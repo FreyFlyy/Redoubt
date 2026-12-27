@@ -67,7 +67,7 @@ Why two parts: the RC is the rehearsal. It proves a commit can be built, publish
 | Stable | `vX.Y.Z` | `vX.Y.Z` | `X.Y.Z` | Release (marked `--latest`) |
 
 - The Release description is taken from `RELEASE_NOTES.md` on the tagged commit. Make sure it is final before pushing the tag.
-- Tags must be **annotated**: the workflow checks that the tag object type is `tag` and that its peeled commit matches the checked-out commit.
+- Tags must be **annotated and SSH-signed**: the workflow checks that the tag object type is `tag`, that `git verify-tag` accepts its SSH signature against `docs/release-signing-key.pub`, and that its peeled commit matches the checked-out commit.
 - Builds run on GitHub-hosted runners: Ubuntu 22.04 with Python 3.12.16 (AppImage) and `windows-2022` with Python 3.12.10 (ZIP). GitHub-hosted `windows-2022` is Windows Server 2022, not Windows 10 22H2; for an exact Windows 10 22H2 build a self-hosted runner must be used.
 - The workflow does **not** run the manual smoke tests S1–S7. Those remain the maintainer's post-publication checks (phase 6 for RC, phase 13 for stable).
 - Editing a Release description afterwards does not restart the workflow.
@@ -78,6 +78,7 @@ Why two parts: the RC is the rehearsal. It proves a commit can be built, publish
 |---|---|
 | **Tag** | A permanent label on one commit, e.g. `v2.3.0`. Releases are built from tags |
 | **Annotated tag** | A tag that is a full Git object (has author, date, message). Created with `git tag -a`. A *lightweight* tag (no `-a`) is not allowed |
+| **Signed tag** | An annotated tag carrying an SSH signature made with the release signing key (`docs/release-signing-key.pub`). Created with `git tag -s`; every release tag must be signed |
 | **Tag object vs peeled commit** | For an annotated tag, Git has two hashes: the tag object itself, and the commit it points to (the *peeled* commit, written `refs/tags/NAME^{}`). You compare the peeled commit with the commit you intended |
 | **RC (release candidate)** | `vX.Y.Z-rc.N`. A rehearsal build of version X.Y.Z. Never shipped as stable |
 | **Stable** | `vX.Y.Z`. The real release |
@@ -265,18 +266,18 @@ A later success never erases this record.
 
 ## Phase 2 — Tag the RC  **[YOU]**
 
-*Goal: a permanent, annotated tag on exactly the intended commit.*
+*Goal: a permanent, annotated, signed tag on exactly the intended commit.*
 
 - [ ] **2.1 Confirm the commit.** `git rev-parse HEAD` is the result of merging the release PR (step 1.4), its content matches what you validated, and it is on remote `main`.
-- [ ] **2.2 Create the annotated tag and push it.**
+- [ ] **2.2 Create the signed annotated tag and push it.**
   ```bash
-  git tag -a vX.Y.Z-rc.N -m "Release candidate vX.Y.Z-rc.N"
+  git tag -s vX.Y.Z-rc.N -m "Release candidate vX.Y.Z-rc.N"
   git push origin vX.Y.Z-rc.N
   ```
-  - Why `-a`: lightweight tags are not allowed.
+  - Why `-s`: lightweight tags are not allowed, and every release tag must carry a valid SSH signature from the release signing key. Configure it once with `git config gpg.format ssh`, `git config user.signingkey ~/.ssh/redoubt_sign` (the private key matching `docs/release-signing-key.pub`) and `git config tag.gpgSign true`.
   - Pushing the tag **starts the release workflow automatically** (see 0.4), which builds and publishes the Pre-release if all checks pass.
   - Mistake before the `push`? Delete the local tag (`git tag -d vX.Y.Z-rc.N`) and redo. **After** the push it is permanent.
-- [ ] **2.3 Verify the remote tag (Procedure P6).** -> **Automation:** `./developers/p6_verify_tag.sh vX.Y.Z-rc.N <commit-sha>` (exits `0` if the tag is annotated, the remote is consistent, and the peeled commit is the expected one).
+- [ ] **2.3 Verify the remote tag (Procedure P6).** -> **Automation:** `./developers/p6_verify_tag.sh vX.Y.Z-rc.N <commit-sha>` (exits `0` if the tag is annotated and signed, the remote is consistent, and the peeled commit is the expected one).
   ```bash
   git ls-remote origin refs/tags/vX.Y.Z-rc.N 'refs/tags/vX.Y.Z-rc.N^{}'
   INTENDED=$(git rev-parse HEAD)
@@ -293,7 +294,7 @@ A later success never erases this record.
 
 - [ ] **3.1** After pushing the annotated tag `vX.Y.Z-rc.N` (phase 2), `.github/workflows/build-release.yml` starts automatically for that tag.
 - [ ] **3.2** The workflow runs, in order:
-  - `validate`: tag format `vX.Y.Z-rc.N`, annotated tag, peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z-rc.N`;
+  - `validate`: tag format `vX.Y.Z-rc.N`, annotated and SSH-signed tag (verified against `docs/release-signing-key.pub`), peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z-rc.N`;
   - `test`: complete pytest suite on the tagged commit (same command as phase 1, coverage ≥ 90), Python 3.12.16;
   - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt -ll --skip B104`;
   - `build-linux`: AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and constraints) + P2 static checks (glibc ≤ 2.35);
@@ -326,7 +327,7 @@ A later success never erases this record.
 *Goal: verify that the pipeline checked and published exactly the expected candidate.*
 
 - [ ] **Stage 1 — validation gate.** The workflow validated, in this order:
-  - [ ] The tag format is correct (`vA.B.C-rc.N`), the tag is **annotated**, and its peeled commit is the checked-out commit.
+  - [ ] The tag format is correct (`vA.B.C-rc.N`), the tag is **annotated and signed**, and its peeled commit is the checked-out commit.
   - [ ] Both version declarations equal the tag version (`X.Y.Z-rc.N`); it fails if they differ.
   - [ ] Required Python dependencies were installed from the pinned constraints file.
   - [ ] The complete test suite ran on the tagged commit (same command as phase 1, nothing excluded).
@@ -431,8 +432,8 @@ A later success never erases this record.
 ## Phase 9 — Tag the stable release  **[YOU]**
 
 - [ ] **9.1** `vX.Y.Z` has never been pushed before (`git ls-remote --tags origin 'vX.Y.Z'` prints nothing).
-- [ ] **9.2 Create and push the annotated tag:** `./developers/promote_rc_to_stable.sh vX.Y.Z-rc.N`
-  - The script tags only if `HEAD` equals `origin/main`, its parent is the RC commit, only the release files changed, and the version files differ by one line each. It writes the `Validated-RC` trailer, which must name the candidate from step 8.1.
+- [ ] **9.2 Create and push the signed annotated tag:** `./developers/promote_rc_to_stable.sh vX.Y.Z-rc.N`
+  - The script tags only if `HEAD` equals `origin/main`, its parent is the RC commit, only the release files changed, and the version files differ by one line each. It writes the `Validated-RC` trailer, which must name the candidate from step 8.1, signs the tag with `git tag -s`, and verifies signature, remote and commit with `p6_verify_tag.sh`.
   - Pushing the tag **starts the release workflow automatically**.
   - If the script refuses because of the parent or the diff: do not tag. Start a new RC cycle.
 - [ ] **9.3 Verify locally:**
@@ -447,7 +448,7 @@ A later success never erases this record.
   git diff --stat vX.Y.Z-rc.N vX.Y.Z
   git show -s --format=%B vX.Y.Z
   ```
-  - [ ] `git cat-file -t` prints `tag` (annotated).
+  - [ ] `git cat-file -t` prints `tag` (annotated), and `p6_verify_tag.sh` confirms the SSH signature against `docs/release-signing-key.pub`.
   - [ ] The tag message contains `Validated-RC: vX.Y.Z-rc.N` with the right RC.
   - [ ] The tag points to the stable preparation commit.
   - [ ] Both version files in the tag contain `X.Y.Z`.
@@ -461,7 +462,7 @@ A later success never erases this record.
 
 - [ ] **10.1** The push of tag `vX.Y.Z` starts `.github/workflows/build-release.yml` automatically.
 - [ ] **10.2** The workflow runs, in order:
-  - `validate`: tag format `vX.Y.Z`, annotated tag, peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z`;
+  - `validate`: tag format `vX.Y.Z`, annotated and SSH-signed tag (verified against `docs/release-signing-key.pub`), peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z`;
   - `test`: complete pytest suite on the tagged commit (coverage ≥ 90), Python 3.12.16;
   - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt -ll --skip B104`;
   - `build-linux`: stable AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and constraints) + P2 static checks (glibc ≤ 2.35);
@@ -489,7 +490,7 @@ A later success never erases this record.
 
 - [ ] The run belongs to your stable tag and commit (note the run id from `gh run list`).
 - [ ] `validate`, `test`, `security`, `build-linux`, `build-windows`, `package`, `publish` all succeeded.
-- [ ] Tag format valid and tag **annotated**; both version files equal `X.Y.Z`.
+- [ ] Tag format valid and tag **annotated and signed**; both version files equal `X.Y.Z`.
 - [ ] The complete automated test suite passed on the stable tag's commit; security scans passed.
 - [ ] Automated asset checks passed: stable names with no `-rc`, x86_64, `redoubt/Redoubt.exe` + `redoubt/_internal/...`, hygiene, glibc ceiling ≤ 2.35, `SHA256SUMS` valid.
 - [ ] The Release is consistent with the tag: title equals the tag; **not** a pre-release; not a draft; exactly the three expected assets.
@@ -761,6 +762,7 @@ These are defined once so the phases do not repeat them. The commands are sugges
 
 ## P6 — Verify a tag (local intent vs remote)
 
+- [ ] The tag carries a valid SSH signature from the release signing key: `developers/p6_verify_tag.sh` builds the allowed-signers file from `docs/release-signing-key.pub` and runs `git verify-tag`; manually, `git -c gpg.ssh.allowedSignersFile=<allowed_signers> verify-tag <TAG>` must report a good signature.
 - [ ] `git ls-remote origin refs/tags/<TAG> 'refs/tags/<TAG>^{}'` prints two lines: tag object and peeled commit.
 - [ ] The peeled commit equals the commit you intended (`git rev-parse HEAD` before tagging, or `git rev-parse '<TAG>^{commit}'` locally).
 - [ ] For the stable tag, both hashes also equal the local ones.
@@ -770,7 +772,7 @@ These are defined once so the phases do not repeat them. The commands are sugges
 
 *This procedure describes what `.github/workflows/build-release.yml` does after a tag push. It uses GitHub-hosted runners, not the maintainer's machines. Manual smoke tests P3/P5 are performed after publication in phases 6 and 13.*
 
-- [ ] **P7.1 Exact tag checkout and validation**: `validate` checks that `<TAG>` is annotated, that its peeled commit equals the checked-out commit, and that both version declarations equal `<VER>` (tag without leading `v`).
+- [ ] **P7.1 Exact tag checkout and validation**: `validate` checks that `<TAG>` is annotated and SSH-signed (signature verified against `docs/release-signing-key.pub`), that its peeled commit equals the checked-out commit, and that both version declarations equal `<VER>` (tag without leading `v`).
 - [ ] **P7.2 Linux build**: `build-linux` runs on Ubuntu 22.04 x86_64 (glibc 2.35) with Python exactly 3.12.16 and `packaging/constraints-linux.txt`. It installs pinned appimagetool 1.9.1, runs `packaging/build-appimage.sh`, and produces `Redoubt-<VER>-x86_64.AppImage`.
 - [ ] **P7.3 Windows build**: `build-windows` runs on GitHub-hosted `windows-2022` (Windows Server 2022; for exact Windows 10 22H2 a self-hosted runner is required) with Python exactly 3.12.10 and `packaging/constraints-windows.txt`. It runs `packaging/build-windows.ps1` with PyInstaller `--onedir` and produces `Redoubt-<VER>-windows-x86_64.zip` containing `redoubt/Redoubt.exe` and `redoubt/_internal/...`.
 - [ ] **P7.4 Embedded build info** *(proposed; not implemented)*: artifacts do not currently embed a build-info file; the workflow run log and `pip freeze` output provide the toolchain/dependency traceability.
@@ -786,11 +788,11 @@ These are defined once so the phases do not repeat them. The commands are sugges
 
 Releasing `2.3.0`:
 
-1. `rc.1`: phases 1–2 done (local validation, release PR merged, annotated tag `v2.3.0-rc.1` pushed). The tag push starts the workflow; it builds and publishes the Pre-release, but phase 6 smoke test fails → **F1**. `v2.3.0-rc.1` = ABANDONED, marked in its Pre-release description. The tag stays forever. You fix it through a PR into `main`.
+1. `rc.1`: phases 1–2 done (local validation, release PR merged, signed annotated tag `v2.3.0-rc.1` pushed). The tag push starts the workflow; it builds and publishes the Pre-release, but phase 6 smoke test fails → **F1**. `v2.3.0-rc.1` = ABANDONED, marked in its Pre-release description. The tag stays forever. You fix it through a PR into `main`.
 2. `rc.2`: on `prepare/v2.3.0-rc.2` set both files and the notes, validate locally, open and merge the release PR, tag and push `v2.3.0-rc.2`. The workflow fails at `test` before `publish` → no Release is created → **F1**. `v2.3.0-rc.2` = ABANDONED, recorded in a GitHub issue for the tag. Fix the cause.
 3. `rc.3`: after its release PR is merged, tag and push `v2.3.0-rc.3`; the workflow passes all jobs and publishes the Pre-release with the three assets. Phase 6 on the downloaded files passes. `rc.3` = VALIDATED, frozen.
 4. Phase 8: on `prepare/v2.3.0` set versions `2.3.0` and the final notes, run `./developers/PR_a_release.sh 2.3.0`, squash merge.
-5. Phase 9: run `./developers/promote_rc_to_stable.sh v2.3.0-rc.3`. It checks the merged commit, then creates and pushes the annotated tag `v2.3.0` with `Validated-RC: v2.3.0-rc.3`.
+5. Phase 9: run `./developers/promote_rc_to_stable.sh v2.3.0-rc.3`. It checks the merged commit, then creates and pushes the signed annotated tag `v2.3.0` with `Validated-RC: v2.3.0-rc.3`.
 6. Phases 10–11: the tag push starts the workflow, which tests, scans, builds both stable artifacts, writes and verifies `SHA256SUMS`, and publishes the stable Release `v2.3.0` (not pre-release, marked latest) with the three assets.
 7. Phase 12: you inspect the workflow run and the published Release.
 8. Phase 13: you download the published files, run P1/P2/P3/P4/P5; all pass → `VERIFIED`.
@@ -809,8 +811,8 @@ Releasing `2.3.0`:
 | The workflow failed because a package registry was down | Needs evidence (F2.1). For a stable before publication: one immediate re-run of the same workflow run on the same tag (F2.3). For an RC: still F1 |
 | The Windows ZIP has a different hash after I moved it to the Linux machine | Repeat the transfer and compare again. If it persists, failed check (F1 or F2) |
 | A published asset is missing, extra or wrong | Assets cannot be added or replaced after publication (rule 4). Failed check: F1 for an RC, F2.2 for a stable |
-| The tag was created lightweight instead of annotated | The workflow `validate` job rejects it. RC → F1. Stable → F2.5. Never delete or retag |
-| I pushed the tag but no workflow started | Check that the tag matches `v*`, that the workflow file exists on the tagged commit, and that the tag is annotated. If it still does not start, record the failure; do not bypass the workflow |
+| The tag was created lightweight or unsigned | The workflow `validate` job rejects it. RC → F1. Stable → F2.5. Never delete or retag |
+| I pushed the tag but no workflow started | Check that the tag matches `v*`, that the workflow file exists on the tagged commit, and that the tag is annotated and signed. If it still does not start, record the failure; do not bypass the workflow |
 | A test failed but passes when I re-run | The RC is still abandoned (F1). You may investigate with the retry, but the same RC can never become VALIDATED. Fix the cause, tag the next `rc.N` |
 | The workflow failed on a stable and the log says "network error" | Not enough evidence by itself. Find proof the external service was down (F2.1). If proven and before publication: one re-run of the same workflow run (F2.3). If not proven: release defect (F2.2) |
 | A build or asset check failed but the files look fine on my machine | The check failed: not waived. RC → F1. Stable → F2.2 |

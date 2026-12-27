@@ -16,3 +16,4 @@ Official documentation index for **Redoubt**, a peer-to-peer messaging client wi
 - **[Release Notes](../RELEASE_NOTES.md):** Version history, new features, and security fixes.
 - **[Release Structure](../RELEASE_STRUCTURE.md):** Layout and verification details of distributed release artifacts.
 - **[Release Workflow](../RELEASE_WORKFLOW.md):** Build, packaging, checksum generation, and release publishing procedures.
+- **[Release Signing Key](release-signing-key.pub):** Public SSH key used to verify signed release tags.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tag the stable release after its PR has been squash-merged into main.
 # Usage: ./developers/promote_rc_to_stable.sh vX.Y.Z-rc.N   (the VALIDATED RC)
-# Creates and pushes only the annotated tag; never commits or pushes main.
+# Creates and pushes only the annotated, SSH-signed tag; never commits or pushes main.
 set -euo pipefail
 fail() { echo "PROMOTE FAIL: $*" >&2; exit 1; }
 
@@ -30,6 +30,6 @@ done
 
 REMOTE="$(git ls-remote --tags origin "refs/tags/$TAG")"
 [[ -z "$REMOTE" ]] || fail "tag $TAG already exists"
-git tag -a "$TAG" -m "Release $TAG (Validated-RC: $RC)"
+git tag -s "$TAG" -m "Release $TAG (Validated-RC: $RC)"
 git push origin "$TAG"
 ./developers/p6_verify_tag.sh "$TAG" "$(git rev-parse HEAD)"

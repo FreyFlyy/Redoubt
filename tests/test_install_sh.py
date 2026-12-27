@@ -251,6 +251,56 @@ def test_p6_verify_tag_validates_usage_and_git_before_resolving_head(tmp_path):
     assert r.returncode == 2 and "git not found" in r.stderr
 
 
+def test_p6_verify_tag_requires_valid_signature(tmp_path):
+    bash = shutil.which("bash")
+    git = shutil.which("git")
+    ssh_keygen = shutil.which("ssh-keygen")
+    if not (bash and git and ssh_keygen):
+        pytest.skip("bash, git and ssh-keygen needed")
+
+    def run(cmd, cwd=None, env=None):
+        return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=30, check=False)
+
+    key = tmp_path / "signing_key"
+    assert run([ssh_keygen, "-q", "-t", "ed25519", "-N", "", "-f", str(key)]).returncode == 0
+
+    email = "signer@example.com"
+    origin = tmp_path / "origin.git"
+    repo = tmp_path / "repo"
+    assert run([git, "init", "--bare", str(origin)]).returncode == 0
+    assert run([git, "init", str(repo)]).returncode == 0
+
+    env = dict(
+        os.environ,
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_AUTHOR_NAME="Test Signer",
+        GIT_AUTHOR_EMAIL=email,
+        GIT_COMMITTER_NAME="Test Signer",
+        GIT_COMMITTER_EMAIL=email,
+    )
+    for name, value in (("user.name", "Test Signer"), ("user.email", email)):
+        assert run([git, "-C", str(repo), "config", name, value], env=env).returncode == 0
+    assert run([git, "-C", str(repo), "remote", "add", "origin", str(origin)], env=env).returncode == 0
+
+    (repo / "file.txt").write_text("content\n", encoding="utf-8")
+    assert run([git, "-C", str(repo), "add", "file.txt"], env=env).returncode == 0
+    assert run([git, "-C", str(repo), "commit", "-m", "initial"], env=env).returncode == 0
+    commit = run([git, "-C", str(repo), "rev-parse", "HEAD"], env=env).stdout.strip()
+
+    key_args = [git, "-C", str(repo), "-c", "gpg.format=ssh", "-c", f"user.signingkey={key}"]
+    assert run([*key_args, "tag", "-s", "v1.2.3", "-m", "signed"], env=env).returncode == 0
+    assert run([git, "-C", str(repo), "tag", "-a", "v1.2.4", "-m", "unsigned"], env=env).returncode == 0
+    assert run([git, "-C", str(repo), "push", "origin", "v1.2.3", "v1.2.4"], env=env).returncode == 0
+
+    script = os.path.join(DEV_DIR, "p6_verify_tag.sh")
+    script_env = dict(env, REDOUBT_SIGNING_KEY=f"{key}.pub", REDOUBT_SIGNING_PRINCIPAL=email)
+    r = run([bash, script, "v1.2.3", commit], cwd=repo, env=script_env)
+    assert r.returncode == 0, r.stderr
+
+    r = run([bash, script, "v1.2.4", commit], cwd=repo, env=script_env)
+    assert r.returncode == 1 and "signature" in r.stderr.lower()
+
+
 def test_p1_checksums_self_entry_is_exact_not_substring(tmp_path):
     sh = shutil.which("sh")
     if sh is None:

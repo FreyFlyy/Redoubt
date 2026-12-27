@@ -379,7 +379,7 @@ validate
 
 **Jobs:**
 
-- `validate` (`Validate tag and versions`): checks the tag format (`vMAJOR.MINOR.PATCH[-rc.N]`), confirms the tag is annotated and points to the checked-out commit, runs `developers/verify_versions.sh` to require `redoubt/__init__.py` and `pyproject.toml` to match the tag version, and exports `version` and `commit` outputs.
+- `validate` (`Validate tag and versions`): checks the tag format (`vMAJOR.MINOR.PATCH[-rc.N]`), confirms the tag is annotated, verifies its SSH signature against `docs/release-signing-key.pub`, confirms it points to the checked-out commit, runs `developers/verify_versions.sh` to require `redoubt/__init__.py` and `pyproject.toml` to match the tag version, and exports `version` and `commit` outputs.
 - `test` (`Test suite`, needs `validate`): on `ubuntu-22.04` with Python `3.12.16` x64, installs system libraries + Tor and the same exact pinned runtime/test dependency set as PR Tests, prints the cryptography OpenSSL and SQLCipher versions, and runs the full pytest suite with:
   - `--cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml`
   - `--cov-fail-under=90`
