@@ -118,6 +118,8 @@ New code must follow these rules. Existing deviations are fixed when the affecte
 
 All contributions involving code must be tested before submission.
 
+New functionality and major changes to existing functionality must include appropriate tests in the project's automated test suite. These tests must cover the new or modified behavior and be included in the test suite executed by CI.
+
 Run the complete test suite from the repository root:
 
 ```bash
@@ -125,8 +127,6 @@ PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing --c
 ```
 
 Pull requests must not introduce unexpected test failures, errors, or regressions.
-
-New functionality should include appropriate tests whenever applicable.
 
 ## 4. Pull Requests
 
