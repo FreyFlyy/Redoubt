@@ -114,6 +114,7 @@ with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
             info = zipfile.ZipInfo("redoubt/" + rel, date_time)
             info.compress_type = zipfile.ZIP_DEFLATED
             mode = 0o100755 if path.suffix.lower() == ".exe" else 0o100644
+            info.create_system = 3 # Unix: without it the mode bits are ignored (Windows default is 0)
             info.external_attr = mode << 16
             zf.writestr(info, path.read_bytes(), compresslevel=9)
 
