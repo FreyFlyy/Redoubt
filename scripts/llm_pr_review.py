@@ -224,44 +224,44 @@ def call_llm(diff, conversation):
         "Authorization": f"Bearer {os.environ['LLM_API_KEY']}",
         "Content-Type": "application/json",
     }
+    # (reasoning effort, JSON mode): the next attempt runs only if the previous one fails.
+    attempts = [("high", True), ("none", True), ("none", False)]
     data = None
-    try:
-        data = _post_llm(payload, headers)
-    except urllib.error.HTTPError as e:
-        # Some models do not accept response_format=json_object.
-        if e.code != 400:
-            raise
-    finish_reason = (data.get("choices") or [{}])[0].get("finish_reason") if data else None
-    content = _extract_text(data) if data is not None else ""
-    if not content or finish_reason == "length":
-        # No or truncated response: retry without reasoning and response_format.
-        if "response_format" in payload:
-            payload.pop("response_format", None)
-            if "openrouter.ai" in LLM_BASE_URL:
-                payload["reasoning"] = {"effort": "none"}
-            data = _post_llm(payload, headers)
-            finish_reason = (data.get("choices") or [{}])[0].get("finish_reason") if data else None
-            content = _extract_text(data)
-    print(f"usage: {data.get('usage') if data else None}", file=sys.stderr)
-    if not content:
-        raise RuntimeError(f"LLM returned no content: {_response_debug(data)}")
+    for effort, json_mode in attempts:
+        request = dict(payload)
+        if "openrouter.ai" in LLM_BASE_URL:
+            request["reasoning"] = {"effort": effort}
+        if not json_mode:
+            request.pop("response_format", None)
+        try:
+            data = _post_llm(request, headers)
+        except urllib.error.HTTPError as e:
+            if e.code != 400:
+                raise
+            continue
+        except TimeoutError:
+            print(f"LLM timeout (effort={effort})", file=sys.stderr)
+            continue
+        print(f"effort={effort} json_mode={json_mode} usage={data.get('usage')}", file=sys.stderr)
+        choice = (data.get("choices") or [{}])[0]
+        result = _parse_json(_extract_text(data))
+        if choice.get("finish_reason") != "length" and result is not None:
+            return result
+        print(f"Unusable response: {_response_debug(data)}", file=sys.stderr)
 
-    if content.startswith("```"):
-        content = content.split("\n", 1)[1]
-        if content.endswith("```"):
-            content = content[:-3]
-        content = content.strip()
+    raise RuntimeError(f"LLM returned no valid JSON after {len(attempts)} attempts")
+
+
+def _parse_json(content):
+    """Return the JSON object contained in content, or None."""
+    start, end = content.find("{"), content.rfind("}")
+    if start == -1 or end < start:
+        return None
     try:
-        return json.loads(content)
+        result = json.loads(content[start:end + 1], strict=False)
     except json.JSONDecodeError:
-        start, end = content.find("{"), content.rfind("}")
-        if start != -1 and end > start:
-            try:
-                return json.loads(content[start:end + 1])
-            except json.JSONDecodeError:
-                pass
-        raise RuntimeError(f"LLM returned non-JSON content: {_response_debug(data)}")
-
+        return None
+    return result if isinstance(result, dict) else None
 
 
 def main():
