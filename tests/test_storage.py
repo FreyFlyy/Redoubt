@@ -85,6 +85,48 @@ def test_outbox_keeps_insertion_order_inside_the_same_second(db):
     assert [t for _, t in db.pending_for(FP1)] == [f"t{i}" for i in range(30)]
 
 
+def test_enqueue_outgoing_message_is_atomic_and_idempotent(db):
+    db.enqueue_outgoing_message("m1", FP1, 1234, "hello")
+    assert db.get_history(FP1) == [
+        {"id": "m1", "direction": "out", "timestamp": 1234, "text": "hello", "peer_ip": None}
+    ]
+    assert db.get_pending_ids(FP1) == {"m1"}
+    assert db.pending_for(FP1) == [("m1", "hello")]
+
+    db.enqueue_outgoing_message("m1", FP1, 9999, "changed on retry")   # same id: both rows untouched
+    assert [m["text"] for m in db.get_history(FP1)] == ["hello"]
+    assert db.get_history(FP1)[0]["timestamp"] == 1234
+    assert db.pending_for(FP1) == [("m1", "hello")]
+    row = db.conn.execute("SELECT created_at FROM outbox WHERE id = 'm1'").fetchone()
+    assert row[0] == 1234
+
+
+def test_enqueue_outgoing_message_rolls_back_when_outbox_write_fails(db):
+    db.conn.execute(
+        "CREATE TRIGGER fail_outbox BEFORE INSERT ON outbox "
+        "BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+    )
+    db.conn.commit()
+    with pytest.raises(sqlcipher.IntegrityError):
+        db.enqueue_outgoing_message("m1", FP1, 1234, "never delivered")
+    assert not db.message_exists("m1")
+    assert db.get_history(FP1) == []
+    assert not db.outbox_has("m1")
+    assert not db.has_pending(FP1)
+
+
+def test_enqueue_outgoing_message_does_not_ignore_constraint_violations(db):
+    with pytest.raises(sqlcipher.IntegrityError):
+        db.enqueue_outgoing_message("m1", None, 1234, "bad contact")
+    assert not db.message_exists("m1")
+    assert not db.outbox_has("m1")
+
+    with pytest.raises(sqlcipher.IntegrityError):
+        db.enqueue_outgoing_message("m2", FP1, None, "bad timestamp")
+    assert not db.message_exists("m2")
+    assert not db.outbox_has("m2")
+
+
 def test_delete_contact_cascades(db):
     db.add_contact(FP1, "Bob", "1.1.1.1", 1, "k")
     db.store_message("m1", FP1, "in", 1, "x")

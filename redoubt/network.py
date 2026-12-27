@@ -1209,7 +1209,7 @@ class NetworkManager:
         """
         if msg_id is None:  # generate new message id if not present
             msg_id = proto.new_message_id()
-        self.storage.enqueue_outbox(msg_id, contact_id, text)
+        self.storage.enqueue_outgoing_message(msg_id, contact_id, proto.now_ms(), text)
         threading.Thread(target=self._flush_outbox_for, args=(contact_id,), daemon=True).start()
         return msg_id
 
@@ -1283,7 +1283,8 @@ class NetworkManager:
                 if self.storage.get_contact(contact_id) is None:    # contact revoked while this flush was running: never resurrect a history row
                     continue
 
-                timestamp = proto.now_ms()
+                stored_timestamp = self.storage.get_message_timestamp(msg_id)
+                timestamp = stored_timestamp if stored_timestamp is not None else proto.now_ms()
                 try:    # persist BEFORE the irreversible steps (ratchet advance + socket write): a DB error leaves everything untouched and retryable
                     self.storage.store_message(msg_id, contact_id, "out", timestamp, text)
                 except Exception as e:
