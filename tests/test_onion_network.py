@@ -1,4 +1,5 @@
-"""Onion contacts end to end: two real NetworkManagers talking through a fake Tor (a SOCKS5 proxy that forwards .onion names to loopback listeners)."""
+"""Onion contacts end to end: two real NetworkManagers talking through a fake Tor (a SOCKS5 proxy that forwards
+.onion names to loopback listeners)."""
 
 import socket
 import threading
@@ -12,7 +13,8 @@ from redoubt import protocol as proto
 
 
 class FakeTor:
-    """SOCKS5 proxy standing in for Tor: .onion name -> local port. Unknown names get Tor's 'descriptor not found' (0xF0)"""
+    """SOCKS5 proxy standing in for Tor: .onion name -> local port.
+    Unknown names get Tor's 'descriptor not found' (0xF0)"""
 
     def __init__(self):
         self.routes, self.requests = {}, []
@@ -91,7 +93,8 @@ def cid_on(other):
 
 @pytest.fixture
 def duo(tmp_path, fast_kdf):
-    """alice and bob, both reachable through the fake Tor at their own onion addresses, each saved by the other as onion contact"""
+    """alice and bob, both reachable through the fake Tor at their own onion addresses, each saved by the other as
+    onion contact"""
     tor = FakeTor()
     alice, bob = Peer(tmp_path, "alice"), Peer(tmp_path, "bob")
     for p in (alice, bob):
@@ -115,14 +118,8 @@ def test_onion_contact_exchanges_messages_and_everything_is_keyed_by_the_onion_c
 ):
     alice, bob, tor = duo
     sa = dial(alice, bob)
-    assert wait_for(
-        lambda: (
-            cid_on(alice) in bob.net.sessions and bob.net.sessions[cid_on(alice)].alive
-        )
-    )
-    assert (
-        sa.contact_id == cid_on(bob) and sa.peer_fingerprint == bob.fp
-    )  # real fp kept for authentication
+    assert wait_for(lambda: cid_on(alice) in bob.net.sessions and bob.net.sessions[cid_on(alice)].alive)
+    assert sa.contact_id == cid_on(bob) and sa.peer_fingerprint == bob.fp  # real fp kept for authentication
     assert tor.requests and tor.requests[0] == (
         3,
         bob.onion,
@@ -130,9 +127,7 @@ def test_onion_contact_exchanges_messages_and_everything_is_keyed_by_the_onion_c
     mid = alice.net.send_text(cid_on(bob), "hello over onion")
     assert wait_for(lambda: bob.texts() == ["hello over onion"] and mid in alice.acked)
     assert bob.received[0][0] == cid_on(alice)  # UI callback gets the onion contact id
-    assert [m["text"] for m in bob.storage.get_history(cid_on(alice))] == [
-        "hello over onion"
-    ]
+    assert [m["text"] for m in bob.storage.get_history(cid_on(alice))] == ["hello over onion"]
     assert bob.storage.get_history(alice.fp) == []  # nothing leaks into an IP chat
     bob.net.send_text(cid_on(alice), "and back")
     assert wait_for(lambda: alice.texts() == ["and back"])
@@ -144,14 +139,8 @@ def test_same_machine_as_ip_and_onion_contact_gives_two_independent_chats(duo):
     bob.add_contact(alice)  # now ALSO saved as classic IP contacts (same key/fp)
     assert alice.storage.get_contact(bob.fp) and alice.storage.get_contact(cid_on(bob))
     s_ip, s_on = connect(alice, bob)[0], dial(alice, bob)
-    assert (
-        s_ip is not s_on
-        and s_ip.contact_id == bob.fp
-        and s_on.contact_id == cid_on(bob)
-    )
-    assert wait_for(
-        lambda: cid_on(alice) in bob.net.sessions and alice.fp in bob.net.sessions
-    )
+    assert s_ip is not s_on and s_ip.contact_id == bob.fp and s_on.contact_id == cid_on(bob)
+    assert wait_for(lambda: cid_on(alice) in bob.net.sessions and alice.fp in bob.net.sessions)
     alice.net.send_text(bob.fp, "via ip")
     alice.net.send_text(cid_on(bob), "via onion")
     assert wait_for(lambda: sorted(bob.texts()) == ["via ip", "via onion"])
@@ -169,9 +158,7 @@ def test_dialing_an_onion_contact_while_tor_is_off_fails_without_touching_the_ne
     with pytest.raises(network.OnionUnavailable):
         dial(alice, bob)
     assert tor.requests == [] and not alice.net.onion_ready
-    mid = alice.net.send_text(
-        cid_on(bob), "queued"
-    )  # stays in the outbox, delivered once Tor is back
+    mid = alice.net.send_text(cid_on(bob), "queued")  # stays in the outbox, delivered once Tor is back
     assert wait_for(lambda: any("Tor is off" in m for _, m in alice.statusbar))
     assert alice.storage.has_pending(cid_on(bob))
     alice.net.enable_onion_dialing(tor.addr)
@@ -179,9 +166,7 @@ def test_dialing_an_onion_contact_while_tor_is_off_fails_without_touching_the_ne
     assert wait_for(lambda: bob.texts() == ["queued"] and mid in alice.acked)
 
 
-def test_inbound_onion_from_someone_who_is_only_an_ip_contact_is_refused(
-    tmp_path, fast_kdf
-):
+def test_inbound_onion_from_someone_who_is_only_an_ip_contact_is_refused(tmp_path, fast_kdf):
     tor = FakeTor()
     alice, bob = Peer(tmp_path, "alice"), Peer(tmp_path, "bob")
     try:
@@ -192,9 +177,7 @@ def test_inbound_onion_from_someone_who_is_only_an_ip_contact_is_refused(
         bob.add_contact(alice)  # bob knows alice ONLY as an IP contact
         with pytest.raises((proto.InvalidPacket, OSError, network.PeerMismatch)):
             dial(alice, bob)
-        assert not bob.net.sessions and wait_for(
-            lambda: any("onion service" in m for _, m in bob.statusbar)
-        )
+        assert not bob.net.sessions and wait_for(lambda: any("onion service" in m for _, m in bob.statusbar))
     finally:
         alice.close()
         bob.close()
@@ -227,10 +210,7 @@ def test_onion_listener_is_loopback_only_and_closes_with_stop_onion(tmp_path, fa
     p = Peer(tmp_path, "p")
     try:
         port = p.net.start_onion_listener()
-        assert (
-            p.net._onion_listener_sock.getsockname()[0] == "127.0.0.1"
-            and p.net.start_onion_listener() == port
-        )
+        assert p.net._onion_listener_sock.getsockname()[0] == "127.0.0.1" and p.net.start_onion_listener() == port
         socket.create_connection(("127.0.0.1", port), timeout=2).close()
         p.net.stop_onion()
         assert p.net.onion_local_port is None and not p.net.onion_ready
@@ -250,10 +230,7 @@ def test_stop_onion_ends_onion_sessions_marks_them_offline_and_keeps_ip_sessions
     alice.net.stop_onion()
     assert wait_for(lambda: (cid_on(bob), "offline") in alice.status)
     assert cid_on(bob) not in alice.net.sessions and alice.net.sessions[bob.fp].alive
-    assert (
-        wait_for(lambda: cid_on(alice) not in bob.net.sessions)
-        and bob.net.sessions[alice.fp].alive
-    )
+    assert wait_for(lambda: cid_on(alice) not in bob.net.sessions) and bob.net.sessions[alice.fp].alive
 
 
 def test_peer_offline_is_silent_but_other_socks_errors_are_reported(duo):
@@ -268,16 +245,12 @@ def test_peer_offline_is_silent_but_other_socks_errors_are_reported(duo):
     assert any("SOCKS proxy" in m for _, m in alice.statusbar)
 
 
-def test_presence_skips_onion_contacts_while_tor_is_off_and_throttles_retries(
-    duo, monkeypatch
-):
+def test_presence_skips_onion_contacts_while_tor_is_off_and_throttles_retries(duo, monkeypatch):
     alice, bob, tor = duo
     net = alice.net
     cid = cid_on(bob)
     assert net._onion_due(cid) is True
-    assert (
-        net._onion_due(cid) is True
-    )  # read-only: querying does not consume the attempt
+    assert net._onion_due(cid) is True  # read-only: querying does not consume the attempt
     net._mark_onion_attempt(cid)  # a real launched dial starts the interval
     assert net._onion_due(cid) is False and net._onion_due(cid) is False
     monkeypatch.setattr(network, "ONION_RETRY_INTERVAL", 0)
@@ -302,12 +275,7 @@ def test_onion_retry_bookkeeping_is_noop_with_live_session(duo):
 def test_presence_roundtrip_over_onion_marks_both_online(duo):
     alice, bob, _ = duo
     alice.net.broadcast_presence("online")
-    assert wait_for(
-        lambda: (
-            (cid_on(bob), "online") in alice.status
-            and (cid_on(alice), "online") in bob.status
-        )
-    )
+    assert wait_for(lambda: (cid_on(bob), "online") in alice.status and (cid_on(alice), "online") in bob.status)
 
 
 def test_session_tie_break_uses_real_fingerprints_for_onion_contacts(duo):

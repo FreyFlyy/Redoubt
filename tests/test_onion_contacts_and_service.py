@@ -44,21 +44,10 @@ def card():
 
 def test_contact_id_helpers_roundtrip():
     fp = "ab" * 32
-    assert (
-        cv.make_contact_id(fp) == fp
-        and cv.make_contact_id(fp, onion=True) == fp + "-onion"
-    )
-    assert (
-        cv.contact_fingerprint(fp + "-onion") == fp and cv.contact_fingerprint(fp) == fp
-    )
-    assert (
-        cv.contact_id_for(fp, ADDR) == fp + "-onion"
-        and cv.contact_id_for(fp, "10.0.0.1") == fp
-    )
-    assert (
-        cv.display_name(fp + "-onion", "Bob") == "(On) Bob"
-        and cv.display_name(fp, "Bob") == "Bob"
-    )
+    assert cv.make_contact_id(fp) == fp and cv.make_contact_id(fp, onion=True) == fp + "-onion"
+    assert cv.contact_fingerprint(fp + "-onion") == fp and cv.contact_fingerprint(fp) == fp
+    assert cv.contact_id_for(fp, ADDR) == fp + "-onion" and cv.contact_id_for(fp, "10.0.0.1") == fp
+    assert cv.display_name(fp + "-onion", "Bob") == "(On) Bob" and cv.display_name(fp, "Bob") == "Bob"
 
 
 ## ---------------------------------------------------------------- validation
@@ -66,18 +55,14 @@ def test_contact_id_helpers_roundtrip():
 
 def test_validation_accepts_onion_and_returns_the_real_fingerprint(store, ident):
     pub, fp = card()
-    name, addr, _, got_fp = cv.validate_new_contact(
-        store, ident, " Bob ", " " + ADDR.upper() + " ", pub, fp
-    )
+    name, addr, _, got_fp = cv.validate_new_contact(store, ident, " Bob ", " " + ADDR.upper() + " ", pub, fp)
     assert (name, addr, got_fp) == ("Bob", ADDR, fp)
 
 
 def test_same_key_may_be_saved_once_per_transport_but_not_twice(store, ident):
     pub, fp = card()
     store.add_contact(fp, "Bob", "10.0.0.1", 1, pub)
-    cv.validate_new_contact(
-        store, ident, "Bob", ADDR, pub, fp
-    )  # the onion twin is fine
+    cv.validate_new_contact(store, ident, "Bob", ADDR, pub, fp)  # the onion twin is fine
     store.add_contact(fp + "-onion", "Bob", ADDR, 1, pub)
     with pytest.raises(ValueError, match="onion contact"):
         cv.validate_new_contact(store, ident, "Bob2", ADDR, pub, fp)
@@ -110,12 +95,8 @@ def test_names_cannot_fake_the_onion_prefix(store, ident, name):
         cv.validate_new_contact(store, ident, name, "10.0.0.1", pub, fp)
 
 
-@pytest.mark.parametrize(
-    "bad_fp", ["à" * 64, "a" * 63, "a" * 65, "g" * 64, "a" * 63 + " ", ""]
-)
-def test_validation_rejects_malformed_fingerprints_with_value_error(
-    store, ident, bad_fp
-):
+@pytest.mark.parametrize("bad_fp", ["à" * 64, "a" * 63, "a" * 65, "g" * 64, "a" * 63 + " ", ""])
+def test_validation_rejects_malformed_fingerprints_with_value_error(store, ident, bad_fp):
     pub, _fp = card()
     with pytest.raises(ValueError):
         cv.validate_new_contact(store, ident, "Bob", "10.0.0.1", pub, bad_fp)
@@ -124,18 +105,14 @@ def test_validation_rejects_malformed_fingerprints_with_value_error(
 def test_validation_accepts_uppercase_and_spaced_fingerprint(store, ident):
     pub, fp = card()
     spaced = " \n" + cv.format_fingerprint(fp).upper() + " \t"
-    _name, _addr, got_pub, got_fp = cv.validate_new_contact(
-        store, ident, "Bob", "10.0.0.1", pub, spaced
-    )
+    _name, _addr, got_pub, got_fp = cv.validate_new_contact(store, ident, "Bob", "10.0.0.1", pub, spaced)
     assert got_fp == fp and got_pub == pub
 
 
 def test_validation_returns_canonical_pubkey_for_pasted_whitespace(store, ident):
     pub, fp = card()
     mangled = pub[:6] + "\n" + pub[6:12] + " " + pub[12:]
-    _name, _addr, got_pub, got_fp = cv.validate_new_contact(
-        store, ident, "Bob", "10.0.0.1", " " + mangled + " ", fp
-    )
+    _name, _addr, got_pub, got_fp = cv.validate_new_contact(store, ident, "Bob", "10.0.0.1", " " + mangled + " ", fp)
     assert got_pub == pub and got_fp == fp
 
 
@@ -154,9 +131,7 @@ def test_storage_keeps_ip_and_onion_twins_separate_and_sorted(store):
     assert [c[0] for c in store.get_contact_by_ip("10.0.0.1")] == [fp]
     assert [c[0] for c in store.get_contact_by_ip(ADDR)] == [fp + "-onion"]
     store.delete_contact(fp + "-onion")
-    assert (
-        store.get_contact(fp) is not None and store.get_contact(fp + "-onion") is None
-    )
+    assert store.get_contact(fp) is not None and store.get_contact(fp + "-onion") is None
 
 
 def test_storage_refuses_a_contact_id_that_disagrees_with_its_address(store):
@@ -174,9 +149,7 @@ def test_revoking_one_twin_keeps_the_other_chat(store):
     store.store_message("m1", fp, "in", 1, "ip msg")
     store.store_message("m2", fp + "-onion", "in", 2, "onion msg")
     store.delete_contact(fp + "-onion")
-    assert [m["text"] for m in store.get_history(fp)] == [
-        "ip msg"
-    ] and store.get_history(fp + "-onion") == []
+    assert [m["text"] for m in store.get_history(fp)] == ["ip msg"] and store.get_history(fp + "-onion") == []
 
 
 def test_secrets_roundtrip_are_encrypted_and_bound_to_their_name(store):
@@ -226,9 +199,7 @@ def test_cli_remove_asks_which_twin_when_both_exist(store, monkeypatch, capsys):
     store.add_contact(fp + "-onion", "Bob", ADDR, 1, pub)
     feed(monkeypatch, fp, "onion", pub, "yes")
     app.cmd_remove_contact(store)
-    assert (
-        store.get_contact(fp + "-onion") is None and store.get_contact(fp) is not None
-    )
+    assert store.get_contact(fp + "-onion") is None and store.get_contact(fp) is not None
 
 
 def test_cli_remove_with_an_unclear_choice_removes_nothing(store, monkeypatch):
@@ -249,14 +220,10 @@ def test_cli_remove_accepts_noncanonical_stored_pubkey(store, monkeypatch, capsy
     assert "removed" in capsys.readouterr().out
 
 
-def test_cli_remove_distinguishes_fingerprint_and_saved_key_mismatches(
-    store, monkeypatch, capsys
-):
+def test_cli_remove_distinguishes_fingerprint_and_saved_key_mismatches(store, monkeypatch, capsys):
     pub1, fp1 = card()
     pub2, _fp2 = card()
-    store.add_contact(
-        fp1, "Bob", "10.0.0.1", 1, pub2
-    )  # stored key does not correspond to fp1
+    store.add_contact(fp1, "Bob", "10.0.0.1", 1, pub2)  # stored key does not correspond to fp1
     feed(monkeypatch, fp1, pub1, "yes")
     app.cmd_remove_contact(store)
     out = capsys.readouterr().out
@@ -361,20 +328,14 @@ def svc(store, monkeypatch, tmp_path):
     exe.chmod(0o755)
     monkeypatch.setattr(osvc.tor_manager, "find_tor_binary", lambda d=None: str(exe))
     net = FakeNet()
-    return osvc.OnionService(
-        store, net, tor_dir=str(tmp_path), tor_factory=FakeTorManager
-    ), net
+    return osvc.OnionService(store, net, tor_dir=str(tmp_path), tor_factory=FakeTorManager), net
 
 
 def test_enable_runs_the_whole_sequence_and_publishes_the_stored_address(svc, store):
     s, net = svc
     assert s.address is None and s.state == osvc.OFF
     assert s.enable() is True
-    assert (
-        s.state == osvc.READY
-        and s.address == s.message
-        and s.address.endswith(".onion")
-    )
+    assert s.state == osvc.READY and s.address == s.message and s.address.endswith(".onion")
     assert net.calls == ["listen", ("dial", ("127.0.0.1", 9999))]
     assert FakeTorManager.instances[0].added == (
         network.DEFAULT_PORT,
@@ -382,9 +343,7 @@ def test_enable_runs_the_whole_sequence_and_publishes_the_stored_address(svc, st
         4242,
     )
     assert osvc.stored_address(store) == s.address
-    assert (
-        s.enable() is True and len(FakeTorManager.instances) == 1
-    )  # already on: nothing restarts
+    assert s.enable() is True and len(FakeTorManager.instances) == 1  # already on: nothing restarts
 
 
 def test_enable_dials_contacts_immediately_when_tor_is_ready(svc):
@@ -405,19 +364,13 @@ def test_the_address_is_stable_across_restarts_of_the_switch(svc):
     assert s.address == first
 
 
-def test_missing_tor_stops_at_need_install_without_creating_a_key_or_a_listener(
-    store, monkeypatch, tmp_path
-):
+def test_missing_tor_stops_at_need_install_without_creating_a_key_or_a_listener(store, monkeypatch, tmp_path):
     FakeTorManager.instances.clear()
     monkeypatch.setattr(osvc.tor_manager, "find_tor_binary", lambda d=None: None)
     net = FakeNet()
     s = osvc.OnionService(store, net, tor_dir=str(tmp_path), tor_factory=FakeTorManager)
     assert s.enable() is False and s.state == osvc.NEED_INSTALL
-    assert (
-        net.calls == []
-        and store.get_secret(osvc.SECRET_NAME) is None
-        and FakeTorManager.instances == []
-    )
+    assert net.calls == [] and store.get_secret(osvc.SECRET_NAME) is None and FakeTorManager.instances == []
 
 
 def test_a_corrupt_stored_key_is_an_error_and_is_never_silently_replaced(svc, store):
@@ -441,16 +394,8 @@ def test_stored_key_status_distinguishes_missing_invalid_and_valid(store):
 def test_address_mismatch_from_tor_aborts_and_tears_everything_down(svc):
     s, net = svc
     FakeTorManager.mismatch = True
-    assert (
-        s.enable() is False
-        and s.state == osvc.ERROR
-        and "different onion address" in s.message
-    )
-    assert (
-        net.calls[-1] == "stop"
-        and FakeTorManager.instances[0].stopped
-        and s.tor is None
-    )
+    assert s.enable() is False and s.state == osvc.ERROR and "different onion address" in s.message
+    assert net.calls[-1] == "stop" and FakeTorManager.instances[0].stopped and s.tor is None
 
 
 def test_bootstrap_failure_is_reported_and_cleaned_up(svc):
@@ -474,11 +419,7 @@ def test_disable_undoes_everything_and_regenerate_is_blocked_while_on(svc):
     with pytest.raises(RuntimeError):
         s.regenerate_key()
     s.disable()
-    assert (
-        s.state == osvc.OFF
-        and net.calls[-1] == "stop"
-        and FakeTorManager.instances[0].stopped
-    )
+    assert s.state == osvc.OFF and net.calls[-1] == "stop" and FakeTorManager.instances[0].stopped
     old = s.address
     assert s.regenerate_key() != old
 
@@ -542,9 +483,7 @@ def test_tor_failure_while_ready_is_reported_and_enable_retries(svc):
     s.tor.fail("tor crashed")  # TorManager state -> failed, callback fires
     assert s.state == osvc.ERROR and "tor crashed" in s.message
     assert s.published is False and "Online" not in s.status_text
-    assert (
-        s.enable() is True
-    )  # fast-path must not return True with dead Tor: restarts it
+    assert s.enable() is True  # fast-path must not return True with dead Tor: restarts it
     assert len(FakeTorManager.instances) == 2
     assert s.state == osvc.READY and s.tor is FakeTorManager.instances[1]
     assert net.calls.count("listen") == 2

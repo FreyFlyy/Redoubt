@@ -52,7 +52,7 @@ def _dh(priv, pub_raw: bytes) -> bytes:
     try:
         out = priv.exchange(crypto.public_key_from_raw(pub_raw))
     except ValueError as e:
-        raise RatchetError(f"invalid DH public key: {e}")
+        raise RatchetError(f"invalid DH public key: {e}") from e
     if not any(out):
         raise RatchetError("degenerate DH output")
     return out
@@ -60,9 +60,7 @@ def _dh(priv, pub_raw: bytes) -> bytes:
 
 def _kdf_root(rk, dh_out: bytes):
     """Root KDF: (rk, dh_out) -> (new root key, new chain key), both bytearray"""
-    out = HKDF(
-        algorithm=hashes.SHA256(), length=64, salt=bytes(rk), info=_INFO_ROOT_STEP
-    ).derive(dh_out)
+    out = HKDF(algorithm=hashes.SHA256(), length=64, salt=bytes(rk), info=_INFO_ROOT_STEP).derive(dh_out)
     return bytearray(out[:32]), bytearray(out[32:])
 
 
@@ -93,9 +91,7 @@ class DoubleRatchet:
         self._dhs_pub = None  # ... and its raw public key
         self._dhr = None  # peer's current ratchet public key (raw)
         self._rk = None  # root key (bytearray)
-        self._cks = (
-            None  # sending chain key (None = a new sending chain must be started)
-        )
+        self._cks = None  # sending chain key (None = a new sending chain must be started)
         self._ckr = None  # receiving chain key
         self._ns = 0  # messages sent in the current sending chain
         self._nr = 0  # messages received in the current receiving chain
@@ -132,9 +128,7 @@ class DoubleRatchet:
         """Advance the sending chain. Returns (message_key, Header). The step is committed immediately"""
         if self._destroyed:
             raise RatchetError("ratchet destroyed")
-        if (
-            self._cks is None
-        ):  # responder's first message: start a sending chain with a FRESH key pair
+        if self._cks is None:  # responder's first message: start a sending chain with a FRESH key pair
             new_priv = crypto.generate_x25519_keypair()
             new_rk, new_cks = _kdf_root(self._rk, _dh(new_priv, self._dhr))
             _zero(self._rk)
@@ -144,9 +138,7 @@ class DoubleRatchet:
             self._pn, self._ns = self._ns, 0
 
         mk, nxt = crypto.ratchet_step(self._cks)
-        _zero(
-            self._cks
-        )  # old chain key is gone: previous message keys cannot be recomputed
+        _zero(self._cks)  # old chain key is gone: previous message keys cannot be recomputed
         self._cks = nxt
         self._gen += 1
         header = Header(self._dhs_pub, self._pn, self._ns)
@@ -173,9 +165,7 @@ class DoubleRatchet:
                 if self._destroyed:  # session died meanwhile: never resurrect key state
                     return
                 if self._gen != gen:  # state moved on since prepare_receive
-                    raise RatchetError(
-                        "stale commit: ratchet state changed since prepare_receive"
-                    )
+                    raise RatchetError("stale commit: ratchet state changed since prepare_receive")
                 self._gen += 1
                 self._skipped.pop(key, None)
 
@@ -203,9 +193,7 @@ class DoubleRatchet:
             stepped = h.dh != dhr
 
             if stepped:  # DH ratchet step
-                if (
-                    ckr is not None
-                ):  # keep the keys of the old chain that the peer sent but we haven't seen yet
+                if ckr is not None:  # keep the keys of the old chain that the peer sent but we haven't seen yet
                     ckr, nr = _skip(ckr, nr, h.pn, dhr, new_skipped)
                 rk2, ckr = _kdf_root(rk, _dh(self._dhs, h.dh))
                 temps += [rk2, ckr]
@@ -247,16 +235,10 @@ class DoubleRatchet:
                 for t in temps:
                     _zero(t)
                 return
-            if (
-                self._gen != gen
-            ):  # state moved on since prepare_receive (e.g. a send): committing would roll
-                for (
-                    t
-                ) in temps:  # the sending chain back and REUSE a message key -> refuse
+            if self._gen != gen:  # state moved on since prepare_receive (e.g. a send): committing would roll
+                for t in temps:  # the sending chain back and REUSE a message key -> refuse
                     _zero(t)
-                raise RatchetError(
-                    "stale commit: ratchet state changed since prepare_receive"
-                )
+                raise RatchetError("stale commit: ratchet state changed since prepare_receive")
             self._gen += 1
             if stepped:
                 _zero(self._cks)

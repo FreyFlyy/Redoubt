@@ -44,9 +44,7 @@ def recv(r, pkt):
     """Full receive path as network.py does it: prepare -> AEAD verify -> commit"""
     h, nonce, ct = pkt
     mk, commit = r.prepare_receive(h)
-    pt = crypto.decrypt_message(
-        mk, nonce, ct, aad_of(h)
-    )  # raises BEFORE commit on forged data
+    pt = crypto.decrypt_message(mk, nonce, ct, aad_of(h))  # raises BEFORE commit on forged data
     commit()
     return pt
 
@@ -214,9 +212,7 @@ def test_header_fields_dh_is_stable_within_a_burst_and_rotates_on_turnaround():
     recv(a, rb)
     nxt = send(a, "after")
     assert nxt[0].dh != headers1[0].dh  # a rotated its key after receiving
-    assert (
-        nxt[0].pn == 3 and nxt[0].n == 0
-    )  # pn = length of the previous sending chain, n restarts
+    assert nxt[0].pn == 3 and nxt[0].n == 0  # pn = length of the previous sending chain, n restarts
 
 
 def test_pn_counts_previous_chain_for_responder_first_send():
@@ -228,7 +224,7 @@ def test_pn_counts_previous_chain_for_responder_first_send():
 def test_every_direction_change_produces_a_fresh_public_key():
     a, b = pair()
     seen = set()
-    for i in range(12):
+    for _ in range(12):
         pa = send(a, "a")
         seen.add(("a", pa[0].dh))
         recv(b, pa)
@@ -370,9 +366,7 @@ def test_skip_limit_per_chain(monkeypatch):
 def test_skip_limit_boundary_is_exact():
     a, b = pair()
     pkts = [send(a, str(i)) for i in range(R.MAX_CHAIN_SKIP + 1)]
-    assert recv(b, pkts[R.MAX_CHAIN_SKIP]) == str(
-        R.MAX_CHAIN_SKIP
-    )  # gap == MAX is allowed
+    assert recv(b, pkts[R.MAX_CHAIN_SKIP]) == str(R.MAX_CHAIN_SKIP)  # gap == MAX is allowed
     a, b = pair()
     pkts = [send(a, str(i)) for i in range(R.MAX_CHAIN_SKIP + 2)]
     with pytest.raises(RatchetError):
@@ -430,9 +424,7 @@ def test_skipped_keys_survive_failed_attempts():
     assert {n for (_, n) in b._skipped} == {0, 1, 2}
     h, nonce, ct = p[1]
     with pytest.raises((RatchetError, InvalidTag)):
-        recv(
-            b, (h, nonce, ct[:-1] + bytes([ct[-1] ^ 1]))
-        )  # forged copy of a skipped slot
+        recv(b, (h, nonce, ct[:-1] + bytes([ct[-1] ^ 1])))  # forged copy of a skipped slot
     assert recv(b, p[1]) == "1"  # the genuine one still decrypts
 
 
@@ -471,9 +463,7 @@ def test_failed_dh_step_leaves_sending_chain_untouched():
     """A forged 'new DH key' packet must not rotate the victim's own sending chain"""
     a, _b = pair()  # a (initiator) already owns a sending chain
     mk_before, h_before = clone(a).prepare_send()
-    fake = Header(
-        crypto.public_key_to_raw(crypto.generate_x25519_keypair().public_key()), 0, 0
-    )
+    fake = Header(crypto.public_key_to_raw(crypto.generate_x25519_keypair().public_key()), 0, 0)
     with pytest.raises((RatchetError, InvalidTag)):
         recv(a, (fake, b"n" * 12, b"c" * 32))
     mk_after, h_after = clone(a).prepare_send()
@@ -485,15 +475,9 @@ def test_failed_dh_step_leaves_sending_chain_untouched():
     [
         bytes(32),  # 0
         b"\x01" + bytes(31),  # 1
-        bytes.fromhex(
-            "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800"
-        ),  # order 8
-        bytes.fromhex(
-            "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157"
-        ),  # order 8
-        bytes.fromhex(
-            "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"
-        ),  # p-1
+        bytes.fromhex("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800"),  # order 8
+        bytes.fromhex("5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157"),  # order 8
+        bytes.fromhex("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"),  # p-1
     ],
 )
 def test_low_order_peer_keys_are_rejected(point):
@@ -540,7 +524,8 @@ def test_commit_is_single_use():
 
 
 def test_stale_commit_after_a_send_is_refused_and_cannot_roll_back_the_send_chain():
-    """prepare_receive(DH step) -> a send happens -> commit: would restore the OLD sending chain key and reuse a message key"""
+    """prepare_receive(DH step) -> a send happens -> commit: would restore the OLD sending chain key and reuse a
+    message key"""
     a, b = pair()
     recv(b, send(a, "x"))
     recv(a, send(b, "r"))
@@ -583,9 +568,7 @@ def test_commit_failure_zeroes_its_temporaries(monkeypatch):
     monkeypatch.setattr(R.secure_memory, "zero_bytearray", spy)
     with pytest.raises(RatchetError):
         commit()
-    assert zeroed and any(
-        any(x) for x in before_zero
-    )  # there were real secrets to wipe
+    assert zeroed and any(any(x) for x in before_zero)  # there were real secrets to wipe
     assert all(buf == bytearray(len(buf)) for buf in zeroed)
     assert any(b._ckr)  # live receive chain was NOT touched by the refused commit
 
@@ -650,9 +633,7 @@ def test_rejected_receive_zeroes_its_temporaries(monkeypatch):
     with pytest.raises(RatchetError, match="injected kdf failure"):
         b.prepare_receive(h)
     assert calls["n"] == 2
-    assert zeroed and any(
-        any(x) for x in before_zero
-    )  # temporaries really held secret material
+    assert zeroed and any(any(x) for x in before_zero)  # temporaries really held secret material
     assert all(buf == bytearray(len(buf)) for buf in zeroed)
     assert (bytes(b._rk), bytes(b._ckr), b._nr, b._dhr, b._gen) == snapshot
     assert b._dhr != h.dh
@@ -695,7 +676,8 @@ def test_responder_destroy_before_first_send():
 
 
 def test_no_dead_secret_remains_in_state(secret_log):
-    """After a long conversation, NO chain key / message key / root key that has been consumed is still stored anywhere in the state"""
+    """After a long conversation, NO chain key / message key / root key that has been consumed is still stored
+    anywhere in the state"""
     rng = random.Random(7)
     a, b = pair()
     for _ in range(40):
@@ -731,9 +713,7 @@ def run_network(seed, steps=160, snapshot_at=None):
             snap = {k: clone(v) for k, v in side.items()}
             snap_hist = copy.deepcopy(history)
         who = rng.choice("ab")
-        action = rng.choices(["send", "deliver", "drop", "dup"], weights=[5, 5, 1, 1])[
-            0
-        ]
+        action = rng.choices(["send", "deliver", "drop", "dup"], weights=[5, 5, 1, 1])[0]
         if action == "send":
             text = f"{who}-{i}"
             pkt = send(side[who], text)
@@ -794,19 +774,13 @@ def test_random_network_exercises_the_interesting_paths():
 @pytest.mark.parametrize("seed", range(25))
 def test_forward_secrecy_random_history(seed):
     """Snapshot of either side at a random moment: nothing it ALREADY consumed (received or sent) is recoverable"""
-    _side, _, _, _, snap, snap_hist, _ = run_network(
-        seed, snapshot_at=random.Random(seed).randint(20, 120)
-    )
+    _side, _, _, _, snap, snap_hist, _ = run_network(seed, snapshot_at=random.Random(seed).randint(20, 120))
     for owner in "ab":
         attacker = snap[owner]
         for pkt in snap_hist[owner]["in"]:
-            assert not can_decrypt(attacker, pkt), (
-                "past incoming message recoverable from snapshot"
-            )
+            assert not can_decrypt(attacker, pkt), "past incoming message recoverable from snapshot"
         for pkt in snap_hist[owner]["out"]:
-            assert not can_read_outgoing(attacker, pkt), (
-                "past outgoing message recoverable from snapshot"
-            )
+            assert not can_read_outgoing(attacker, pkt), "past outgoing message recoverable from snapshot"
 
 
 ## ---------------------------------------------------------------- post-compromise security
@@ -816,9 +790,7 @@ def test_known_exposure_skipped_message_keys():
     a, b = pair()
     p0, p1 = send(a, "0"), send(a, "1")
     recv(b, p1)  # p0 skipped: its key waits in b's store
-    assert can_decrypt(
-        clone(b), p0
-    )  # documented, bounded, inherent to out-of-order delivery
+    assert can_decrypt(clone(b), p0)  # documented, bounded, inherent to out-of-order delivery
 
 
 def test_pcs_exact_window_worst_case():
@@ -830,16 +802,10 @@ def test_pcs_exact_window_worst_case():
     attacker = clone(b)
 
     m1 = send(b, "bob again")
-    assert can_read_outgoing(
-        attacker, m1
-    )  # same sending chain as the snapshot: unavoidable
+    assert can_read_outgoing(attacker, m1)  # same sending chain as the snapshot: unavoidable
     recv(a, m1)
-    r1 = send(
-        a, "alice reply"
-    )  # Alice's fresh key is DH'd against Bob's SNAPSHOT public key
-    assert can_decrypt(
-        attacker, r1
-    )  # unavoidable too: attacker holds Bob's matching private key
+    r1 = send(a, "alice reply")  # Alice's fresh key is DH'd against Bob's SNAPSHOT public key
+    assert can_decrypt(attacker, r1)  # unavoidable too: attacker holds Bob's matching private key
     recv(b, r1)  # Bob steps with a key pair born AFTER the snapshot
 
     m2 = send(b, "bob healed")
@@ -862,16 +828,15 @@ def test_pcs_when_victim_steps_immediately():
         recv(a, send(b, f"b{i}"))
     attacker = clone(b)
     p_same = send(a, "alice")
-    assert can_decrypt(
-        attacker, p_same
-    )  # Alice's chain was derived against Bob's snapshot key
+    assert can_decrypt(attacker, p_same)  # Alice's chain was derived against Bob's snapshot key
     recv(b, p_same)
     reply = send(b, "reply")  # Bob stepped on receipt: fresh key
     assert not can_read_outgoing(attacker, reply)
 
 
 def _heal_scenario(seed, tracker_follows=True):
-    """Alternating bursts after a snapshot; returns the turn numbers (1-based) in which the attacker could read something"""
+    """Alternating bursts after a snapshot; returns the turn numbers (1-based) in which the attacker could read
+    something"""
     rng = random.Random(seed)
     a, b = pair()
     parties = {"a": a, "b": b}

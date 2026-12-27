@@ -72,9 +72,7 @@ def test_private_key_not_stored_in_clear():
 
 def test_wrong_passphrase_rejected():
     identity.create_identity("passphrase-123")
-    with pytest.raises(
-        ValueError, match="Incorrect passphrase or corrupted identity file"
-    ):
+    with pytest.raises(ValueError, match="Incorrect passphrase or corrupted identity file"):
         identity.load_identity("passphrase-124")
 
 
@@ -114,15 +112,11 @@ def test_interactive_rejects_mismatch(monkeypatch):
 
 def test_interactive_wrong_passphrase_exits(monkeypatch, capsys):
     identity.create_identity("passphrase-123")
-    monkeypatch.setattr(
-        identity.getpass, "getpass", lambda prompt="": "wrong-passphrase"
-    )
+    monkeypatch.setattr(identity.getpass, "getpass", lambda prompt="": "wrong-passphrase")
     with pytest.raises(SystemExit):
         identity.load_or_create_identity_interactive()
     out = capsys.readouterr().out
-    assert (
-        "Wrong passphrase" in out and "System Error" not in out
-    )  # not reported as a system failure
+    assert "Wrong passphrase" in out and "System Error" not in out  # not reported as a system failure
 
 
 ## ---------------------------------------------------------------- migration tests
@@ -177,7 +171,9 @@ def test_migration_from_old_format(tmp_path, vault_key, fast_kdf, monkeypatch):
     )
     old_blob = crypto.vault_encrypt(master_key, json.dumps(msg_data).encode())
     old_conn.execute(
-        "INSERT INTO messages (id, contact_fingerprint, direction, timestamp, encrypted_blob, unreceived) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO messages "
+        "(id, contact_fingerprint, direction, timestamp, encrypted_blob, unreceived) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
         ("old-msg", fp, "in", 1000, old_blob, 1),
     )
     old_conn.commit()
@@ -246,12 +242,8 @@ def test_migration_fresh_identity_no_db(tmp_path, monkeypatch):
 
     # Load identity - should migrate identity file only
     loaded_ident = identity.load_identity(passphrase)
-    assert loaded_ident.fingerprint == crypto.fingerprint_of(
-        crypto.public_key_to_raw(priv.public_key())
-    )
+    assert loaded_ident.fingerprint == crypto.fingerprint_of(crypto.public_key_to_raw(priv.public_key()))
 
     # Database should be created fresh on first Storage access
-    store = storage.Storage(
-        loaded_ident.vault_key, db_path=str(old_identity_dir / "redoubt.db")
-    )
+    store = storage.Storage(loaded_ident.vault_key, db_path=str(old_identity_dir / "redoubt.db"))
     assert store.get_contact("a" * 64) is None

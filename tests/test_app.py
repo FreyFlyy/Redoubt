@@ -47,9 +47,7 @@ def store(tmp_path, vault_key):
 
 def port_is_free(port):
     s = socket.socket()
-    s.setsockopt(
-        socket.SOL_SOCKET, socket.SO_REUSEADDR, 1
-    )  # same option the listener uses (TIME_WAIT must not count)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # same option the listener uses (TIME_WAIT must not count)
     try:
         s.bind(("0.0.0.0", port))
         return True
@@ -98,9 +96,7 @@ def test_show_card_prints_fingerprint_and_public_key(ident, capsys):
 
 def test_add_contact_success(ident, store, monkeypatch, capsys):
     pub, fp = other_card()
-    feed(
-        monkeypatch, " Bob ", "10.0.0.7", pub, app.format_fingerprint(fp).upper(), "yes"
-    )
+    feed(monkeypatch, " Bob ", "10.0.0.7", pub, app.format_fingerprint(fp).upper(), "yes")
     app.cmd_add_contact(store, ident)
     assert store.get_contact(fp) == (fp, "Bob", "10.0.0.7", network.DEFAULT_PORT, pub)
     assert "'Bob' added" in capsys.readouterr().out
@@ -170,11 +166,7 @@ def test_list_contacts_empty_and_populated(store, capsys):
     store.add_contact(fp, "Bob", "10.0.0.7", 60717, pub)
     app.cmd_list_contacts(store)
     out = capsys.readouterr().out
-    assert (
-        "Bob (10.0.0.7:60717)" in out
-        and pub in out
-        and app.format_fingerprint(fp) in out
-    )
+    assert "Bob (10.0.0.7:60717)" in out and pub in out and app.format_fingerprint(fp) in out
 
 
 def test_remove_contact_success_cascades(store, monkeypatch, capsys):
@@ -184,11 +176,7 @@ def test_remove_contact_success_cascades(store, monkeypatch, capsys):
     store.enqueue_outbox("o1", fp, "pending")
     feed(monkeypatch, app.format_fingerprint(fp), pub, "yes")
     app.cmd_remove_contact(store)
-    assert (
-        store.get_contact(fp) is None
-        and store.get_history(fp) == []
-        and not store.has_pending(fp)
-    )
+    assert store.get_contact(fp) is None and store.get_history(fp) == [] and not store.has_pending(fp)
     assert "removed" in capsys.readouterr().out
 
 
@@ -235,9 +223,7 @@ def _patch_push_screen(monkeypatch, pushed):
 
 def test_open_menu_pushes_the_dropdown_when_no_popup_is_open(ident, store, monkeypatch):
     app = _make_app(ident, store)
-    monkeypatch.setattr(
-        ui.RedoubtApp, "screen_stack", property(lambda self: [])
-    )  # no popup open
+    monkeypatch.setattr(ui.RedoubtApp, "screen_stack", property(lambda self: []))  # no popup open
     pushed = []
     _patch_push_screen(monkeypatch, pushed)
     app.action_open_menu()
@@ -267,9 +253,7 @@ def test_open_menu_is_a_no_op_when_a_popup_is_open(ident, store, monkeypatch):
         ("add", ui.AddContactScreen, True),
     ],
 )
-def test_menu_chosen_opens_the_expected_screen(
-    ident, store, monkeypatch, choice, expected_screen, expect_callback
-):
+def test_menu_chosen_opens_the_expected_screen(ident, store, monkeypatch, choice, expected_screen, expect_callback):
     app = _make_app(ident, store)
     pushed = []
     _patch_push_screen(monkeypatch, pushed)
@@ -325,9 +309,7 @@ def test_settings_file_and_directory_are_private(monkeypatch, tmp_path):
 
 def _clear_chat_app(ident, store, monkeypatch, network):
     app = ui.RedoubtApp(ident, store, network)
-    monkeypatch.setattr(
-        app, "render_history", lambda fp: None
-    )  # no mounted widgets in this unit test
+    monkeypatch.setattr(app, "render_history", lambda fp: None)  # no mounted widgets in this unit test
     store.add_contact("1" * 64, "Bob", "10.0.0.7", 60717, "k")
     store.store_message("m1", "1" * 64, "out", 1, "sent, never acked")
     store.enqueue_outbox("m1", "1" * 64, "sent, never acked")
@@ -356,51 +338,35 @@ def test_clear_chat_not_confirmed_changes_nothing(ident, store, monkeypatch):
 
 
 @pytest.mark.parametrize("broken", [False, True])
-def test_clear_chat_falls_back_to_storage_when_network_cannot_clear(
-    ident, store, monkeypatch, broken
-):
+def test_clear_chat_falls_back_to_storage_when_network_cannot_clear(ident, store, monkeypatch, broken):
     class Net(_FakeNetwork):
         def clear_chat(self, cid):
             raise RuntimeError("boom")
 
-    app = _clear_chat_app(
-        ident, store, monkeypatch, Net() if broken else _FakeNetwork()
-    )
+    app = _clear_chat_app(ident, store, monkeypatch, Net() if broken else _FakeNetwork())
     app.clear_chat_confirmed(True)
-    assert store.get_history("1" * 64) == [] and not store.has_pending(
-        "1" * 64
-    )  # outbox cleared in any case
+    assert store.get_history("1" * 64) == [] and not store.has_pending("1" * 64)  # outbox cleared in any case
 
 
-@pytest.mark.parametrize(
-    "content", [b"[1, 2]", b'"text"', b"42", b"null", b"true", b"\xff\xfe not utf-8"]
-)
-def test_load_settings_ignores_content_that_is_not_a_json_object(
-    monkeypatch, tmp_path, content
-):
+@pytest.mark.parametrize("content", [b"[1, 2]", b'"text"', b"42", b"null", b"true", b"\xff\xfe not utf-8"])
+def test_load_settings_ignores_content_that_is_not_a_json_object(monkeypatch, tmp_path, content):
     settings = tmp_path / "settings.json"
     settings.write_bytes(content)
     monkeypatch.setattr(ui, "SETTINGS_FILE", str(settings))
     assert ui.load_settings() == {}
-    assert (
-        ui.load_settings().get(ui.SETTING_USE_TOR) is not True
-    )  # callers can always .get()
+    assert ui.load_settings().get(ui.SETTING_USE_TOR) is not True  # callers can always .get()
 
 
 def test_save_settings_failure_keeps_the_previous_file_intact(monkeypatch, tmp_path):
     settings = tmp_path / "settings.json"
     monkeypatch.setattr(ui, "SETTINGS_FILE", str(settings))
     ui.save_settings({"theme": "nord", ui.SETTING_USE_TOR: True})
-    ui.save_settings(
-        {"theme": "python", "bad": object()}
-    )  # json.dump fails halfway: used to leave a truncated file
+    ui.save_settings({"theme": "python", "bad": object()})  # json.dump fails halfway: used to leave a truncated file
     assert ui.load_settings() == {"theme": "nord", ui.SETTING_USE_TOR: True}
     assert os.listdir(tmp_path) == ["settings.json"]  # no temp file left behind
 
 
-def test_save_settings_replace_failure_keeps_the_previous_file_and_cleans_up(
-    monkeypatch, tmp_path
-):
+def test_save_settings_replace_failure_keeps_the_previous_file_and_cleans_up(monkeypatch, tmp_path):
     settings = tmp_path / "settings.json"
     monkeypatch.setattr(ui, "SETTINGS_FILE", str(settings))
     ui.save_settings({"a": 1})
@@ -415,9 +381,7 @@ def test_save_settings_replace_failure_keeps_the_previous_file_and_cleans_up(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
-def test_save_settings_tightens_a_leftover_temp_file_and_result_is_private(
-    monkeypatch, tmp_path
-):
+def test_save_settings_tightens_a_leftover_temp_file_and_result_is_private(monkeypatch, tmp_path):
     settings = tmp_path / "settings.json"
     monkeypatch.setattr(ui, "SETTINGS_FILE", str(settings))
     leftover = tmp_path / "settings.json.tmp"
@@ -483,9 +447,7 @@ def run_env(tmp_path, ident, monkeypatch, vault_key):
     monkeypatch.setattr(
         app.storage_mod,
         "Storage",  # same module object other tests use: keep db_path overridable
-        lambda key, db_path=None: real_storage(
-            key, db_path or str(tmp_path / "app.db")
-        ),
+        lambda key, db_path=None: real_storage(key, db_path or str(tmp_path / "app.db")),
     )
     monkeypatch.setattr(
         app.secure_memory,
@@ -510,9 +472,7 @@ def test_version_flag_exits_before_asking_for_the_vault_passphrase(run_env, caps
     with pytest.raises(SystemExit) as e:
         app._run()
     assert e.value.code == 0 and f"redoubt {__version__}" in capsys.readouterr().out
-    assert (
-        calls["loader"] == 0 and calls["core"] == 1
-    )  # core dumps disabled first, no passphrase prompt
+    assert calls["loader"] == 0 and calls["core"] == 1  # core dumps disabled first, no passphrase prompt
 
 
 def test_cli_commands_are_mutually_exclusive(run_env):
@@ -524,9 +484,7 @@ def test_cli_commands_are_mutually_exclusive(run_env):
 
 
 @pytest.mark.parametrize("flag", ["--show-card", "--list-contacts"])
-def test_cli_commands_run_without_starting_the_network_and_wipe_the_identity(
-    run_env, ident, capsys, flag
-):
+def test_cli_commands_run_without_starting_the_network_and_wipe_the_identity(run_env, ident, capsys, flag):
     _calls, argv, port, _ = run_env
     argv(flag)
     assert app._run() == 0
@@ -558,9 +516,7 @@ def test_normal_run_starts_and_stops_the_network(run_env, capsys):
 
     def hook(a):
         seen["listening"] = a.network.listen_port == port
-        s = socket.create_connection(
-            ("127.0.0.1", port), timeout=2
-        )  # the listener is really up
+        s = socket.create_connection(("127.0.0.1", port), timeout=2)  # the listener is really up
         s.close()
 
     StubApp.hook = hook
@@ -572,9 +528,7 @@ def test_normal_run_starts_and_stops_the_network(run_env, capsys):
 
 
 @pytest.mark.parametrize("failing", [False, True])
-def test_storage_is_closed_once_before_identity_wipe_on_exit(
-    run_env, ident, monkeypatch, failing
-):
+def test_storage_is_closed_once_before_identity_wipe_on_exit(run_env, ident, monkeypatch, failing):
     calls, argv, _port, _ = run_env
     real_storage = calls["storage_cls"]
     real_close = real_storage.close
@@ -629,18 +583,12 @@ def test_shutdown_is_fast_with_unreachable_contacts_and_tells_live_peers_we_are_
     srv, sport, accepted = _silent_server()
 
     def hook(a):
-        a.storage.add_contact(
-            bob.fp, "bob", "127.0.0.1", bob.port, proto.b64(bob.ident.public_key_raw)
-        )
+        a.storage.add_contact(bob.fp, "bob", "127.0.0.1", bob.port, proto.b64(bob.ident.public_key_raw))
         _add_silent_contact(a, sport)  # contact that never answers a handshake
-        bob.storage.add_contact(
-            ident.fingerprint, "app", "127.0.0.1", port, proto.b64(ident.public_key_raw)
-        )
+        bob.storage.add_contact(ident.fingerprint, "app", "127.0.0.1", port, proto.b64(ident.public_key_raw))
         a.network._get_or_connect(a.storage.get_contact(bob.fp))  # one live session
         assert wait_for(lambda: bob.net.sessions.get(ident.fingerprint) is not None)
-        a.network.broadcast_presence(
-            "online"
-        )  # in-flight attempt to the silent contact
+        a.network.broadcast_presence("online")  # in-flight attempt to the silent contact
 
     StubApp.hook = hook
     argv()
@@ -650,12 +598,8 @@ def test_shutdown_is_fast_with_unreachable_contacts_and_tells_live_peers_we_are_
         assert app._run() == 0
         elapsed = time.monotonic() - t0
         assert elapsed < 3.0, f"shutdown took {elapsed:.1f}s"
-        assert wait_for(
-            lambda: (app_fp, "offline") in bob.status, 5
-        )  # live peer was told
-        assert (
-            len(accepted) <= 1
-        )  # at most the single "online" attempt; offline never dials
+        assert wait_for(lambda: (app_fp, "offline") in bob.status, 5)  # live peer was told
+        assert len(accepted) <= 1  # at most the single "online" attempt; offline never dials
     finally:
         srv.close()
         bob.close()
@@ -679,19 +623,13 @@ def test_main_returns_the_exit_code_of_run(monkeypatch):
 def test_launcher_propagates_exit_code_and_sets_encoding_before_importing_app():
     from pathlib import Path
 
-    source = (Path(__file__).resolve().parent.parent / "launcher.py").read_text(
-        encoding="utf-8"
-    )
+    source = (Path(__file__).resolve().parent.parent / "launcher.py").read_text(encoding="utf-8")
     assert "sys.exit(main())" in source
-    assert source.index("PYTHONIOENCODING") < source.index(
-        "from redoubt.app import main"
-    )
+    assert source.index("PYTHONIOENCODING") < source.index("from redoubt.app import main")
     assert "sys.stdin.reconfigure" in source
 
 
-def test_cleanup_closes_storage_and_wipes_identity_even_if_onion_disable_raises(
-    run_env, ident, monkeypatch, capsys
-):
+def test_cleanup_closes_storage_and_wipes_identity_even_if_onion_disable_raises(run_env, ident, monkeypatch, capsys):
     calls, argv, _port, _ = run_env
     real_storage = calls["storage_cls"]
     real_close = real_storage.close

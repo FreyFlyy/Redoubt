@@ -30,7 +30,8 @@ logger = logger_mod.get_logger(__name__)
 
 
 def cmd_show_card(ident, onion_address=None):
-    """Show personal identity card: PubKey and fingerprint (=sha256 of the PubKey), plus the onion address if one was created"""
+    """Show personal identity card: PubKey and fingerprint (=sha256 of the PubKey), plus the onion address
+    if one was created"""
     print("\n=== Identity card (Share out-of-band only or on a secure channel) ===")
     print(f"Fingerprint : {format_fingerprint(ident.fingerprint)}")
     print(f"Public key  : {protocol_mod.b64(ident.public_key_raw)}")
@@ -45,9 +46,7 @@ def cmd_add_contact(storage, ident):
     name = input("Name (only visible by you): ").strip()
     ip_input = input("IP or .onion address: ").strip()
     pubkey_b64 = input("Public key (base64): ").strip()
-    fingerprint_input = normalize_fingerprint(
-        input("Fingerprint (with or without spaces): ")
-    )
+    fingerprint_input = normalize_fingerprint(input("Fingerprint (with or without spaces): "))
 
     try:
         name, ip, pubkey_b64, computed_fp = contact_validation.validate_new_contact(
@@ -57,9 +56,7 @@ def cmd_add_contact(storage, ident):
         print(f"[ERROR] {e} Contact was not added.")
         return
 
-    confirm = (
-        input("Fingerprint matches Public Key. Add contact? (yes/no): ").strip().lower()
-    )
+    confirm = input("Fingerprint matches Public Key. Add contact? (yes/no): ").strip().lower()
     verified = confirm in ("yes", "y")
 
     if verified:
@@ -87,7 +84,8 @@ def cmd_list_contacts(storage):
     for row in contacts:
         cid, name, ip, port, pubkey_b64 = row
         print(
-            f"\n{display_name(cid, name)} ({ip}:{port})\n- PubKey (base64): {pubkey_b64}\n- Fingerprint: {format_fingerprint(contact_fingerprint(cid))}"
+            f"\n{display_name(cid, name)} ({ip}:{port})\n- PubKey (base64): {pubkey_b64}"
+            f"\n- Fingerprint: {format_fingerprint(contact_fingerprint(cid))}"
         )
     print()
 
@@ -100,11 +98,10 @@ def cmd_remove_contact(storage):
     not affected until it is restarted.
     """
     print(
-        "\n=== Remove contact (will eliminate all chat history and revoke trust. Will need to add them back to message again) ==="
+        "\n=== Remove contact (will eliminate all chat history and revoke trust. "
+        "Will need to add them back to message again) ==="
     )
-    fingerprint_input = normalize_fingerprint(
-        input("Fingerprint of the contact to remove: ")
-    )
+    fingerprint_input = normalize_fingerprint(input("Fingerprint of the contact to remove: "))
 
     # The same key can be saved twice: as IP contact and as onion contact
     matches = [
@@ -120,9 +117,7 @@ def cmd_remove_contact(storage):
         return
     if len(matches) == 2:
         choice = (
-            input(
-                "This fingerprint is saved as an IP contact and as an onion contact. Remove which one? (ip/onion): "
-            )
+            input("This fingerprint is saved as an IP contact and as an onion contact. Remove which one? (ip/onion): ")
             .strip()
             .lower()
         )
@@ -150,9 +145,7 @@ def cmd_remove_contact(storage):
     except Exception:  # noqa: BLE001 - stored value: treat any decode error as unmatched
         stored_pubkey_raw = None
     if pubkey_raw != stored_pubkey_raw:
-        print(
-            "[ERROR] Public key does not match the saved key for this contact. Contact was not removed."
-        )
+        print("[ERROR] Public key does not match the saved key for this contact. Contact was not removed.")
         return
 
     pubkey_b64 = protocol_mod.b64(pubkey_raw)
@@ -161,7 +154,8 @@ def cmd_remove_contact(storage):
     print(f"Fingerprint: {format_fingerprint(fingerprint_input)}")
     confirm = (
         input(
-            "Confirm removal? This will eliminate all chat history and revoke trust, and you will need to add them back to message again (yes/no): "
+            "Confirm removal? This will eliminate all chat history and revoke trust, "
+            "and you will need to add them back to message again (yes/no): "
         )
         .strip()
         .lower()
@@ -191,18 +185,10 @@ def _run() -> int:
         help="show app version and exit",
     )
     commands = parser.add_mutually_exclusive_group()
-    commands.add_argument(
-        "--show-card", action="store_true", help="show personal identity card"
-    )
-    commands.add_argument(
-        "--add-contact", action="store_true", help="add contact to trusted list"
-    )
-    commands.add_argument(
-        "--remove-contact", action="store_true", help="remove contact from trusted list"
-    )
-    commands.add_argument(
-        "--list-contacts", action="store_true", help="list contacts from trusted list"
-    )
+    commands.add_argument("--show-card", action="store_true", help="show personal identity card")
+    commands.add_argument("--add-contact", action="store_true", help="add contact to trusted list")
+    commands.add_argument("--remove-contact", action="store_true", help="remove contact from trusted list")
+    commands.add_argument("--list-contacts", action="store_true", help="list contacts from trusted list")
     args = parser.parse_args()
 
     ident = identity_mod.load_or_create_identity_interactive()
@@ -241,18 +227,14 @@ def _run() -> int:
         network.start_ack_watchdog()
         print("Starting...")
 
-        onion = onion_service_mod.OnionService(
-            storage, network
-        )  # idle until the "Use Tor/Onion network" setting is on
+        onion = onion_service_mod.OnionService(storage, network)  # idle until the "Use Tor/Onion network" setting is on
         app = RedoubtApp(ident, storage, network, onion)
         app.run()
         return 0
     finally:  # at quit, on errors and after CLI commands
         if network_running:
             try:
-                network.broadcast_presence(
-                    "offline", wait=1.0
-                )  # parallel, live sessions only, 1s global cap
+                network.broadcast_presence("offline", wait=1.0)  # parallel, live sessions only, 1s global cap
             except Exception:
                 logger.exception("Error broadcasting offline presence")
             try:

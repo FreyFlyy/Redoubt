@@ -16,9 +16,7 @@ def test_fingerprint_is_sha256_hex():
 def test_key_serialization_roundtrip():
     priv = crypto.generate_x25519_keypair()
     priv2 = crypto.private_key_from_raw(crypto.private_key_to_raw(priv))
-    assert crypto.public_key_to_raw(priv.public_key()) == crypto.public_key_to_raw(
-        priv2.public_key()
-    )
+    assert crypto.public_key_to_raw(priv.public_key()) == crypto.public_key_to_raw(priv2.public_key())
     pub_raw = crypto.public_key_to_raw(priv.public_key())
     assert len(pub_raw) == 32
     assert crypto.public_key_to_raw(crypto.public_key_from_raw(pub_raw)) == pub_raw
@@ -26,9 +24,7 @@ def test_key_serialization_roundtrip():
 
 def test_x25519_shared_secret_is_symmetric():
     a, b = crypto.generate_x25519_keypair(), crypto.generate_x25519_keypair()
-    assert crypto.x25519_shared_secret(
-        a, b.public_key()
-    ) == crypto.x25519_shared_secret(b, a.public_key())
+    assert crypto.x25519_shared_secret(a, b.public_key()) == crypto.x25519_shared_secret(b, a.public_key())
 
 
 def test_vault_roundtrip_and_nonce_uniqueness(vault_key):
@@ -72,12 +68,8 @@ def test_real_argon2id_parameters_run():
 def test_root_key_independent_of_nonce_order():
     secret = os.urandom(32)
     n1, n2 = os.urandom(16), os.urandom(16)
-    assert crypto.derive_root_key(secret, n1, n2) == crypto.derive_root_key(
-        secret, n2, n1
-    )
-    assert crypto.derive_root_key(secret, n1, n2) != crypto.derive_root_key(
-        secret, n1, os.urandom(16)
-    )
+    assert crypto.derive_root_key(secret, n1, n2) == crypto.derive_root_key(secret, n2, n1)
+    assert crypto.derive_root_key(secret, n1, n2) != crypto.derive_root_key(secret, n1, os.urandom(16))
 
 
 def test_wire_key_binds_all_inputs():
@@ -115,9 +107,7 @@ def test_message_aead_roundtrip_and_aad_binding():
     nonce, ct = crypto.encrypt_message(mk, "ciao àèì 🔐", aad)
     assert crypto.decrypt_message(mk, nonce, ct, aad) == "ciao àèì 🔐"
     with pytest.raises(InvalidTag):
-        crypto.decrypt_message(
-            mk, nonce, ct, b"MESSAGE|id|sender|1|1"
-        )  # header changed
+        crypto.decrypt_message(mk, nonce, ct, b"MESSAGE|id|sender|1|1")  # header changed
     with pytest.raises(InvalidTag):
         crypto.decrypt_message(os.urandom(32), nonce, ct, aad)
 
@@ -130,9 +120,7 @@ def test_root_key_depends_on_the_key_material(idx):
     assert len(base) == 32
     flipped = bytearray(ikm)
     flipped[idx] ^= 1
-    assert base != crypto.derive_root_key(
-        bytes(flipped), n1, n2
-    )  # every term/byte matters
+    assert base != crypto.derive_root_key(bytes(flipped), n1, n2)  # every term/byte matters
     assert base == crypto.derive_root_key(ikm, n1, n2)
     # Dropping any of the three DH terms (or all input) yields a different key
     assert base != crypto.derive_root_key(b"", n1, n2)
@@ -144,9 +132,7 @@ def test_root_key_and_wire_key_are_domain_separated():
     """Same DH material feeds both KDFs; knowing the wire key must not give the root key (and vice versa)"""
     dh_ee, t1, t2 = os.urandom(32), os.urandom(32), os.urandom(32)
     n1, n2 = os.urandom(16), os.urandom(16)
-    assert crypto.derive_wire_key(dh_ee, t1, t2) != crypto.derive_root_key(
-        dh_ee + t1 + t2, n1, n2
-    )
+    assert crypto.derive_wire_key(dh_ee, t1, t2) != crypto.derive_root_key(dh_ee + t1 + t2, n1, n2)
 
 
 def test_ratchet_step_outputs_are_independent_of_the_other_branch():

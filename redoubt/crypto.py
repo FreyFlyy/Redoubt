@@ -61,7 +61,9 @@ def fingerprint_of(pubkey_raw: bytes) -> str:
 
 # Argon2id parameters (anti brute-force)
 ARGON2ID_TIME_COST = 4
-ARGON2ID_MEMORY_COST_KIB = 262144  # =256 MiB RAM for every try, limits mass brute force attacks and slows down the process
+ARGON2ID_MEMORY_COST_KIB = (
+    262144  # =256 MiB RAM for every try, limits mass brute force attacks and slows down the process
+)
 ARGON2ID_PARALLELISM = 4
 
 # Key separation labels for vault key derivation
@@ -113,29 +115,25 @@ def vault_decrypt(key: bytes, blob: bytes) -> bytes:
 ## Handshake (X25519 + Root Key + Wire Key)
 
 
-def x25519_shared_secret(
-    my_priv: X25519PrivateKey, their_pub: X25519PublicKey
-) -> bytes:
+def x25519_shared_secret(my_priv: X25519PrivateKey, their_pub: X25519PublicKey) -> bytes:
     """Compute X25519 shared secret (MyPriv, TheirPub)"""
     return my_priv.exchange(their_pub)
 
 
 def derive_root_key(shared_secret: bytes, nonce_a: bytes, nonce_b: bytes) -> bytes:
-    """Derive the initial Root Key of the Double Ratchet using HKDF-SHA256, alphabetically sorting the two nonces to derive a deterministic salt.
-    `shared_secret` MUST contain ephemeral DH outputs (dh_ee || term1 || term2): never feed it static-static DH only, or a stolen identity key recomputes the root of every recorded session"""
+    """Derive the initial Root Key of the Double Ratchet using HKDF-SHA256, alphabetically sorting the two nonces
+    to derive a deterministic salt.
+    `shared_secret` MUST contain ephemeral DH outputs (dh_ee || term1 || term2): never feed it static-static DH
+    only, or a stolen identity key recomputes the root of every recorded session"""
     ordered = sorted([nonce_a, nonce_b])
     salt = ordered[0] + ordered[1]
-    hkdf = HKDF(
-        algorithm=hashes.SHA256(), length=32, salt=salt, info=b"PRIVACY IS A RIGHT"
-    )
+    hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=b"PRIVACY IS A RIGHT")
     return hkdf.derive(shared_secret)
 
 
 def initial_chain_key(root_key: bytes, fingerprint: str) -> bytearray:
     """Initialize the Chain Key for a specific conversation direction using HMAC-SHA256"""
-    digest = hmac.new(
-        root_key, b"REGAIN PRIVACY" + fingerprint.encode("utf-8"), hashlib.sha256
-    ).digest()
+    digest = hmac.new(root_key, b"REGAIN PRIVACY" + fingerprint.encode("utf-8"), hashlib.sha256).digest()
     return bytearray(digest)
 
 
@@ -146,9 +144,7 @@ def ratchet_step(chain_key):
     """Advance the symmetric KDF chain key by one step (Signal-like ratchet)"""
     ck = bytes(chain_key)  # Get clean bytes
     message_key = hmac.new(ck, b"YOU CANNOT SPY US", hashlib.sha256).digest()
-    next_chain_key = bytearray(
-        hmac.new(ck, b"WE DEMAND PRIVACY", hashlib.sha256).digest()
-    )
+    next_chain_key = bytearray(hmac.new(ck, b"WE DEMAND PRIVACY", hashlib.sha256).digest())
     return message_key, next_chain_key
 
 
@@ -163,9 +159,7 @@ def encrypt_message(message_key: bytes, plaintext: str, aad: bytes):
     return nonce, ct
 
 
-def decrypt_message(
-    message_key: bytes, nonce: bytes, ciphertext: bytes, aad: bytes
-) -> str:
+def decrypt_message(message_key: bytes, nonce: bytes, ciphertext: bytes, aad: bytes) -> str:
     """Decrypt an AES-256-GCM ciphertext and verify its authenticity and AAD"""
     aesgcm = AESGCM(message_key)
     return aesgcm.decrypt(nonce, ciphertext, aad).decode("utf-8")

@@ -124,22 +124,16 @@ def test_turning_the_switch_on_saves_the_setting_and_starts_onion_in_the_backgro
             app.screen.query_one("#use_tor_switch", Switch).value = True
             await settle(pilot, 20)
             assert ui.load_settings()[ui.SETTING_USE_TOR] is True and fake.enabled == 1
-            assert "published" in str(
-                app.screen.query_one("#tor_status", Static).render()
-            )
+            assert "published" in str(app.screen.query_one("#tor_status", Static).render())
             assert ADDR in str(app.screen.query_one("#onion_address", Static).render())
             app.screen.query_one("#use_tor_switch", Switch).value = False
             await settle(pilot, 20)
-            assert (
-                ui.load_settings()[ui.SETTING_USE_TOR] is False and fake.disabled == 1
-            )
+            assert ui.load_settings()[ui.SETTING_USE_TOR] is False and fake.disabled == 1
 
     run(go())
 
 
-def test_missing_tor_opens_the_install_helper_and_cancelling_turns_the_switch_back_off(
-    env, monkeypatch
-):
+def test_missing_tor_opens_the_install_helper_and_cancelling_turns_the_switch_back_off(env, monkeypatch):
     monkeypatch.setattr(ui.tor_manager, "find_tor_binary", lambda d=None: None)
     ident, store = env
     fake = FakeOnion(outcome=osvc.NEED_INSTALL)
@@ -152,9 +146,7 @@ def test_missing_tor_opens_the_install_helper_and_cancelling_turns_the_switch_ba
             app.screen.query_one("#use_tor_switch", Switch).value = True
             await settle(pilot, 20)
             assert isinstance(app.screen, ui.TorSetupScreen)
-            assert app.screen.query_one(
-                "#tor_command", Static
-            )  # shows the exact command / manual steps
+            assert app.screen.query_one("#tor_command", Static)  # shows the exact command / manual steps
             app.screen.query_one("#cancel", Button).press()
             await settle(pilot, 30)
             assert isinstance(app.screen, ui.SettingsScreen)
@@ -167,9 +159,7 @@ def test_missing_tor_opens_the_install_helper_and_cancelling_turns_the_switch_ba
 def test_install_helper_check_again_succeeds_when_tor_appears(env, monkeypatch):
     ident, store = env
     fake = FakeOnion(outcome=osvc.NEED_INSTALL)
-    monkeypatch.setattr(
-        ui.tor_manager, "find_tor_binary", lambda d=None: None
-    )  # whatever this machine has
+    monkeypatch.setattr(ui.tor_manager, "find_tor_binary", lambda d=None: None)  # whatever this machine has
 
     async def go():
         app = ui.RedoubtApp(ident, store, FakeNet(), fake)
@@ -180,9 +170,7 @@ def test_install_helper_check_again_succeeds_when_tor_appears(env, monkeypatch):
             await settle(pilot)
             assert isinstance(app.screen, ui.TorSetupScreen)  # still missing
             fake.outcome = osvc.READY
-            monkeypatch.setattr(
-                ui.tor_manager, "find_tor_binary", lambda d=None: "/usr/bin/tor"
-            )
+            monkeypatch.setattr(ui.tor_manager, "find_tor_binary", lambda d=None: "/usr/bin/tor")
             app.screen.query_one("#check", Button).press()
             await settle(pilot, 20)
             assert fake.enabled == 1  # installed -> onion started again
@@ -233,9 +221,7 @@ def test_adding_an_onion_contact_shows_the_prefix_and_keeps_the_ip_twin_separate
         async with app.run_test(size=(120, 50)) as pilot:
             app.push_screen(ui.AddContactScreen(store, ident), app.contact_added)
             await settle(pilot)
-            for fid, val in zip(
-                ui.AddContactScreen.FIELD_ORDER, ("Bob", ADDR, pub, fp)
-            ):
+            for fid, val in zip(ui.AddContactScreen.FIELD_ORDER, ("Bob", ADDR, pub, fp), strict=False):
                 app.screen.query_one(f"#{fid}", Input).value = val
             app.screen.submit()
             await settle(pilot, 10)
@@ -259,14 +245,12 @@ def test_add_form_reports_onion_validation_errors(env):
             for fid, val in zip(
                 ui.AddContactScreen.FIELD_ORDER,
                 ("Bob", ADDR[:-8] + "xxxx.onion", pub, fp),
+                strict=False,
             ):
                 app.screen.query_one(f"#{fid}", Input).value = val
             app.screen.submit()
             await settle(pilot)
-            assert (
-                "onion"
-                in str(app.screen.query_one("#form_error", Static).render()).lower()
-            )
+            assert "onion" in str(app.screen.query_one("#form_error", Static).render()).lower()
             assert store.list_contacts() == []
 
     run(go())
@@ -291,20 +275,11 @@ def test_contact_list_and_card_show_onion_information_and_revoke_only_the_onion_
             app.menu_chosen("contacts")
             await settle(pilot)
             text = " ".join(str(w.render()) for w in app.screen.query(".contact_info"))
-            assert (
-                "(On) Bob" in text
-                and f"Onion: {ADDR}" in text
-                and "IP: 10.0.0.1" in text
-            )
-            assert (
-                text.count(cv.format_fingerprint(fp)) == 2
-            )  # the REAL fingerprint for both
+            assert "(On) Bob" in text and f"Onion: {ADDR}" in text and "IP: 10.0.0.1" in text
+            assert text.count(cv.format_fingerprint(fp)) == 2  # the REAL fingerprint for both
             app.revoke_contact(fp + "-onion")
             await settle(pilot)
-            assert (
-                store.get_contact(fp) is not None
-                and store.get_contact(fp + "-onion") is None
-            )
+            assert store.get_contact(fp) is not None and store.get_contact(fp + "-onion") is None
 
     run(go())
 

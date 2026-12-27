@@ -72,6 +72,13 @@ jobs:
           python-version: "3.12.16"
           architecture: x64
 
+      - name: Install Ruff
+        run: pip install ruff==0.14.10
+      - name: Check coding standards (Ruff)
+        run: |
+          ruff check .
+          ruff format --check .
+
       - name: System libraries and Tor
         run: |
           sudo apt-get update

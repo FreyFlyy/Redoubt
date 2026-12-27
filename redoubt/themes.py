@@ -8,14 +8,18 @@ from textual.theme import Theme
 
 # Rules for creating a new theme:
 # 1. Add a Theme() object following the structure below
-# 2. Add the theme to the imports in ui.py:imports, in the THEMES list and in the THEME_ORDER according to the wanted order in ui.py:RedoubtApp (ctrl+T cycles from first to last and loops)
+# 2. Add the theme to the imports in ui.py:imports, in the THEMES list and in the THEME_ORDER according to the
+#    wanted order in ui.py:RedoubtApp (ctrl+T cycles from first to last and loops)
 # 3. Some general rules to what every variable changes in the UI:
 # ------------------------------------------------------------------
-# - primary -> vertical separator contacts/chat (chat focus), textbox outline (unfocused), selected contact box, "YOU" name in chat, right button in popups (clear history & quit app)
+# - primary -> vertical separator contacts/chat (chat focus), textbox outline (unfocused), selected contact box,
+#   "YOU" name in chat, right button in popups (clear history & quit app)
 # - secondary -> vertical separator contacts/chat (contacts focus), textbox outline (focused), other-peer name in chat
 # - accent -> ^X commands (bottom panel)
-# - background -> chat portion background (right tab), popup background blur (i.e. background of popup background) | (ALSO HAS EFFECT ON SCREEN TEXT!!)
-# - surface -> contacts portion background (left tab), textbox background, left button in popups (clear history & quit app)
+# - background -> chat portion background (right tab), popup background blur (i.e. background of popup background)
+#   | (ALSO HAS EFFECT ON SCREEN TEXT!!)
+# - surface -> contacts portion background (left tab), textbox background, left button in popups
+#   (clear history & quit app)
 # - panel -> bottom (command palette & status bar) and top panel ("Redoubt", current theme), popup background
 # - success -> online dot, new message color
 # - warning -> approaching max bytes per message (color of the text on the right of the textbox), currently 2300/2500

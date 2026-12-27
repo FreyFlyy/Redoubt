@@ -17,13 +17,12 @@ import urllib.request
 ## Variables
 
 REPO = "FreyFlyy/Redoubt"
-API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"  # latest PUBLISHED release (drafts and pre-releases excluded)
+# latest PUBLISHED release (drafts and pre-releases excluded)
+API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPO}/releases"
 
 TIMEOUT_SECONDS = 5.0
-MAX_RESPONSE_BYTES = (
-    1024 * 1024
-)  # a legitimate response is a few KB: refuse anything abnormal
+MAX_RESPONSE_BYTES = 1024 * 1024  # a legitimate response is a few KB: refuse anything abnormal
 
 _VERSION_RE = re.compile(r"v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})")
 
@@ -33,7 +32,8 @@ class UpdateCheckError(Exception):
 
 
 def parse_version(text) -> tuple:
-    """'x.y.z' or 'vx.y.z' -> (x, y, z). Anything else (pre-release suffixes included) is rejected, as pre-releases are NOT ready for deployment"""
+    """'x.y.z' or 'vx.y.z' -> (x, y, z).
+    Anything else (pre-release suffixes included) is rejected, as pre-releases are NOT ready for deployment"""
     if not isinstance(text, str):
         raise UpdateCheckError("Version is not a string")
     match = _VERSION_RE.fullmatch(text.strip())

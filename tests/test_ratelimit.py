@@ -8,9 +8,7 @@ from redoubt import ratelimit
 @pytest.fixture
 def clock(monkeypatch):
     now = [1000.0]
-    monkeypatch.setattr(
-        ratelimit, "time", types.SimpleNamespace(monotonic=lambda: now[0])
-    )
+    monkeypatch.setattr(ratelimit, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
     return now
 
 
