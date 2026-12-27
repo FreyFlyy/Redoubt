@@ -486,6 +486,14 @@ jobs:
           name: release-assets
           path: release
 
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release/Redoubt-${{ needs.validate.outputs.version }}-x86_64.AppImage
+            release/Redoubt-${{ needs.validate.outputs.version }}-windows-x86_64.zip
+            release/SHA256SUMS
+
       - name: Create GitHub Release and attach assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -512,11 +520,3 @@ jobs:
           gh "${ARGS[@]}"
 
           gh release view "$TAG" --json url --jq .url >> "$GITHUB_STEP_SUMMARY" || true
-
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            release/Redoubt-${{ needs.validate.outputs.version }}-x86_64.AppImage
-            release/Redoubt-${{ needs.validate.outputs.version }}-windows-x86_64.zip
-            release/SHA256SUMS
