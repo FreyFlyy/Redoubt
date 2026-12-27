@@ -255,6 +255,7 @@ def test_release_signing_key_is_pinned_outside_docs_copy():
     with open(os.path.join(ROOT, "docs", "release-signing-key.pub"), encoding="utf-8") as f:
         key = " ".join(f.read().split()[:2])
     for rel in (
+        "SECURITY.md",
         os.path.join(".github", "workflows", "build-release.yml"),
         os.path.join("developers", "p6_verify_tag.sh"),
     ):
@@ -284,6 +285,7 @@ def test_p6_verify_tag_requires_valid_signature(tmp_path):
     env = dict(
         os.environ,
         GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL=os.devnull,
         GIT_AUTHOR_NAME="Test Signer",
         GIT_AUTHOR_EMAIL=email,
         GIT_COMMITTER_NAME="Test Signer",
@@ -306,6 +308,9 @@ def test_p6_verify_tag_requires_valid_signature(tmp_path):
     script = os.path.join(DEV_DIR, "p6_verify_tag.sh")
     script_env = dict(env, REDOUBT_SIGNING_KEY=f"{key}.pub", REDOUBT_SIGNING_PRINCIPAL=email)
     r = run([bash, script, "v1.2.3", commit], cwd=repo, env=script_env)
+    assert r.returncode == 0, r.stderr
+
+    r = run([bash, script, "v1.2.3", commit], cwd=repo, env=dict(script_env, REDOUBT_P6_LOCAL_ONLY="1"))
     assert r.returncode == 0, r.stderr
 
     r = run([bash, script, "v1.2.4", commit], cwd=repo, env=script_env)

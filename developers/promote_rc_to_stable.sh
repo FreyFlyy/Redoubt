@@ -30,6 +30,12 @@ done
 
 REMOTE="$(git ls-remote --tags origin "refs/tags/$TAG")"
 [[ -z "$REMOTE" ]] || fail "tag $TAG already exists"
+GPF_FORMAT="$(git config --get gpg.format 2>/dev/null || true)"
+[[ "$GPF_FORMAT" == "ssh" ]] || fail "gpg.format must be ssh for SSH-signed release tags (run: git config gpg.format ssh)"
 git tag -s "$TAG" -m "Release $TAG (Validated-RC: $RC)"
+if ! REDOUBT_P6_LOCAL_ONLY=1 ./developers/p6_verify_tag.sh "$TAG" "$(git rev-parse HEAD)"; then
+  git tag -d "$TAG" >/dev/null 2>&1 || true
+  fail "local tag $TAG failed pre-push signature verification; tag removed and not pushed"
+fi
 git push origin "$TAG"
 ./developers/p6_verify_tag.sh "$TAG" "$(git rev-parse HEAD)"

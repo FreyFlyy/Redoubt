@@ -433,7 +433,7 @@ A later success never erases this record.
 
 - [ ] **9.1** `vX.Y.Z` has never been pushed before (`git ls-remote --tags origin 'vX.Y.Z'` prints nothing).
 - [ ] **9.2 Create and push the signed annotated tag:** `./developers/promote_rc_to_stable.sh vX.Y.Z-rc.N`
-  - The script tags only if `HEAD` equals `origin/main`, its parent is the RC commit, only the release files changed, and the version files differ by one line each. It writes the `Validated-RC` trailer, which must name the candidate from step 8.1, signs the tag with `git tag -s`, and verifies signature, remote and commit with `p6_verify_tag.sh`.
+  - The script tags only if `HEAD` equals `origin/main`, its parent is the RC commit, only the release files changed, and the version files differ by one line each. It requires `gpg.format=ssh`, writes the `Validated-RC` trailer naming the candidate from step 8.1, signs the tag with `git tag -s`, verifies the local signature against the pinned key **before** pushing (deleting the local tag on failure so an invalid tag cannot consume the version), then pushes and verifies signature, remote and commit with `p6_verify_tag.sh`.
   - Pushing the tag **starts the release workflow automatically**.
   - If the script refuses because of the parent or the diff: do not tag. Start a new RC cycle.
 - [ ] **9.3 Verify locally:**

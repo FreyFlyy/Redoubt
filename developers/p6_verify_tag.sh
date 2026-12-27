@@ -9,9 +9,9 @@
 # Checks:
 #   1. tag exists locally and is annotated (object type == tag)
 #   2. tag carries a valid SSH signature from the pinned release signing key
-#   3. remote origin has the tag (tag object + peeled commit)
-#   4. remote peeled commit == local peeled commit
-#   5. peeled commit == EXPECTED_COMMIT
+#   3. peeled commit == EXPECTED_COMMIT
+#   4. remote origin has the tag (tag object + peeled commit)
+#   5. remote peeled commit == local peeled commit
 #
 # The trust anchor is the public key pinned below (same key documented in
 # docs/release-signing-key.pub), NOT the copy in the checked-out tree: a tag
@@ -20,6 +20,7 @@
 # Environment overrides (key rotation / testing):
 #   REDOUBT_SIGNING_KEY        public key file replacing the pinned key
 #   REDOUBT_SIGNING_PRINCIPAL  allowed-signers principal (default: francesco.scolz@gmail.com)
+#   REDOUBT_P6_LOCAL_ONLY=1    verify the local tag + signature only (no remote checks)
 #
 # Exit codes: 0 = OK; 1 = mismatch / not annotated / invalid signature / missing; 2 = usage.
 set -euo pipefail
@@ -69,7 +70,15 @@ if ! SIGNATURE_OUTPUT="$(git -c gpg.ssh.allowedSignersFile="$ALLOWED_SIGNERS" ve
 fi
 ok "SSH signature verified for $SIGNING_PRINCIPAL"
 
-# 3 & 4. remote origin
+# 3. peeled == intended commit
+[[ "$LOCAL_PEELED" = "$EXPECTED" ]] || fail "peeled commit $LOCAL_PEELED != intended $EXPECTED"
+
+if [[ "${REDOUBT_P6_LOCAL_ONLY:-0}" == "1" ]]; then
+  echo "== P6: local tag $TAG verified (annotated, signed, commit $LOCAL_PEELED) =="
+  exit 0
+fi
+
+# 4 & 5. remote origin
 REMOTE="$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}" 2>/dev/null || true)"
 [[ -n "$REMOTE" ]] || fail "tag $TAG not found on remote origin"
 
@@ -80,9 +89,6 @@ REMOTE_PEELED="$(printf '%s\n' "$REMOTE" | sed -n '2p' | cut -f1)"
 [[ -n "$REMOTE_PEELED" ]] || fail "remote peeled commit missing for $TAG"
 [[ "$REMOTE_TAG_OBJ" = "$LOCAL_TAG_OBJ" ]] || fail "remote tag object differs from local"
 [[ "$REMOTE_PEELED" = "$LOCAL_PEELED" ]] || fail "remote peeled commit differs from local"
-
-# 5. peeled == intended commit
-[[ "$LOCAL_PEELED" = "$EXPECTED" ]] || fail "peeled commit $LOCAL_PEELED != intended $EXPECTED"
 
 ok "remote peeled commit $REMOTE_PEELED matches intended commit $EXPECTED"
 echo "== P6: tag $TAG verified (annotated, signed, remote matches, commit $LOCAL_PEELED) =="

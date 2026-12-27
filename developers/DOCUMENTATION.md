@@ -59,6 +59,7 @@ Procedure P6: verifies that a release tag is annotated, SSH-signed with the rele
 
 - `TAG`: tag name, e.g. `v2.3.2-rc.7` or `v2.3.2`.
 - `EXPECTED_COMMIT`: full expected commit SHA. Defaults to `git rev-parse HEAD`.
+- `REDOUBT_P6_LOCAL_ONLY=1`: verify only the local annotated tag, signature and target commit (skip remote `origin` checks); used by `promote_rc_to_stable.sh` before pushing.
 
 ### What it checks
 
@@ -226,4 +227,4 @@ The argument is mandatory and names the `VALIDATED` candidate.
 - both version declarations equal `X.Y.Z` and the notes heading is `# Redoubt vX.Y.Z`;
 - the tag `vX.Y.Z` does not exist on `origin`.
 
-It then creates the SSH-signed annotated tag `vX.Y.Z` with message `Release vX.Y.Z (Validated-RC: vX.Y.Z-rc.N)` (`git tag -s`), pushes it and verifies signature, remote and commit with `p6_verify_tag.sh`.
+It requires `gpg.format=ssh`, creates the SSH-signed annotated tag `vX.Y.Z` with message `Release vX.Y.Z (Validated-RC: vX.Y.Z-rc.N)` (`git tag -s`), verifies the local tag signature against the pinned key before pushing (removing the local tag and aborting on failure so no unsigned/wrongly signed tag is pushed), then pushes it and verifies signature, remote and commit with `p6_verify_tag.sh`.
