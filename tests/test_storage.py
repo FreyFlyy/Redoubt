@@ -115,6 +115,18 @@ def test_enqueue_outgoing_message_rolls_back_when_outbox_write_fails(db):
     assert not db.has_pending(FP1)
 
 
+def test_enqueue_outgoing_message_does_not_ignore_constraint_violations(db):
+    with pytest.raises(sqlcipher.IntegrityError):
+        db.enqueue_outgoing_message("m1", None, 1234, "bad contact")
+    assert not db.message_exists("m1")
+    assert not db.outbox_has("m1")
+
+    with pytest.raises(sqlcipher.IntegrityError):
+        db.enqueue_outgoing_message("m2", FP1, None, "bad timestamp")
+    assert not db.message_exists("m2")
+    assert not db.outbox_has("m2")
+
+
 def test_delete_contact_cascades(db):
     db.add_contact(FP1, "Bob", "1.1.1.1", 1, "k")
     db.store_message("m1", FP1, "in", 1, "x")

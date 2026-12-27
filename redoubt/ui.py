@@ -1618,8 +1618,13 @@ class RedoubtApp(App):
             self.query_one("#statusbar", Static).update("⚠️ Cannot send message: storage error (see log)")
             return
 
-        # Send message on the network
-        self.network.send_text(self.current_contact, text, msg_id=msg_id)
+        # Start delivery. The row is already persisted and queued, so even if this
+        # fails the message stays pending and the UI must still reflect it.
+        try:
+            self.network.send_text(self.current_contact, text, msg_id=msg_id)
+        except Exception as e:
+            logger.exception(f"Cannot start sending message {msg_id}: {e}")
+            self.query_one("#statusbar", Static).update("⚠️ Cannot send message now: it stays pending and will be retried")
 
         # Update UI (preview and history)
         self.update_preview(self.current_contact, text, timestamp_ms)

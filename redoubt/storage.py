@@ -348,23 +348,27 @@ class Storage:
         """Atomically store an outgoing history row and enqueue it in the outbox.
 
         Both writes share the same message id and timestamp and are committed in
-        a single transaction. INSERT OR IGNORE keeps retries idempotent. If either
-        write fails, the transaction is rolled back so no orphan history row remains.
+        a single transaction. ON CONFLICT(id) DO NOTHING keeps duplicate-id retries
+        idempotent without masking NOT NULL or other constraint violations. If
+        either write fails, the transaction is rolled back so no orphan history
+        row remains.
         """
         message_blob = self._encrypt_message(plaintext, None)
         outbox_blob = crypto.vault_encrypt(self.db_key, plaintext.encode("utf-8"))
         with self._lock:
             try:
                 self.conn.execute(
-                    "INSERT OR IGNORE INTO messages "
+                    "INSERT INTO messages "
                     "(id, contact_fingerprint, direction, timestamp, encrypted_blob, unreceived) "
-                    "VALUES (?, ?, 'out', ?, ?, 0)",
+                    "VALUES (?, ?, 'out', ?, ?, 0) "
+                    "ON CONFLICT(id) DO NOTHING",
                     (msg_id, contact_fingerprint, timestamp, message_blob),
                 )
                 self.conn.execute(
-                    "INSERT OR IGNORE INTO outbox "
+                    "INSERT INTO outbox "
                     "(id, contact_fingerprint, message_at_rest, created_at, attempts) "
-                    "VALUES (?, ?, ?, ?, 0)",
+                    "VALUES (?, ?, ?, ?, 0) "
+                    "ON CONFLICT(id) DO NOTHING",
                     (msg_id, contact_fingerprint, outbox_blob, timestamp),
                 )
                 self.conn.commit()
