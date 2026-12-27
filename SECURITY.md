@@ -95,6 +95,12 @@ Do not test against other people's Redoubt instances without their explicit cons
 
 ---
 
+## Dependency monitoring
+
+Pinned dependencies are audited with pip-audit weekly, on dependency changes and on every release, and Dependabot alerts are enabled. Exploitable vulnerabilities are fixed by updating the affected dependency; findings considered unexploitable are documented with a justification.
+
+---
+
 ## Verifying releases
 
 Release artifacts are published on the [Releases page](https://github.com/FreyFlyy/Redoubt/releases)
