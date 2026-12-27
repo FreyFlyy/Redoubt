@@ -44,11 +44,11 @@ PART A — RELEASE CANDIDATE (RC).  Repeat with rc.1, rc.2, ... until one is VAL
         any failure at 3–7  →  F1 abandon this RC, fix on main, go back to 1 with rc.(N+1)
 
 PART B — STABLE.  Only from a VALIDATED RC
-  8 ONE version-only commit (+ final RELEASE_NOTES.md) → 9 Tag stable via promote_rc_to_stable.sh
+  8 ONE version-only commit via PR (PR_a_release.sh, squash merge) → 9 Tag stable via promote_rc_to_stable.sh
   →  10–11 CI builds, checks, writes SHA256SUMS and publishes the stable Release automatically
   →  12 YOU inspect the workflow run and the published stable Release
   →  13 YOU verify the published files  →  VERIFIED
-  →  14 Optional post-tag non-core updates (one or more commits), then push to main
+  →  14 Optional post-tag non-core updates (one or more commits), merged into main through a PR
         any release failure  →  F2 (BROKEN, or infrastructure retry)  →  new version, back to 1
 ```
 
@@ -211,8 +211,8 @@ A later success never erases this record.
   - Preconditions: tests already passed (the script does not run them); current branch is `prepare/vX.Y.Z-rc.N`; the only changes compared with `main` are in `RELEASE_NOTES.md`, `pyproject.toml` and `redoubt/__init__.py`, and all three are updated; the `release` label exists.
   - The script commits `Prepare vX.Y.Z-rc.N`, pushes the branch and opens a PR into `main` with that title and the `release` label. It does not merge and does not tag.
   - Its PR body names the nearest earlier tag (RC or stable) reachable from `main`. Check that `RELEASE_NOTES.md` starts from the same point.
-  - [ ] PR Tests pass and you have read the LLM review.
-  - [ ] Merge the PR.
+  - [ ] The PR is reviewed as defined in `RELEASE_STRUCTURE.md` §9.
+  - [ ] Merge it with **Squash and merge**.
   - [ ] Align `main` and check it (keep the local branch until this check is done):
     ```bash
     git switch main
@@ -392,51 +392,49 @@ A later success never erases this record.
 
 ## Phase 8 — Prepare the stable commit  **[YOU]**
 
-*Unlike an RC, the stable commit is made and pushed directly on `main`, without a PR: a merge commit would add to the history between the validated RC and the stable tag and break the one-commit rule.*
+*Goal: exactly one commit between the validated RC and the stable tag. It changes only the version numbers and the release notes, so the stable code is the validated code. It reaches `main` through a PR merged with **Squash and merge**, which produces a single commit on top of the RC commit.*
 
-*Goal: exactly one commit between the validated RC and the stable tag. It changes only the version numbers and the release notes, so the stable code is the validated code.*
-
-**Automation (phase 8 and steps 9.1 to 9.4 in one run):** `./developers/promote_rc_to_stable.sh [vX.Y.Z | vX.Y.Z-rc.N]` expects `redoubt/__init__.py` and `pyproject.toml` already set to stable `X.Y.Z` and `RELEASE_NOTES.md` already final for `vX.Y.Z`. It verifies both version declarations match and contain no `-rc` suffix, checks the `RELEASE_NOTES.md` heading, commits all pending changes as `Prepare vX.Y.Z`, pushes `main`, creates and pushes the annotated tag `vX.Y.Z` (with a `Validated-RC` trailer when the RC tag is passed), and verifies the tag remotely with P6. The tag push triggers the release workflow. See `developers/DOCUMENTATION.md` for full script documentation. The script lives in the repository, so it must be part of the validated RC commit: changing it afterwards breaks the one-commit rule.
-
-**Steps that remain manual:** the script does not select the validated candidate (8.1), edit `redoubt/__init__.py`, `pyproject.toml` or `RELEASE_NOTES.md` (8.2), run the full local test suite (8.4), inspect the commit and diff or the local tag (8.3 and 9.3), or confirm that the one-commit/parent constraints hold. It only validates the prepared declarations/notes, commits, pushes the commit and tag, and runs P6.
+**Automation:** `./developers/PR_a_release.sh X.Y.Z` opens the stable PR (8.5); `./developers/promote_rc_to_stable.sh vX.Y.Z-rc.N` checks the merged commit, tags it and verifies the tag (phase 9). Neither script selects the validated candidate, edits files or runs the tests. Both scripts must already be part of the validated RC commit.
 
 - [ ] **8.1 Identify the validated candidate.**
   - [ ] Same `X.Y.Z` as the stable you are preparing.
   - [ ] Its state is `VALIDATED` (no other state is acceptable).
   - [ ] The Pre-release exists, is a pre-release (not a draft), contains exactly the three required assets, and its tag and assets are unchanged.
   - [ ] You choose this candidate **explicitly**. It is never picked automatically as "the highest rc".
-- [ ] **8.2 Create one dedicated commit on `main`** (the stable tag must not point to the candidate commit, because the version files must change):
-  - [ ] Its **parent is the validated RC commit**. Nothing else was committed in between.
+- [ ] **8.2 Create the branch and edit the release files** (the stable tag must not point to the candidate commit, because the version files must change):
+  ```bash
+  git switch main
+  git pull --ff-only origin main
+  git switch -c prepare/vX.Y.Z
+  ```
+  - [ ] `main` is exactly at the validated RC commit. Nothing else was merged after it.
   - [ ] `__version__` in `redoubt/__init__.py`: `X.Y.Z-rc.N` → `X.Y.Z`.
   - [ ] `project.version` in `pyproject.toml`: `X.Y.Z-rc.N` → `X.Y.Z`.
   - [ ] `RELEASE_NOTES.md` is the final stable version, covering all changes since the **previous stable release** (not just since the RC).
   - [ ] No pre-release suffix remains in the version declarations.
   - [ ] **Nothing else changes**: no source, tests, dependencies, build or packaging configuration, CI/CD configuration, or other documentation.
   - If another change is needed: **stop**. Abandon the promotion and start a new candidate cycle.
-- [ ] **8.3 Verify the commit and the diff** (replace the examples with real values):
+- [ ] **8.3 Verify the diff:**
   ```bash
-  git merge-base --is-ancestor vX.Y.Z-rc.N <stable-commit>
-  [ "$(git rev-list --count vX.Y.Z-rc.N..<stable-commit>)" = 1 ] && echo ONE-COMMIT || echo NOT-ONE-COMMIT
-  [ "$(git rev-parse <stable-commit>^)" = "$(git rev-parse 'vX.Y.Z-rc.N^{commit}')" ] && echo PARENT-OK || echo PARENT-WRONG
-  git diff --stat vX.Y.Z-rc.N <stable-commit>
-  git diff vX.Y.Z-rc.N <stable-commit> -- . ':!RELEASE_NOTES.md'
+  git diff --stat vX.Y.Z-rc.N
+  git diff vX.Y.Z-rc.N -- . ':!RELEASE_NOTES.md'
   ```
-  - Expect: the first command prints nothing and succeeds (stable commit descends from the candidate); `ONE-COMMIT`; `PARENT-OK`; `--stat` lists `redoubt/__init__.py`, `pyproject.toml` and, if changed, `RELEASE_NOTES.md`; the last command shows only the two version-line changes.
-  - If not: stop, as above.
-- [ ] **8.4 Run the full local test suite** (as in step 1.5). No unexpected failures, errors or `XPASS`. Do this before pushing the commit.
-- [ ] **8.5 Publish the commit.** Working tree clean (`git status --short` empty); commit pushed to `main`; remote `main` contains it (`git ls-remote origin refs/heads/main`).
+  - Expect: only the three release files; the second command shows only the two version lines.
+  - If not: stop.
+- [ ] **8.4 Run the full local test suite** (as in step 1.5). No unexpected failures, errors or `XPASS`.
+- [ ] **8.5 Open and merge the PR.**
+  - [ ] `./developers/PR_a_release.sh X.Y.Z`
+  - [ ] The PR is reviewed as defined in `RELEASE_STRUCTURE.md` §9.
+  - [ ] Merge it with **Squash and merge**. A merge commit breaks the one-commit rule.
+  - [ ] `git switch main && git pull --ff-only origin main`
 
 ## Phase 9 — Tag the stable release  **[YOU]**
 
 - [ ] **9.1** `vX.Y.Z` has never been pushed before (`git ls-remote --tags origin 'vX.Y.Z'` prints nothing).
-- [ ] **9.2 Create and push the annotated tag with the validated-RC trailer:**
-  ```bash
-  git tag -a vX.Y.Z -m "Release vX.Y.Z (Validated-RC: vX.Y.Z-rc.N)"
-  git push origin vX.Y.Z
-  ```
-  - The `Validated-RC` trailer records which RC was validated; it must name the candidate from step 8.1, never an abandoned or unverified one. Passing `vX.Y.Z-rc.N` to `promote_rc_to_stable.sh` writes this trailer automatically.
-  - Pushing the tag **starts the release workflow automatically**, which builds and publishes the stable Release if all checks pass.
-  - Mistake before the `push`? Delete the local tag and redo. After the push, see F2.
+- [ ] **9.2 Create and push the annotated tag:** `./developers/promote_rc_to_stable.sh vX.Y.Z-rc.N`
+  - The script tags only if `HEAD` equals `origin/main`, its parent is the RC commit, only the release files changed, and the version files differ by one line each. It writes the `Validated-RC` trailer, which must name the candidate from step 8.1.
+  - Pushing the tag **starts the release workflow automatically**.
+  - If the script refuses because of the parent or the diff: do not tag. Start a new RC cycle.
 - [ ] **9.3 Verify locally:**
   ```bash
   git cat-file -t refs/tags/vX.Y.Z
@@ -549,6 +547,7 @@ Work from the current `main` tip, after fetching the stable tag and remote branc
 git fetch origin --tags
 git switch main
 git pull --ff-only origin main
+git switch -c docs/post-vX.Y.Z
 # Confirm that the stable tag is an ancestor of main.
 git merge-base --is-ancestor vX.Y.Z HEAD || { echo TAG-NOT-ANCESTOR; exit 1; }
 
@@ -614,7 +613,7 @@ Review every changed line. Confirm that all changes are genuinely non-core and d
 
 ### 14.5 Push and verify
 
-- [ ] Push the compliant `main` history using the repository's normal branch-protection process. Do not force-push or rewrite published history.
+- [ ] Push the branch, open a PR, have it reviewed (`RELEASE_STRUCTURE.md` §9) and merge it. Do not push directly to `main`, force-push or rewrite published history. After the merge, update local `main` and repeat 14.4 on it.
 - [ ] Verify the remote `main` SHA equals the intended final commit:
 
 ```bash
@@ -691,7 +690,7 @@ A failed test, or a failed source/config/build/packaging/checksum/compatibility/
 
 These are defined once so the phases do not repeat them. The commands are suggested tools; any equivalent method that gives the same evidence is acceptable. Run P1 to P6 on the **exact files downloaded from the release**, in an empty working folder; P7 describes the automated build and static checks performed by the release workflow after a tag push.
 
-**Automation:** repeatable steps and checks are also available as scripts in `developers/` (alternative to manual commands, exits `0` if all OK): `PR_a_release.sh` (step 1.4), `verify_versions.sh` (phase 1.2), `p6_verify_tag.sh` (P6), `p1_checksums.sh` (P1), `p2_appimage.sh` (P2), `promote_rc_to_stable.sh` (phase 8 and steps 9.1 to 9.4). Full script documentation is in `developers/DOCUMENTATION.md`.
+**Automation:** repeatable steps and checks are also available as scripts in `developers/` (alternative to manual commands, exits `0` if all OK): `PR_a_release.sh` (step 1.4), `verify_versions.sh` (phase 1.2), `p6_verify_tag.sh` (P6), `p1_checksums.sh` (P1), `p2_appimage.sh` (P2), `promote_rc_to_stable.sh` (step 9.2). Full script documentation is in `developers/DOCUMENTATION.md`.
 
 ## P1 — Verify checksums (always before launching anything)
 
@@ -790,8 +789,8 @@ Releasing `2.3.0`:
 1. `rc.1`: phases 1–2 done (local validation, release PR merged, annotated tag `v2.3.0-rc.1` pushed). The tag push starts the workflow; it builds and publishes the Pre-release, but phase 6 smoke test fails → **F1**. `v2.3.0-rc.1` = ABANDONED, marked in its Pre-release description. The tag stays forever. You fix it through a PR into `main`.
 2. `rc.2`: on `prepare/v2.3.0-rc.2` set both files and the notes, validate locally, open and merge the release PR, tag and push `v2.3.0-rc.2`. The workflow fails at `test` before `publish` → no Release is created → **F1**. `v2.3.0-rc.2` = ABANDONED, recorded in a GitHub issue for the tag. Fix the cause.
 3. `rc.3`: after its release PR is merged, tag and push `v2.3.0-rc.3`; the workflow passes all jobs and publishes the Pre-release with the three assets. Phase 6 on the downloaded files passes. `rc.3` = VALIDATED, frozen.
-4. Phase 8: prepare the stable commit: versions `2.3.0` in the two files, final `RELEASE_NOTES.md`; its parent is the `rc.3` commit; the diff shows only the permitted files.
-5. Phase 9: run `./developers/promote_rc_to_stable.sh v2.3.0-rc.3`. It verifies the files, commits `Prepare v2.3.0`, pushes `main`, creates and pushes the annotated tag `v2.3.0` with `Validated-RC: v2.3.0-rc.3`.
+4. Phase 8: on `prepare/v2.3.0` set versions `2.3.0` and the final notes, run `./developers/PR_a_release.sh 2.3.0`, squash merge.
+5. Phase 9: run `./developers/promote_rc_to_stable.sh v2.3.0-rc.3`. It checks the merged commit, then creates and pushes the annotated tag `v2.3.0` with `Validated-RC: v2.3.0-rc.3`.
 6. Phases 10–11: the tag push starts the workflow, which tests, scans, builds both stable artifacts, writes and verifies `SHA256SUMS`, and publishes the stable Release `v2.3.0` (not pre-release, marked latest) with the three assets.
 7. Phase 12: you inspect the workflow run and the published Release.
 8. Phase 13: you download the published files, run P1/P2/P3/P4/P5; all pass → `VERIFIED`.
