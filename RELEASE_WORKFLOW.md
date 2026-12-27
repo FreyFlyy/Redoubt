@@ -221,7 +221,7 @@ A later success never erases this record.
 - [ ] **1.5 Run the full tests locally.**
   - [ ] From the repository root:
     ```bash
-    PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing --cov-fail-under=75 tests/
+    PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing --cov-fail-under=90 tests/
     ```
   - [ ] **Read the whole report**, not only the exit code. In the final summary (`-ra`) check:
     - [ ] 0 failed, 0 errors.
@@ -289,7 +289,7 @@ A later success never erases this record.
 - [ ] **3.1** After pushing the annotated tag `vX.Y.Z-rc.N` (phase 2), `.github/workflows/build-release.yml` starts automatically for that tag.
 - [ ] **3.2** The workflow runs, in order:
   - `validate`: tag format `vX.Y.Z-rc.N`, annotated tag, peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z-rc.N`;
-  - `test`: complete pytest suite on the tagged commit (same command as phase 1, coverage ≥ 75), Python 3.12.16;
+  - `test`: complete pytest suite on the tagged commit (same command as phase 1, coverage ≥ 90), Python 3.12.16;
   - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt -ll --skip B104`;
   - `build-linux`: AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and constraints) + P2 static checks (glibc ≤ 2.35);
   - `build-windows`: ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, constraints) + P4 structure/hygiene/PE x86_64 checks;
@@ -457,7 +457,7 @@ A later success never erases this record.
 - [ ] **10.1** The push of tag `vX.Y.Z` starts `.github/workflows/build-release.yml` automatically.
 - [ ] **10.2** The workflow runs, in order:
   - `validate`: tag format `vX.Y.Z`, annotated tag, peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z`;
-  - `test`: complete pytest suite on the tagged commit (coverage ≥ 75), Python 3.12.16;
+  - `test`: complete pytest suite on the tagged commit (coverage ≥ 90), Python 3.12.16;
   - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt -ll --skip B104`;
   - `build-linux`: stable AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and constraints) + P2 static checks (glibc ≤ 2.35);
   - `build-windows`: stable ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, constraints) + P4 checks (structure `redoubt/Redoubt.exe` + `redoubt/_internal/...`, hygiene, PE x86_64);

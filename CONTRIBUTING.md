@@ -72,7 +72,7 @@ All contributions involving code must be tested before submission.
 Run the complete test suite from the repository root:
 
 ```bash
-PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing --cov-fail-under=75 tests/
+PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing --cov-fail-under=90 tests/
 ```
 
 Pull requests must not introduce unexpected test failures, errors, or regressions.
@@ -137,6 +137,16 @@ Submitting AI-generated code does not transfer responsibility to the AI tool or 
 Contributors are expected to understand, review, and take responsibility for everything they submit, regardless of its origin.
 
 The same review and acceptance criteria apply to all contributions.
+
+## 5.2. Developer Certificate of Origin (DCO)
+
+By submitting a contribution to Redoubt, you certify that you have the legal right to submit it under the project's license (`AGPL-3.0-only`) in accordance with the [Developer Certificate of Origin (DCO) v1.1](https://developercertificate.org).
+
+All non-trivial commits must include a `Signed-off-by` line in the commit message (which you can add automatically using `git commit -s`):
+
+```text
+Signed-off-by: Your Name <your.email@example.com>
+```
 
 ## 6. Security
 
