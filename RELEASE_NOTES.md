@@ -1,86 +1,68 @@
-# Redoubt v2.3.5-rc.1
+# Redoubt v2.3.5-rc.2
 
-This release candidate is a bugfix and robustness release on top of v2.3.4. It contains no new features and no database or wire-format changes: existing identities, databases, settings and contacts continue to work.
+This release candidate is a bugfix and robustness release on top of v2.3.5-rc.1. It contains no new application features and no database schema or wire-format changes: existing identities, databases, settings and contacts continue to work.
 
 ## Security
 
 No known exploited vulnerability fixes. Hardening:
 
-- Identity creation now writes `identity.enc` atomically (temp file + `os.replace`) and creates `~/.redoubt` with `0700` permissions instead of `0755`.
-- Network: one corrupt stored public key no longer aborts the whole shared-IP inbound handshake candidate loop; `PeerMismatch` from unknown IPs is now handled through the clean handshake-failure path instead of being logged as an unexpected error with a traceback.
-- The Windows installer now verifies the downloaded ZIP against the release `SHA256SUMS` before extraction, downloads auxiliary assets (icon, fonts) from the release tag instead of the moving `main` branch, stages the new files next to the installation and swaps them into place so a mid-install failure does not leave a broken installation, and resolves the latest release through the `/releases/latest` redirect instead of the unauthenticated GitHub API.
-- The release workflow's Windows ZIP hygiene checks materialize the archive listing once instead of piping `unzip -Z1` into `grep -q`, removing the risk of SIGPIPE-induced false passes or failures under `set -euo pipefail`.
-- `pyproject.toml` raises the `textual` floor from `>=0.60.0` to `>=8.2.8`, matching the APIs actually imported at module import time (`textual.theme.Theme`, etc.).
+- Vault migration now uses a persistent, crash-safe journal and a single atomic database swap: a partial identity migration, database build, or rename window can no longer leave the vault in a mixed state or silently start with an empty database. The journal stores only file basenames and phase metadata, never key material, salts or passphrases.
+- Pre-migration backups now include the SQLCipher `-wal`/`-shm` sidecars, the old WAL is checkpointed before the swap, and stale sidecars are removed so they can never be paired with the migrated database.
+- The migrated `.migrating` database is verified to open with the new database subkey and contain all required tables before it replaces the live database. Any skipped or undecryptable rows are reported without destroying the original database or its backup.
+- Master-key derivations are cached only for the duration of a single `migrate_if_needed()` call, keyed on the salt and actual Argon2id parameters, reducing worst-case KDF work (up to 8 derivations to at most 2) without keeping keys in module-level state or logs.
+- Release builds now generate GitHub/Sigstore build provenance attestations for the AppImage, Windows ZIP and `SHA256SUMS`, and the attestation runs before the release is created so publication is blocked if provenance generation fails.
+- CI coverage gates in PR tests and release builds were raised from 75% to 90%.
 
 ## Improvements
 
 ### Vault migration
 
-- Migration recovery: two crash-partial states (identity migrated to the current cost, database still on the legacy-derived key) no longer lock the user out with `WrongPassphraseError`; a legacy-key fallback was added.
-- Migration recovery: a crash between the database rename steps no longer silently starts with a fresh empty database: pre-migration backup/`.migrating` artifacts are detected at startup and recovery/completion runs, and database-open probes no longer create missing database files.
-- SQLCipher connections are now reliably closed when a migration fails, avoiding leaked connections on the failure path (especially on Windows).
+- Added a versioned, atomically written `redoubt.db.migration-journal` (mode `0600`, temp file + `fsync` + `os.replace` + best-effort directory `fsync`) with monotonic phases: `started` → `backups_created` → `identity_migrated` → `migrating_built` → `db_swapped` → `complete`.
+- Startup recovery is now phase-driven: an unswapped `.migrating` database is discarded, a verified swapped database is finalized with the usual confirmation prompt, and backups/artifacts are restored or cleaned deterministically. A missing, corrupt, or misleading journal falls back to artifact heuristics and never deletes a valid database or backup.
+- Database migration streams rows in bounded batches instead of loading whole tables into memory, re-encrypting and copying them into a freshly built database.
+- Backup names use microsecond timestamps with collision checks so rapid consecutive migration attempts cannot overwrite an earlier backup.
+- Identity and database migrations clean up temporary files and sidecars on failure and preserve the journal when rollback cannot fully restore the original files.
 
 ### Network and storage
 
-- Per-contact connect-lock and flush-lock wait budgets now match the true worst-case handshake duration (connect + wire-key exchange + two handshake reads + margin), avoiding spurious "Timed out connecting"/flush-lock skips for concurrent operations.
-- Network shutdown: `stop()` now closes the presence loop and in-flight onion handshakes deterministically, so no post-stop dials or onion sessions are installed after `stop_onion`.
-- Storage: a corrupt outbox row no longer wedges all pending messages for a contact (per-row decrypt error handling), and contacts whose stored JSON is missing fields render the existing decrypt-error placeholder instead of raising.
-- Ratchet: removed an unreachable skipped-key eviction loop and tightened the `commit_skipped` stale/destroyed-state contract.
-- Protocol/storage cleanups: `unb64()` now raises `TypeError` on non-string input as documented; fingerprint hex validation normalizes case so uppercase fingerprints match; `Storage`'s `db_path` default no longer freezes the import-time database path.
+- Outgoing messages are now persisted atomically: the outgoing history row and the outbox entry share one message id and millisecond timestamp in a single transaction. A failure on either write rolls back both, and `ON CONFLICT(id) DO NOTHING` makes duplicate-id retries idempotent without masking `NOT NULL` or other constraint violations.
+- The UI handles outgoing storage and send-start failures without crashing or leaving an orphan history row: a failed enqueue is reported in the status bar, while a failure to start delivery leaves the message pending and retryable with the UI still updated.
+- The outbox flush reuses the stored history timestamp when creating the history row from legacy outbox-only entries, and `created_at` now uses millisecond precision while preserving insertion order.
+- The ACK watchdog now verifies that a pending entry is still current before retransmitting, updating retry counters, or removing it. A stale snapshot can no longer delete a newer session's pending entry for the same message id, which could leave an already-resolved message stuck in the outbox.
 
 ### Tor/onion and UI
 
-- UI: the Tor off→on toggle race is reconciled — when a pending disable completes and the saved `use_tor_onion` setting is on while Tor is not ready, the onion service is restarted.
-- `OnionService.enable()` cancellation and Tor-failure window fixed: cancellation is cleared inside the operation lock, cancellation during startup aborts cleanly, and a Tor failure between `wait_ready()` and the READY transition is reported as an error instead of leaving the service READY over a dead Tor.
-- UI: regenerating the onion key clears the stale stored-key error state, so the settings dialog no longer suggests toggling the switch off and on to retry.
-- UI: the theme choice is persisted immediately on toggle instead of only on confirmed quit, and the byte counter warning color is refreshed for the current input.
-- UI: `render_history` no longer crashes with `KeyError` when the selected contact disappears; stale selection and the chat log are cleared on contact reload.
-- UI: Escape now cancels the clear-screen, quit and revoke confirmation dialogs like every other modal.
+- Onion key state is now distinguished as `missing`, `valid`, or `invalid`. When a stored onion seed is invalid, Settings explains that the stored key is unusable, stops suggesting a toggle off/on retry, and enables **New onion address** so the user can generate a replacement.
+- Regenerating the onion key clears the stored-key error state and returns the settings dialog to a valid state.
 
-### Shutdown, launcher and Tor manager
+### Packaging, CI and documentation
 
-- Application shutdown cleanup is exception-isolated: each step is guarded and the database close and identity wipe always run even if an earlier cleanup step raises.
-- Launcher: the application exit code is now propagated (`sys.exit(main())`), and the Windows console encoding (including stdin) is configured before importing the application.
-- `tor_manager`: an unexpected control-connection close now terminates the Tor process, the final post-kill wait handles `TimeoutExpired` instead of letting it escape, and a failed control send closes the connection/socket before raising `TorError`.
-
-### Packaging, build and documentation
-
-- The Windows build script's cache cleanup now removes files before their containing directories (and tolerates already-removed paths), keeping the remaining-content verification intact.
-- Documentation: corrected the wire-frame size description (4-byte length prefix + 4124-byte `MAX_FRAME_SIZE` = 4128-byte wire frame) and the contact-revocation UI path (`Menu` → `Contact list`).
-- `themes.py`: moved the module docstring above the `textual.theme` import so the module documentation is preserved.
+- `RELEASE_NOTES.md` and the version declarations were updated for `v2.3.5-rc.2`.
+- The release workflow generates build provenance before publishing the GitHub Release, with `id-token: write` and `attestations: write` permissions.
+- Added an advisory LLM-assisted pull-request review workflow (`LLM_PR_review.yml` / `scripts/llm_pr_review.py`) for repository pull requests; it posts review comments and never approves.
+- Added community and governance documentation: `CODE_OF_CONDUCT.md`, `GOVERNANCE.md`, and `docs/INDEX.md`. Expanded `CONTRIBUTING.md` with coding-style standards and the DCO requirement.
+- Updated `README.md` with OpenSSF and sponsor badges, a documentation index, V2.x roadmap and explicit non-goals, and build-from-source instructions for both Linux and Windows (including prerequisites and the Windows ZIP build procedure).
+- Expanded `ARCHITECTURE.md` with the vault migration design, atomic outgoing enqueue, and dependency-management policy.
+- Updated CI coverage references in documentation to the new 90% threshold and documented build provenance in the release workflow.
 
 ## Testing
 
-- Added regression tests covering the Tor toggle reconciliation, `OnionService` cancellation/failure windows, onion key regeneration state cleanup, immediate theme persistence, stale-contact history rendering, Escape cancellation on confirmation modals, shutdown cleanup isolation, launcher source ordering/exit code, Tor manager control-close/termination/send failure paths, and the updated core fixes.
-- Full test suite: **836 passed** (788 baseline tests, 43 new regression tests from this release and 5 from the merged high-delay/onion-fix work). No new test dependencies were introduced.
+- Added regression tests for migration journal phases, forced crashes at every phase, sidecar backup/restore, backup collision handling, streamed migration batches, per-call KDF caching, corrupt/misleading journals, atomic outgoing enqueue rollback and constraint handling, UI error paths, ACK watchdog stale entries, and onion key status handling.
+- Full test suite: **900 passed** (836 baseline tests plus 64 new regression tests). No new test dependencies were introduced.
 
 ## Bug Fixes
 
-- Fixed vaults being permanently locked out when the identity was already migrated but the database remained on the legacy-derived key.
-- Fixed a crash between database rename steps silently starting with a fresh empty database instead of recovering from pre-migration artifacts.
-- Fixed leaked SQLCipher connections when a migration fails.
-- Fixed identity file creation not being atomic and `~/.redoubt` permissions being too permissive.
-- Fixed a single corrupt stored public key aborting the shared-IP inbound handshake candidate loop, and `PeerMismatch` from unknown IPs being logged as an unexpected error.
-- Fixed spurious connect/flush-lock timeouts under concurrent operations and non-deterministic network shutdown.
-- Fixed a corrupt outbox row wedging pending messages and contacts with incomplete JSON raising instead of showing the decrypt-error placeholder.
-- Fixed `OnionService` reporting READY over a dead Tor, losing cancellation during startup, and leaving a stale error after key regeneration.
-- Fixed the Tor off→on toggle race leaving Tor off despite `use_tor_onion=true`.
-- Fixed UI theme changes not being saved without a confirmed quit and stale theme colors in the byte counter.
-- Fixed `render_history` raising `KeyError` when the selected contact disappeared and stale selection surviving contact reload.
-- Fixed Escape not cancelling the clear-history, quit and revoke confirmation dialogs.
-- Fixed shutdown cleanup skipping database close and identity wipe if an earlier step raised.
-- Fixed the launcher discarding the application exit code and configuring Windows encoding too late.
-- Fixed `tor_manager` leaving the Tor process alive on an unexpected control close, letting a final wait timeout escape, and leaking the control socket on a failed send.
-- Fixed the Windows installer trusting a moving branch for assets and installing non-atomically without checksum verification.
-- Fixed the release workflow ZIP hygiene check risking SIGPIPE-induced false results under `pipefail`.
-- Fixed the Windows build script cache cleanup failing on the caches it removes.
-- Fixed the declared `textual` dependency floor being incompatible with imported APIs.
-- Fixed documentation describing the wire-frame size and contact-revocation UI path incorrectly.
+- Fixed crash-partial migration states that could lock out the user, leave `.migrating` artifacts, or silently start with a fresh empty database.
+- Fixed backups that could omit WAL/SHM data or be overwritten by rapid retries, and fixed stale sidecars surviving a database swap.
+- Fixed a failed migration leaving temporary files or leaked SQLCipher connections behind.
+- Fixed the ACK watchdog removing a newer pending entry for the same message id and keeping resolved messages stuck in the outbox; retry status messages now report the correct attempt count.
+- Fixed outgoing messages being stored in two separate writes, which could leave an orphan history row or outbox entry on failure, and fixed send failures escaping the UI.
+- Fixed invalid stored onion keys being treated as indistinguishable from nonexistent keys, preventing creation of a replacement onion address from Settings.
 
 ## Compatibility
 
-**Full backward compatibility with 2.3.4:**
+**Full backward compatibility with 2.3.5-rc.1 and 2.3.4:**
 
-- No new features, no database schema change and no wire-format change. Existing identities, databases, settings and contacts continue to work.
-- Runtime dependency versions are unchanged; only the declared `textual` floor is raised to the version already pinned by the packaging constraints.
-- Release artifact names follow the release candidate version: `Redoubt-2.3.5-rc.1-x86_64.AppImage` (x86_64, glibc baseline 2.35) and `Redoubt-2.3.5-rc.1-windows-x86_64.zip` (`redoubt/Redoubt.exe` + `redoubt/_internal/...`), with `SHA256SUMS`.
+- No application feature, database schema change or wire-format change. Existing identities, databases, settings and contacts continue to work.
+- Runtime and build dependency versions are unchanged.
+- Release artifact names follow the release candidate version: `Redoubt-2.3.5-rc.2-x86_64.AppImage` (x86_64, glibc baseline 2.35) and `Redoubt-2.3.5-rc.2-windows-x86_64.zip` (`redoubt/Redoubt.exe` + `redoubt/_internal/...`), with `SHA256SUMS`.
