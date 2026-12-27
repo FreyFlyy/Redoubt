@@ -1,16 +1,18 @@
 # Redoubt Documentation
 
-Welcome to the official documentation index for **Redoubt**, a peer-to-peer messaging application with end-to-end encryption and a hardened client runtime.
+Official documentation index for **Redoubt**, a peer-to-peer messaging client with end-to-end encryption and hardened local storage.
 
-## User & Technical Documentation
+## User & Technical Guides
 
-- **[README](../README.md):** Project overview, feature comparison, threat model summary, installation guides (Linux & Windows), Tor/onion setup, and CLI usage.
-- **[Architecture](../ARCHITECTURE.md):** Detailed system architecture, cryptographic primitives, Double Ratchet protocol, wire framing, security limitations, and CI/CD quality gates.
-- **[Security Policy](../SECURITY.md):** Supported versions, security boundaries, and responsible vulnerability disclosure instructions.
+- **[README](../README.md):** Overview, feature comparison, threat summary, installation (Linux & Windows), Tor setup, and CLI usage.
+- **[Architecture](../ARCHITECTURE.md):** System architecture, cryptographic design, Double Ratchet protocol, wire framing, known limits, and CI/CD pipelines.
+- **[Security Policy](../SECURITY.md):** Supported versions, scope, and private vulnerability disclosure instructions.
 
-## Contribution & Release Documentation
+## Governance, Community & Releases
 
-- **[Contributing Guide](../CONTRIBUTING.md):** Development environment setup, testing standards, AI contribution rules, and Pull Request workflow.
-- **[Release Notes](../RELEASE_NOTES.md):** Version history, new features, and security fixes across releases.
+- **[Governance](../GOVERNANCE.md):** Project governance model, maintainer and contributor roles, and decision-making rules.
+- **[Code of Conduct](../CODE_OF_CONDUCT.md):** Community behavior standards and enforcement contact.
+- **[Contributing Guide](../CONTRIBUTING.md):** Development setup, testing standards, DCO, and Pull Request workflow.
+- **[Release Notes](../RELEASE_NOTES.md):** Version history, new features, and security fixes.
 - **[Release Structure](../RELEASE_STRUCTURE.md):** Layout and verification details of distributed release artifacts.
 - **[Release Workflow](../RELEASE_WORKFLOW.md):** Build, packaging, checksum generation, and release publishing procedures.

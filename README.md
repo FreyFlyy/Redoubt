@@ -21,6 +21,16 @@
 </p>
 
 <p align="center">
+    <a href="https://www.bestpractices.dev/projects/18878">
+        <img src="https://www.bestpractices.dev/projects/18878/badge"
+        alt="OpenSSF badge">
+    </a>
+    <a href="https://www.bestpractices.dev/projects/18878">
+        <img src="https://www.bestpractices.dev/projects/18878/baseline" alt="OpenSSF Baseline">
+    </a>
+</p>
+
+<p align="center">
     <a href="https://github.com/sponsors/FreyFlyy">
         <img src="https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors" alt="Sponsor">
     </a>
@@ -378,22 +388,37 @@ The same contact operations are still available from the command line:
 
 ## Roadmap
 
-### V3.0.0: System-level improvements
+### V2.x (Current maintenance & hardening — 2026–2027)
 
-- Rewrite security-critical components in a memory-safe language.
+- Continued bug fixes, regression testing, and supply-chain hardening (`pip-audit`, `bandit`, SonarCloud, SBOM/attestations).
+- Property-based fuzzing for wire packet parsing and protocol validation.
+
+### V3.0.0: System-level improvements (Planned)
+
+- Rewrite security-critical components in a memory-safe language (e.g., Rust).
 - Migration to post-quantum cryptographic algorithms.
 - Improved protection of sensitive material in RAM.
 - Timing obfuscation and dummy traffic.
+
+### Explicit Non-Goals (What Redoubt Will Not Do)
+
+- **No centralized messaging servers or relay infrastructure:** Redoubt will remain strictly peer-to-peer.
+- **No phone numbers, email registration, or identity providers:** Cryptographic keys remain self-generated and local.
+- **No telemetry, analytics, or default external network calls:** Opt-in checks only.
 
 ---
 
 ## Technical documentation
 
-For additional implementation details, see:
+For additional implementation details, governance, and policies, see:
 
-- [ARCHITECTURE.md](./ARCHITECTURE.md): Internal architecture, cryptographic design, protocol, security limitations, and CI/CD workflows (including SonarCloud integration and coverage reporting).
-- [SECURITY.md](./SECURITY.md): Instructions on how to report a vulnerability and supported versions
-- [LICENSE](./LICENSE): Project license.
+- [docs/INDEX.md](./docs/INDEX.md): Documentation index across user, security, governance, and release guides.
+- [ARCHITECTURE.md](./ARCHITECTURE.md): System design, cryptographic primitives, wire protocol, threat limits, and CI pipelines.
+- [SECURITY.md](./SECURITY.md): Supported versions and private vulnerability reporting process.
+- [GOVERNANCE.md](./GOVERNANCE.md): Single-maintainer governance model, roles, and decision-making process.
+- [CONTRIBUTING.md](./CONTRIBUTING.md): Development setup, testing rules, DCO, and Pull Request workflow.
+- [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md): Community standards and enforcement policy.
+- [LICENSE](./LICENSE): Project license (`AGPL-3.0-only`).
 
 ---
 
