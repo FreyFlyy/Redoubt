@@ -218,7 +218,7 @@ def call_llm(diff, conversation):
         "response_format": {"type": "json_object"},
     }
     if "openrouter.ai" in LLM_BASE_URL:
-        # High reasoning at 1st try.
+        # Use high effort for 1st try
         payload["reasoning"] = {"effort": "high"}
     headers = {
         "Authorization": f"Bearer {os.environ['LLM_API_KEY']}",
@@ -234,7 +234,7 @@ def call_llm(diff, conversation):
     finish_reason = (data.get("choices") or [{}])[0].get("finish_reason") if data else None
     content = _extract_text(data) if data is not None else ""
     if not content or finish_reason == "length":
-        # Risposta vuota o troncata: ritenta senza reasoning né response_format.
+        # No or truncated response: retry without reasoning and response_format.
         if "response_format" in payload:
             payload.pop("response_format", None)
             if "openrouter.ai" in LLM_BASE_URL:
