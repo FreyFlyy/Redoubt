@@ -12,9 +12,9 @@ import tempfile
 _TEST_HOME = tempfile.mkdtemp(prefix="redoubt-test-home-")
 os.environ["HOME"] = _TEST_HOME
 
-import pytest  # noqa: E402
+import pytest
 
-from redoubt import crypto  # noqa: E402
+from redoubt import crypto
 
 
 @pytest.fixture

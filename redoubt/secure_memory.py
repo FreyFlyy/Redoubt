@@ -4,15 +4,17 @@
 Secure memory module for Redoubt
 """
 
-import sys
 import ctypes
 import ctypes.util
+import sys
+
 from . import logger as logger_mod
+
 logger = logger_mod.get_logger(__name__)
 
 _IS_WINDOWS = sys.platform == "win32"
 if not _IS_WINDOWS:
-    import resource     # POSIX only: the module does not exist on Windows
+    import resource  # POSIX only: the module does not exist on Windows
 else:
     resource = None
 
@@ -34,6 +36,7 @@ _k32 = None
 if _IS_WINDOWS:
     try:
         from ctypes import wintypes
+
         _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         _k32.VirtualLock.argtypes = [wintypes.LPVOID, ctypes.c_size_t]
         _k32.VirtualLock.restype = wintypes.BOOL
@@ -41,9 +44,17 @@ if _IS_WINDOWS:
         _k32.VirtualUnlock.restype = wintypes.BOOL
         _k32.GetCurrentProcess.argtypes = []
         _k32.GetCurrentProcess.restype = wintypes.HANDLE
-        _k32.GetProcessWorkingSetSize.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
+        _k32.GetProcessWorkingSetSize.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(ctypes.c_size_t),
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
         _k32.GetProcessWorkingSetSize.restype = wintypes.BOOL
-        _k32.SetProcessWorkingSetSize.argtypes = [wintypes.HANDLE, ctypes.c_size_t, ctypes.c_size_t]
+        _k32.SetProcessWorkingSetSize.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_size_t,
+            ctypes.c_size_t,
+        ]
         _k32.SetProcessWorkingSetSize.restype = wintypes.BOOL
         _k32.SetErrorMode.argtypes = [wintypes.UINT]
         _k32.SetErrorMode.restype = wintypes.UINT
@@ -54,26 +65,37 @@ if _IS_WINDOWS:
 _WS_EXTRA_BYTES = 4 * 1024 * 1024
 _ws_raised = False
 
+
 def _raise_working_set_quota():
     """Windows only: grow the working set (min and max) by _WS_EXTRA_BYTES so that VirtualLock has room. Never shrinks"""
     global _ws_raised
     if _ws_raised or _k32 is None:
         return
-    _ws_raised = True   # try only once
+    _ws_raised = True  # try only once
     proc = _k32.GetCurrentProcess()
     ws_min, ws_max = ctypes.c_size_t(0), ctypes.c_size_t(0)
-    if not _k32.GetProcessWorkingSetSize(proc, ctypes.byref(ws_min), ctypes.byref(ws_max)):
-        logger.warning(f"GetProcessWorkingSetSize failed (error {ctypes.get_last_error()}): VirtualLock may fail")
+    if not _k32.GetProcessWorkingSetSize(
+        proc, ctypes.byref(ws_min), ctypes.byref(ws_max)
+    ):
+        logger.warning(
+            f"GetProcessWorkingSetSize failed (error {ctypes.get_last_error()}): VirtualLock may fail"
+        )
         return
-    if not _k32.SetProcessWorkingSetSize(proc, ws_min.value + _WS_EXTRA_BYTES, ws_max.value + _WS_EXTRA_BYTES):
-        logger.warning(f"SetProcessWorkingSetSize failed (error {ctypes.get_last_error()}): VirtualLock may fail")
+    if not _k32.SetProcessWorkingSetSize(
+        proc, ws_min.value + _WS_EXTRA_BYTES, ws_max.value + _WS_EXTRA_BYTES
+    ):
+        logger.warning(
+            f"SetProcessWorkingSetSize failed (error {ctypes.get_last_error()}): VirtualLock may fail"
+        )
 
 
 ## Platform-neutral page locking
 
+
 def _locking_supported() -> bool:
     """True if this platform has a page-locking backend"""
     return _libc is not None or _k32 is not None
+
 
 def _lock_memory(addr: int, size: int):
     """Pin [addr, addr+size) in RAM. Returns (ok, error_code)"""
@@ -86,6 +108,7 @@ def _lock_memory(addr: int, size: int):
     rc = _libc.mlock(ctypes.c_void_p(addr), ctypes.c_size_t(size))
     return rc == 0, (0 if rc == 0 else ctypes.get_errno())
 
+
 def _unlock_memory(addr: int, size: int):
     """Release the pin made by _lock_memory"""
     if _k32 is not None:
@@ -96,6 +119,7 @@ def _unlock_memory(addr: int, size: int):
 
 ## Disable dumps on supported OSs
 
+
 def disable_core_dumps():
     """To call ASAP in app.py, disables potentially information-leaking dumps"""
     if _IS_WINDOWS:
@@ -103,9 +127,13 @@ def disable_core_dumps():
         # of this process: it does NOT guarantee that WER LocalDumps (registry-configured, system-wide) won't write a dump
         if _k32 is not None:
             _k32.SetErrorMode(0x0001 | 0x0002)
-            logger.info("Core dumps cannot be disabled on Windows (best-effort only: crash UI/report suppressed)")
+            logger.info(
+                "Core dumps cannot be disabled on Windows (best-effort only: crash UI/report suppressed)"
+            )
         else:
-            logger.warning("Core dumps cannot be disabled on Windows and the crash-dialog suppression is not available (kernel32 unavailable)")
+            logger.warning(
+                "Core dumps cannot be disabled on Windows and the crash-dialog suppression is not available (kernel32 unavailable)"
+            )
         return
     if resource is None or not hasattr(resource, "RLIMIT_CORE"):
         return  # platform without support
@@ -120,11 +148,12 @@ def zero_bytearray(buf: bytearray):
     if not isinstance(buf, bytearray):
         raise TypeError("zero_bytearray needs a mutable bytearray, not bytes")
     n = len(buf)
-    if n:   # one memset on the real buffer instead of n interpreted stores
+    if n:  # one memset on the real buffer instead of n interpreted stores
         ctypes.memset((ctypes.c_char * n).from_buffer(buf), 0, n)
 
 
 ## Secure buffer class
+
 
 class SecureBuffer:
     """
@@ -161,7 +190,9 @@ class SecureBuffer:
             return
         self._locked, err = _lock_memory(self._addr(), self._size)
         if not self._locked:
-            logger.warning(f"Memory lock failed (OS error {err}): this info CAN finish on disk with swap")
+            logger.warning(
+                f"Memory lock failed (OS error {err}): this info CAN finish on disk with swap"
+            )
 
     def zero(self):
         """Zeroing of a piece of information in RAM"""
@@ -202,5 +233,5 @@ class SecureBuffer:
         """Ensures the buffer is securely zeroed before garbage collection"""
         try:
             self.zero()
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - best-effort finalizer
             pass

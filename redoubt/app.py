@@ -2,26 +2,32 @@
 Entry point CLI of Redoubt
 """
 
-import sys
 import argparse
+import sys
 
-from . import __version__
-from . import crypto
-from . import secure_memory
-from . import contact_validation
+from . import __version__, contact_validation, crypto, secure_memory
 from . import identity as identity_mod
 from . import logger as logger_mod
 from . import network as network_mod
 from . import onion_service as onion_service_mod
 from . import protocol as protocol_mod
 from . import storage as storage_mod
-from .contact_validation import format_fingerprint, normalize_fingerprint  # re-exported (kept importable from app)
-from .contact_validation import contact_id_for, contact_fingerprint, display_name, is_onion_contact_id, make_contact_id
+from .contact_validation import (
+    contact_fingerprint,
+    contact_id_for,
+    display_name,
+    format_fingerprint,
+    is_onion_contact_id,  # noqa: F401 - re-exported (kept importable from app)
+    make_contact_id,
+    normalize_fingerprint,
+)  # re-exported (kept importable from app)
 from .ui import RedoubtApp
+
 logger = logger_mod.get_logger(__name__)
 
 
 ## Commands and helper functions
+
 
 def cmd_show_card(ident, onion_address=None):
     """Show personal identity card: PubKey and fingerprint (=sha256 of the PubKey), plus the onion address if one was created"""
@@ -32,13 +38,16 @@ def cmd_show_card(ident, onion_address=None):
         print(f"Onion address: {onion_address}")
     print("Verify the fingerprint with the contact BEFORE messaging.\n")
 
+
 def cmd_add_contact(storage, ident):
     """Add contacts out-of-band (Name, IP or .onion address, PubKey and Fingerprint)"""
     print("\n=== Add contact (manual entry) ===")
     name = input("Name (only visible by you): ").strip()
     ip_input = input("IP or .onion address: ").strip()
     pubkey_b64 = input("Public key (base64): ").strip()
-    fingerprint_input = normalize_fingerprint(input("Fingerprint (with or without spaces): "))
+    fingerprint_input = normalize_fingerprint(
+        input("Fingerprint (with or without spaces): ")
+    )
 
     try:
         name, ip, pubkey_b64, computed_fp = contact_validation.validate_new_contact(
@@ -48,14 +57,23 @@ def cmd_add_contact(storage, ident):
         print(f"[ERROR] {e} Contact was not added.")
         return
 
-    confirm = input("Fingerprint matches Public Key. Add contact? (yes/no): ").strip().lower()
+    confirm = (
+        input("Fingerprint matches Public Key. Add contact? (yes/no): ").strip().lower()
+    )
     verified = confirm in ("yes", "y")
 
     if verified:
-        storage.add_contact(contact_id_for(computed_fp, ip), name, ip, network_mod.DEFAULT_PORT, pubkey_b64) # service port is default (60717)
+        storage.add_contact(
+            contact_id_for(computed_fp, ip),
+            name,
+            ip,
+            network_mod.DEFAULT_PORT,
+            pubkey_b64,
+        )  # service port is default (60717)
         print(f"'{name}' added\n")
     else:
         print(f"ABORTING! '{name}' not added")
+
 
 def cmd_list_contacts(storage):
     """List saved contacts"""
@@ -68,8 +86,11 @@ def cmd_list_contacts(storage):
     print("\n=== Saved contacts ===")
     for row in contacts:
         cid, name, ip, port, pubkey_b64 = row
-        print(f"\n{display_name(cid, name)} ({ip}:{port})\n- PubKey (base64): {pubkey_b64}\n- Fingerprint: {format_fingerprint(contact_fingerprint(cid))}")
+        print(
+            f"\n{display_name(cid, name)} ({ip}:{port})\n- PubKey (base64): {pubkey_b64}\n- Fingerprint: {format_fingerprint(contact_fingerprint(cid))}"
+        )
     print()
+
 
 def cmd_remove_contact(storage):
     """Remove contact from storage.
@@ -78,17 +99,33 @@ def cmd_remove_contact(storage):
     check (a public key is not a secret). Sessions already open in a running instance are
     not affected until it is restarted.
     """
-    print("\n=== Remove contact (will eliminate all chat history and revoke trust. Will need to add them back to message again) ===")
-    fingerprint_input = normalize_fingerprint(input("Fingerprint of the contact to remove: "))
+    print(
+        "\n=== Remove contact (will eliminate all chat history and revoke trust. Will need to add them back to message again) ==="
+    )
+    fingerprint_input = normalize_fingerprint(
+        input("Fingerprint of the contact to remove: ")
+    )
 
     # The same key can be saved twice: as IP contact and as onion contact
-    matches = [c for c in (storage.get_contact(make_contact_id(fingerprint_input)),
-                           storage.get_contact(make_contact_id(fingerprint_input, onion=True))) if c is not None]
+    matches = [
+        c
+        for c in (
+            storage.get_contact(make_contact_id(fingerprint_input)),
+            storage.get_contact(make_contact_id(fingerprint_input, onion=True)),
+        )
+        if c is not None
+    ]
     if not matches:
         print("[ERROR] No contact with this fingerprint.")
         return
     if len(matches) == 2:
-        choice = input("This fingerprint is saved as an IP contact and as an onion contact. Remove which one? (ip/onion): ").strip().lower()
+        choice = (
+            input(
+                "This fingerprint is saved as an IP contact and as an onion contact. Remove which one? (ip/onion): "
+            )
+            .strip()
+            .lower()
+        )
         if choice not in ("ip", "onion"):
             print("[ERROR] Answer 'ip' or 'onion'. Contact was not removed.")
             return
@@ -101,7 +138,7 @@ def cmd_remove_contact(storage):
 
     try:
         pubkey_raw = protocol_mod.unb64(pubkey_b64)
-    except Exception:
+    except (TypeError, ValueError):
         print("[ERROR] Public key is not a valid base64. Contact was not removed.")
         return
 
@@ -110,17 +147,25 @@ def cmd_remove_contact(storage):
         return
     try:
         stored_pubkey_raw = protocol_mod.unb64(stored_pubkey_b64)
-    except Exception:
+    except (TypeError, ValueError):
         stored_pubkey_raw = None
     if pubkey_raw != stored_pubkey_raw:
-        print("[ERROR] Public key does not match the saved key for this contact. Contact was not removed.")
+        print(
+            "[ERROR] Public key does not match the saved key for this contact. Contact was not removed."
+        )
         return
 
     pubkey_b64 = protocol_mod.b64(pubkey_raw)
     print(f"\nContact: {name} ({ip}:{port})")
     print(f"Public Key: {pubkey_b64}")
     print(f"Fingerprint: {format_fingerprint(fingerprint_input)}")
-    confirm = input("Confirm removal? This will eliminate all chat history and revoke trust, and you will need to add them back to message again (yes/no): ").strip().lower()
+    confirm = (
+        input(
+            "Confirm removal? This will eliminate all chat history and revoke trust, and you will need to add them back to message again (yes/no): "
+        )
+        .strip()
+        .lower()
+    )
     if confirm not in ("yes", "y"):
         print(f"ABORTING! '{name}' Not removed")
         return
@@ -131,17 +176,33 @@ def cmd_remove_contact(storage):
 
 ## Main function
 
+
 def _run() -> int:
     secure_memory.disable_core_dumps()  # Avoid information-leaking dumps
 
-    parser = argparse.ArgumentParser(description="A peer-to-peer messaging app with end-to-end message encryption and hardened client runtime")
+    parser = argparse.ArgumentParser(
+        description="A peer-to-peer messaging app with end-to-end message encryption and hardened client runtime"
+    )
     # --version exits inside parse_args(), before the vault passphrase is requested
-    parser.add_argument("--version", action="version", version=f"redoubt {__version__}", help="show app version and exit")
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"redoubt {__version__}",
+        help="show app version and exit",
+    )
     commands = parser.add_mutually_exclusive_group()
-    commands.add_argument("--show-card", action="store_true", help="show personal identity card")
-    commands.add_argument("--add-contact", action="store_true", help="add contact to trusted list")
-    commands.add_argument("--remove-contact", action="store_true", help="remove contact from trusted list")
-    commands.add_argument("--list-contacts", action="store_true", help="list contacts from trusted list")
+    commands.add_argument(
+        "--show-card", action="store_true", help="show personal identity card"
+    )
+    commands.add_argument(
+        "--add-contact", action="store_true", help="add contact to trusted list"
+    )
+    commands.add_argument(
+        "--remove-contact", action="store_true", help="remove contact from trusted list"
+    )
+    commands.add_argument(
+        "--list-contacts", action="store_true", help="list contacts from trusted list"
+    )
     args = parser.parse_args()
 
     ident = identity_mod.load_or_create_identity_interactive()
@@ -180,14 +241,18 @@ def _run() -> int:
         network.start_ack_watchdog()
         print("Starting...")
 
-        onion = onion_service_mod.OnionService(storage, network)   # idle until the "Use Tor/Onion network" setting is on
+        onion = onion_service_mod.OnionService(
+            storage, network
+        )  # idle until the "Use Tor/Onion network" setting is on
         app = RedoubtApp(ident, storage, network, onion)
         app.run()
         return 0
-    finally:    # at quit, on errors and after CLI commands
+    finally:  # at quit, on errors and after CLI commands
         if network_running:
             try:
-                network.broadcast_presence("offline", wait=1.0)   # parallel, live sessions only, 1s global cap
+                network.broadcast_presence(
+                    "offline", wait=1.0
+                )  # parallel, live sessions only, 1s global cap
             except Exception:
                 logger.exception("Error broadcasting offline presence")
             try:
@@ -196,14 +261,14 @@ def _run() -> int:
                 logger.exception("Error stopping the network")
         if onion is not None:
             try:
-                onion.disable()     # stops Tor (it would exit by itself anyway: it is bound to this process)
+                onion.disable()  # stops Tor (it would exit by itself anyway: it is bound to this process)
             except Exception:
                 logger.exception("Error stopping the onion service")
         try:
             if storage is not None:
                 try:
                     storage.close()
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - best-effort shutdown
                     print(f"[ERROR] Error closing database: {e}")
         finally:
             try:

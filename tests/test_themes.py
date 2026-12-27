@@ -6,7 +6,16 @@ from textual.theme import Theme
 from redoubt import themes, ui
 
 ALL = [v for v in vars(themes).values() if isinstance(v, Theme)]
-COLOR_FIELDS = ["primary", "secondary", "accent", "background", "surface", "panel", "success", "warning"]
+COLOR_FIELDS = [
+    "primary",
+    "secondary",
+    "accent",
+    "background",
+    "surface",
+    "panel",
+    "success",
+    "warning",
+]
 
 
 def test_every_theme_is_defined_and_uniquely_named():
@@ -18,7 +27,10 @@ def test_every_theme_is_defined_and_uniquely_named():
 @pytest.mark.parametrize("theme", ALL, ids=lambda t: t.name)
 def test_theme_colors_are_valid_hex(theme):
     for field in COLOR_FIELDS:
-        assert re.fullmatch(r"#[0-9A-Fa-f]{6}", getattr(theme, field)), (theme.name, field)
+        assert re.fullmatch(r"#[0-9A-Fa-f]{6}", getattr(theme, field)), (
+            theme.name,
+            field,
+        )
 
 
 @pytest.mark.parametrize("theme", ALL, ids=lambda t: t.name)
