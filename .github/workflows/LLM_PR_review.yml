@@ -34,4 +34,5 @@ jobs:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
           LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          BOT_LOGIN: ${{ steps.app-token.outputs.app-slug }}[bot]
         run: python scripts/llm_pr_review.py
