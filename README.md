@@ -37,7 +37,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Download-GitHub%20Releases-7B2D8E?style=for-the-badge&logo=github&logoColor=white" alt="Download GitHub Releases">
+  <a href="https://github.com/FreyFlyy/Redoubt/releases/latest">
+    <img src="https://img.shields.io/badge/Download-GitHub%20Releases-7B2D8E?style=for-the-badge&logo=github&logoColor=white" alt="Download the latest stable release">
+  </a>
 </p>
 
 ![Screenshot](./Screenshot.png)
@@ -211,6 +213,8 @@ Run it:
 
 **Note:** AppImage compatibility depends on the host system's architecture and available system libraries. Some distributions may require FUSE support.
 
+## Building from source
+
 ### Building from source (Linux)
 
 #### Requirements
@@ -344,6 +348,63 @@ The build script automatically:
 The resulting AppImage is placed in the repository root.
 
 **Important:** Build each architecture natively on a machine with the corresponding architecture. Building on x86_64 does not automatically produce an ARM64 executable, and vice versa.
+
+### Building from source (Windows)
+
+#### Requirements
+
+- Windows 10 or 11 (x86_64).
+- Python 3.12 (64-bit), available as `python` in `PATH`. Release builds use Python `3.12.10` x64.
+- pip and Python virtual environment support (included in the standard Python installer).
+- Git.
+- PowerShell. No admin privileges, C compiler, or AppImage tooling are required.
+
+#### 1. Install the prerequisites
+
+Install [Python 3.12](https://www.python.org/downloads/windows/) (64-bit) and enable **Add python.exe to PATH** during setup. Install [Git for Windows](https://git-scm.com/download/win) as well.
+
+Open PowerShell and verify that `python` points to a 64-bit Python 3.12 installation:
+
+```powershell
+python --version
+python -c "import platform, sys; print(sys.version); print(platform.machine())"
+```
+
+`platform.machine()` should report `AMD64` (or `x86_64`).
+
+#### 2. Clone the repository
+
+```powershell
+git clone https://github.com/FreyFlyy/Redoubt.git
+cd Redoubt
+```
+
+#### 3. Build the Windows ZIP
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build-windows.ps1
+```
+
+The `-ExecutionPolicy Bypass` flag runs the build script only for this invocation, so no system-wide policy change is needed.
+
+The build script automatically:
+
+1. Creates an isolated Python virtual environment (`.build-venv-win`).
+2. Applies the exact build/runtime dependency versions in `packaging\constraints-windows.txt` via `PIP_CONSTRAINT`.
+3. Installs Redoubt (editable) and PyInstaller.
+4. Generates a standalone executable with PyInstaller (`--onedir`, `--console`).
+5. Checks the output for cache files (`__pycache__`, `.pytest_cache`, `.pyc`, `.pyo`) and removes or rejects them.
+6. Creates and validates the distribution archive.
+
+The resulting archive is placed in the repository root:
+
+```text
+Redoubt-<version>-windows-x86_64.zip
+```
+
+The `<version>` is read from `pyproject.toml`. Extract the archive and run `redoubt\Redoubt.exe` to launch Redoubt. The ZIP contains `redoubt\Redoubt.exe` and its runtime files in `redoubt\_internal\...`.
+
+**Important:** The build produces an x86_64 Windows executable and must be run natively on a 64-bit Windows machine; cross-compiling from Linux is not supported.
 
 ---
 
