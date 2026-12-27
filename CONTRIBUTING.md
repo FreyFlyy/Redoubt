@@ -65,6 +65,55 @@ You are welcome to work on:
 
 Keep changes focused and avoid introducing unrelated modifications.
 
+## 2.1. Coding Style Standards
+
+Contributions must generally comply with the standard style guides for the primary languages used in Redoubt:
+
+- **Python**: [PEP 8](https://peps.python.org/pep-0008/) (style) and [PEP 257](https://peps.python.org/pep-0257/) (docstrings).
+
+The project-specific rules below take precedence.
+
+### 2.1.1. Layout
+- 4-space indentation, lines of at most 120 characters.
+- Every module starts with a docstring stating its purpose.
+- Imports are grouped as standard library, third-party, local, separated by blank lines. Local imports are relative (`from . import protocol as proto`).
+- Function-level imports are allowed only to break circular dependencies, with a comment or helper making this clear.
+- Module sections and class method groups are introduced by `## Section name`, preceded by two blank lines.
+
+### 2.1.2. Naming
+- `snake_case` for functions and variables, `PascalCase` for classes, `UPPER_SNAKE_CASE` for constants.
+- Internal helpers are prefixed with `_`.
+- No magic numbers: use named constants, with the unit in the name (`_SECONDS`, `_BYTES`) or in a comment.
+
+### 2.1.3. Types, docstrings, comments
+- New and modified functions have type hints for parameters and return value.
+- Public classes and functions have a docstring.
+- Comments explain *why* (threat, race condition, platform quirk), not *what*.
+- Comments, logs and user-facing messages are written in English.
+
+### 2.1.4. Errors and logging
+- Catch specific exceptions. `except Exception` is allowed only at thread or callback boundaries and in best-effort paths.
+- Never swallow an exception silently without a comment explaining why.
+- Use `logger = logger_mod.get_logger(__name__)`. Use `logger.exception` when the traceback matters.
+- Never log passphrases, keys or plaintext. Truncate fingerprints (`fp[:16]`).
+- `print` is reserved for interactive CLI prompts and warnings.
+
+### 2.1.5. Security
+- Use the helpers in `crypto.py`. Do not duplicate primitives, except for frozen legacy code in `migration.py`.
+- Keep secrets in mutable buffers where possible and zero them in a `finally` block (best-effort).
+- Sensitive files are written atomically: temporary file with mode `0o600`, `fsync`, then `os.replace`.
+- All data received from the network is validated before use.
+
+### 2.1.6. Concurrency
+- Lock order: flush lock → connect lock → `sessions_lock`. Never the reverse.
+- Do not perform blocking network I/O while holding a state lock.
+- All post-handshake socket writes go through `Session.send()`.
+- UI callbacks are invoked through `_safe_callback()`.
+- Use `time.monotonic()` for intervals and deadlines, `time.time()` only for timestamps.
+
+### 2.1.7. Compliance
+New code must follow these rules. Existing deviations are fixed when the affected code is modified.
+
 ## 3. Testing
 
 All contributions involving code must be tested before submission.
