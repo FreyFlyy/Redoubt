@@ -205,9 +205,7 @@ def test_missing_message_field_rejected(field):
 
 
 @pytest.mark.parametrize("kind", ["HELLO", "HELLO_ACK"])
-@pytest.mark.parametrize(
-    "field", ["identity_pub", "fingerprint", "session_nonce", "name", "listen_port"]
-)
+@pytest.mark.parametrize("field", ["identity_pub", "fingerprint", "session_nonce", "name", "listen_port"])
 def test_missing_hello_field_rejected(kind, field):
     pkt = p.build_hello(kind, b"x" * 32, FP, b"n" * 16, "bob", 60717)
     del pkt[field]
@@ -308,22 +306,14 @@ def test_message_aad_ignores_unauthenticated_fields():
 @pytest.mark.parametrize("packet", valid_packets(), ids=lambda x: x["type"])
 def test_padding_is_exactly_one_block(packet):
     padded = p.add_padding(packet)
-    assert (
-        len(json.dumps(padded, separators=(",", ":")).encode())
-        == p.PACKET_PADDING_BLOCK
-    )
+    assert len(json.dumps(padded, separators=(",", ":")).encode()) == p.PACKET_PADDING_BLOCK
 
 
 def test_max_size_message_still_fits_padding_block():
     ct = os.urandom(p.MAX_MESSAGE_BYTES + 16)
-    packet = p.build_message(
-        "a" * 36, FP, 2**41, os.urandom(12), ct, 2**31 - 1, os.urandom(32), 2**31 - 1
-    )
+    packet = p.build_message("a" * 36, FP, 2**41, os.urandom(12), ct, 2**31 - 1, os.urandom(32), 2**31 - 1)
     padded = p.add_padding(packet)
-    assert (
-        len(json.dumps(padded, separators=(",", ":")).encode())
-        == p.PACKET_PADDING_BLOCK
-    )
+    assert len(json.dumps(padded, separators=(",", ":")).encode()) == p.PACKET_PADDING_BLOCK
 
 
 def test_padding_overflow_is_refused_on_our_side():

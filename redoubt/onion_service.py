@@ -7,11 +7,13 @@ Turning it ON, in order:
   1. look for a tor executable (none -> state "need_install": the UI offers the install helper, nothing is started)
   2. get-or-create the onion service key (kept encrypted in the vault database) and check the address it derives to
   3. open the loopback listener the onion service forwards to
-  4. start Redoubt's private Tor, publish the service with ADD_ONION and check that Tor created EXACTLY the expected address
+  4. start Redoubt's private Tor, publish the service with ADD_ONION and check that Tor created EXACTLY the
+     expected address
   5. wait for Tor to bootstrap, then let the network layer dial onion contacts through Tor's SOCKS port
 Turning it OFF undoes all of it (and with the switch off none of this code, nor Tor, ever runs).
 
-enable()/disable() block (bootstrap can take a minute): call them from a worker thread. State is read with plain attributes.
+enable()/disable() block (bootstrap can take a minute): call them from a worker thread. State is read with plain
+attributes.
 """
 
 import threading
@@ -83,7 +85,9 @@ class OnionService:
         self.network = network
         self.tor_dir = tor_dir
         self._tor_factory = tor_factory
-        self.virtual_port = virtual_port  # the port contacts use on our .onion address (same default port as IP contacts)
+        self.virtual_port = (
+            virtual_port  # the port contacts use on our .onion address (same default port as IP contacts)
+        )
 
         self.tor = None
         self.state = OFF
@@ -140,7 +144,8 @@ class OnionService:
 
     def ensure_key(self) -> str:
         """Get-or-create the onion service key and CHECK the address it derives to. Returns the address.
-        Raises ValueError if a stored key is unusable (it is never silently replaced: that would change the address contacts know)"""
+        Raises ValueError if a stored key is unusable (it is never silently replaced: that would change the address
+        contacts know)"""
         seed = self.storage.get_secret(SECRET_NAME)
         if seed is None:
             seed = onion_mod.generate_seed()
@@ -150,26 +155,19 @@ class OnionService:
                 "The stored onion key is invalid (wrong length). Generate a new onion address from Settings."
             )
         address = onion_mod.address_from_seed(seed)
-        if onion_mod.parse_onion_address(address) != onion_mod.pubkey_from_seed(
-            seed
-        ):  # derive -> parse round trip
-            raise ValueError(
-                "The onion address derived from the stored key is not valid."
-            )
+        if onion_mod.parse_onion_address(address) != onion_mod.pubkey_from_seed(seed):  # derive -> parse round trip
+            raise ValueError("The onion address derived from the stored key is not valid.")
         return address
 
     def regenerate_key(self) -> str:
-        """Replace the onion key with a new one (new address: contacts must be given the new one). Only while Tor is off"""
+        """Replace the onion key with a new one (new address: contacts must be given the new one).
+        Only while Tor is off"""
         with self._op_lock:
             if self.state == READY or self.state in BUSY_STATES:
-                raise RuntimeError(
-                    "Turn the Tor/Onion network off before generating a new onion address."
-                )
+                raise RuntimeError("Turn the Tor/Onion network off before generating a new onion address.")
             self.storage.delete_secret(SECRET_NAME)
             address = self.ensure_key()
-            if (
-                self.state == ERROR
-            ):  # a new key invalidates the stored-key error: do not leave a stale retry prompt
+            if self.state == ERROR:  # a new key invalidates the stored-key error: do not leave a stale retry prompt
                 if self.tor is not None:
                     self._teardown()
                 self._set(OFF, "New onion key generated.")
@@ -190,15 +188,9 @@ class OnionService:
         NEED_INSTALL (call enable() again after installing Tor), ERROR (see .message), or OFF (cancelled)"""
         with self._op_lock:
             self._cancel.clear()
-            if (
-                self.state == READY
-                and self.tor is not None
-                and self.tor.state == "ready"
-            ):
+            if self.state == READY and self.tor is not None and self.tor.state == "ready":
                 return True
-            if (
-                self.tor is not None
-            ):  # Tor died underneath us (or a previous attempt failed): restart from scratch
+            if self.tor is not None:  # Tor died underneath us (or a previous attempt failed): restart from scratch
                 self._teardown()
             try:
                 self._set(CHECKING)
@@ -229,20 +221,12 @@ class OnionService:
 
                 seed = bytearray(self.storage.get_secret(SECRET_NAME))
                 try:
-                    service_id = self.tor.add_onion(
-                        bytes(seed), self.virtual_port, "127.0.0.1", local_port
-                    )
+                    service_id = self.tor.add_onion(bytes(seed), self.virtual_port, "127.0.0.1", local_port)
                 finally:
-                    for i in range(
-                        len(seed)
-                    ):  # best effort: do not leave the key around longer than needed
+                    for i in range(len(seed)):  # best effort: do not leave the key around longer than needed
                         seed[i] = 0
-                if (
-                    service_id + onion_mod.ONION_SUFFIX != expected
-                ):  # add_onion already checks it: belt and braces
-                    raise tor_manager.TorError(
-                        "Tor created a different onion address than expected."
-                    )
+                if service_id + onion_mod.ONION_SUFFIX != expected:  # add_onion already checks it: belt and braces
+                    raise tor_manager.TorError("Tor created a different onion address than expected.")
 
                 self._set(BOOTSTRAPPING)
                 if not self.tor.wait_ready(cancel=self._cancel):
@@ -255,9 +239,7 @@ class OnionService:
                     raise tor_manager.TorError(detail)
                 if self._cancel.is_set():
                     return self._cancelled()
-                if (
-                    self.tor.state != "ready"
-                ):  # Tor failed in the window between wait_ready() and READY
+                if self.tor.state != "ready":  # Tor failed in the window between wait_ready() and READY
                     detail = self.tor.error or "Tor is no longer running."
                     raise tor_manager.TorError(detail)
 
@@ -265,9 +247,7 @@ class OnionService:
                 self._set(READY, expected)
                 broadcast = getattr(self.network, "broadcast_presence", None)
                 if callable(broadcast):
-                    broadcast(
-                        "online"
-                    )  # dial onion contacts right away instead of waiting for the next presence tick
+                    broadcast("online")  # dial onion contacts right away instead of waiting for the next presence tick
                 return True
             except tor_manager.TorNotInstalled:
                 self._teardown()
@@ -296,7 +276,8 @@ class OnionService:
             tor.stop()
 
     def disable(self):
-        """Turn the onion side off (blocking, up to a few seconds while Tor shuts down). Also cancels a running enable()"""
+        """Turn the onion side off (blocking, up to a few seconds while Tor shuts down).
+        Also cancels a running enable()"""
         self._cancel.set()
         with self._op_lock:
             self._teardown()

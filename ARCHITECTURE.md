@@ -1,6 +1,6 @@
 # Architecture
 
-Internals referenced from the main [README](./README.md#security-model): layers, identity, trust model, protocol, message cryptography, storage, rate limiting, operational parameters, secure memory and CI/CD workflow architecture (including SonarCloud integration).
+Internals referenced from the main [README](./README.md#security-model): layers, identity, trust model, protocol, message cryptography, storage, rate limiting, operational parameters, secure memory and CI/CD workflow architecture (including Ruff and SonarCloud integration).
 
 Describes implemented behavior, not planned design (that belongs in the README's [Roadmap](./README.md#roadmap)).
 
@@ -336,12 +336,23 @@ Runs the test suite and SonarCloud analysis for pull requests targeting `main`. 
 - `detect` (`Detect PR or merged PR`): evaluates whether the run should execute tests. For `pull_request` and `workflow_dispatch` it sets `run-tests=true`. For `push`, it calls `GET /repos/{repo}/commits/{sha}/pulls` and checks for an associated PR with `merged_at != null`; direct pushes to `main` produce `run-tests=false` and skip the test job.
 - `test` (`Test suite`, needs `detect`, condition `run-tests == 'true'`): runs on `ubuntu-22.04` with Python `3.12.16` x64.
   - Checks out the repository with `fetch-depth: 0` (full history for SonarCloud blame/new-code detection) and `persist-credentials: false`.
+  - Installs pinned `ruff==0.14.10` and runs `ruff check .` and `ruff format --check .` before installing system libraries or running tests; any lint or formatting violation fails the job.
   - Installs system libraries/dev headers (`build-essential`, `python3-dev`, `libsqlcipher-dev`, `libssl-dev`, `libffi-dev`) and Tor.
   - Installs exact pinned runtime and test dependencies in `--only-binary :all: --no-deps` mode (including `pytest`, `pytest-cov`, `coverage`), with `PIP_CONSTRAINT="$PWD/packaging/constraints-linux.txt"` acting as a consistency check for the runtime/build packages; test tools are pinned inline in the workflow because they are not listed in the constraints file. Tests run against the checked-out source via `PYTHONPATH="$PWD"` rather than an editable install.
   - Runs `python -m pytest tests -v -rs --cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=90`.
   - Runs the SonarCloud scan after a green test step (see below). Fork PRs skip the scan because they do not receive the `SONAR_TOKEN` secret.
 
 **Permissions and concurrency:** workflow permissions are `contents: read` and `pull-requests: read`. Concurrency is grouped per PR number (or per commit SHA on `main`/manual runs) with `cancel-in-progress: true`, so superseded runs are cancelled.
+
+### Ruff linting and formatting
+
+- **Configuration:** `pyproject.toml` defines `[tool.ruff]` with `line-length = 120` and `target-version = "py312"`, `[tool.ruff.lint]` enabling the `E`, `F`, `I`, `UP`, and `B` rule families, and `[tool.ruff.format]` with `quote-style = "double"` and `indent-style = "space"`.
+- **CI enforcement:** the PR Tests `test` job installs pinned `ruff==0.14.10` and runs before system dependencies and pytest:
+  ```bash
+  ruff check .
+  ruff format --check .
+  ```
+  A lint or formatting failure stops the job before tests and SonarCloud analysis. The release pipeline (`build-release.yml`) does not currently invoke Ruff; release tags are expected to point to commits already checked by PR Tests.
 
 ### Build and publish release assets (`.github/workflows/build-release.yml`)
 

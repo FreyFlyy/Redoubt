@@ -68,9 +68,7 @@ class SocksError(OSError):
 
 
 def _checksum(pubkey: bytes) -> bytes:
-    return hashlib.sha3_256(
-        _CHECKSUM_PREFIX + pubkey + bytes([ONION_VERSION])
-    ).digest()[:2]
+    return hashlib.sha3_256(_CHECKSUM_PREFIX + pubkey + bytes([ONION_VERSION])).digest()[:2]
 
 
 def is_onion_address(text) -> bool:
@@ -86,9 +84,7 @@ def parse_onion_address(text) -> bytes:
     s = text.strip().lower()
     s = s.removesuffix(ONION_SUFFIX)
     if "." in s or ":" in s or "/" in s:
-        raise ValueError(
-            "Not a valid onion address (use the bare v3 address, without subdomain, port or scheme)."
-        )
+        raise ValueError("Not a valid onion address (use the bare v3 address, without subdomain, port or scheme).")
     if len(s) == 16:
         raise ValueError(
             "Onion v2 addresses are not supported anymore (Tor removed them). Ask for a v3 address (56 characters)."
@@ -100,9 +96,7 @@ def parse_onion_address(text) -> bytes:
     if not set(s) <= _B32_ALPHABET:
         raise ValueError("Not a valid v3 onion address (only a-z and 2-7 are allowed).")
 
-    raw = base64.b32decode(
-        s.upper()
-    )  # 35 bytes, no padding needed (56 chars = 280 bits)
+    raw = base64.b32decode(s.upper())  # 35 bytes, no padding needed (56 chars = 280 bits)
     pubkey, checksum, version = raw[:32], raw[32:34], raw[34]
     if version != ONION_VERSION:
         raise ValueError("Not a v3 onion address (wrong version byte).")
@@ -137,9 +131,7 @@ def pubkey_from_seed(seed: bytes) -> bytes:
     if len(seed) != SEED_LEN:
         raise ValueError("Onion service seed must be 32 bytes.")
     key = Ed25519PrivateKey.from_private_bytes(seed)
-    return key.public_key().public_bytes(
-        serialization.Encoding.Raw, serialization.PublicFormat.Raw
-    )
+    return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
 
 
 def address_from_seed(seed: bytes) -> str:
@@ -176,12 +168,12 @@ def _recv_exact(sock, n: int) -> bytes:
     return bytes(buf)
 
 
-def socks5_connect(
-    proxy, hostname: str, port: int, timeout: float, handshake_timeout=None
-) -> socket.socket:
+def socks5_connect(proxy, hostname: str, port: int, timeout: float, handshake_timeout=None) -> socket.socket:
     """Connect to hostname:port through a SOCKS5 proxy (Tor's SocksPort), no authentication.
-    The hostname is sent as a DOMAINNAME: it is resolved by Tor (for .onion it is not resolvable at all), never by this machine.
-    Returns the connected socket (timeout reset to None). Raises SocksError / OSError (the socket is closed on any failure)"""
+    The hostname is sent as a DOMAINNAME: it is resolved by Tor (for .onion it is not resolvable at all), never by
+    this machine.
+    Returns the connected socket (timeout reset to None). Raises SocksError / OSError (the socket is closed on any
+    failure)"""
     name = hostname.encode("ascii")
     if not (0 < len(name) < 256):
         raise ValueError("hostname must be 1-255 ASCII bytes")
@@ -191,20 +183,15 @@ def socks5_connect(
     sock = socket.create_connection(proxy, timeout=timeout)  # to the local proxy: fast
     try:
         sock.settimeout(handshake_timeout or timeout)
-        sock.sendall(
-            bytes([SOCKS_VERSION, 1, 0x00])
-        )  # 1 method offered: no authentication
+        sock.sendall(bytes([SOCKS_VERSION, 1, 0x00]))  # 1 method offered: no authentication
         reply = _recv_exact(sock, 2)
         if reply[0] != SOCKS_VERSION or reply[1] != 0x00:
             raise SocksError("SOCKS proxy does not accept unauthenticated connections")
 
-        sock.sendall(
-            bytes([SOCKS_VERSION, 0x01, 0x00, 0x03, len(name)])
-            + name
-            + struct.pack(">H", port)
-        )
+        sock.sendall(bytes([SOCKS_VERSION, 0x01, 0x00, 0x03, len(name)]) + name + struct.pack(">H", port))
 
-        # The CONNECT reply only arrives when Tor has built the whole circuit to the onion service (can take tens of seconds)
+        # The CONNECT reply only arrives when Tor has built the whole circuit to the onion service
+        # (can take tens of seconds)
         sock.settimeout(timeout)
         head = _recv_exact(sock, 4)
         if head[0] != SOCKS_VERSION:
@@ -219,9 +206,7 @@ def socks5_connect(
         else:
             raise SocksError("Invalid SOCKS address type in reply")
         if rep != 0x00:
-            raise SocksError(
-                SOCKS_ERRORS.get(rep, f"SOCKS error 0x{rep:02x}"), code=rep
-            )
+            raise SocksError(SOCKS_ERRORS.get(rep, f"SOCKS error 0x{rep:02x}"), code=rep)
 
         sock.settimeout(None)
         return sock

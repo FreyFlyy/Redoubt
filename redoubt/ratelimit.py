@@ -111,7 +111,8 @@ class ConnectionFloodGuard:
 
 
 class GlobalSessionCap:
-    """Global session cap for ALL contacts (to avoid malicious users to flood with different IPs and avoiding ConnectionFloodGuard)"""
+    """Global session cap for ALL contacts (to avoid malicious users to flood with different IPs and avoiding
+    ConnectionFloodGuard)"""
 
     def __init__(self, max_sessions: int):
         self.max_sessions = max_sessions

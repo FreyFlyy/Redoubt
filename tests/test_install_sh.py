@@ -16,11 +16,10 @@ ROOT = os.path.join(os.path.dirname(__file__), "..")
 INSTALL_SH = os.path.join(ROOT, "packaging", "install.sh")
 DEV_DIR = os.path.join(ROOT, "developers")
 
-pytestmark = pytest.mark.skipif(
-    sys.platform == "win32" or shutil.which("sh") is None, reason="POSIX sh needed"
-)
+pytestmark = pytest.mark.skipif(sys.platform == "win32" or shutil.which("sh") is None, reason="POSIX sh needed")
 
-# Minimal curl: the "server" is a directory tree, MOCK_LATEST_TAG answers /releases/latest, MOCK_SUMS tunes the SHA256SUMS answer
+# Minimal curl: the "server" is a directory tree, MOCK_LATEST_TAG answers /releases/latest,
+# MOCK_SUMS tunes the SHA256SUMS answer
 FAKE_CURL = r"""#!/bin/sh
 out=""; fmt=""; fail=0; url=""
 while [ $# -gt 0 ]; do
@@ -129,17 +128,13 @@ def test_installs_latest_release_and_verifies_checksum(env):
     assert not (home / ".redoubt" / (APP + ".part")).exists()
     assert APP in (home / ".local/share/applications/Redoubt.desktop").read_text()
     urls = log.read_text().split()
-    assert not any("/main/" in u for u in urls), (
-        "auxiliary files must come from the release tag, not from main"
-    )
+    assert not any("/main/" in u for u in urls), "auxiliary files must come from the release tag, not from main"
     assert any(f"/{TAG}/packaging/redoubt.png" in u for u in urls)
 
 
 def test_checksum_mismatch_aborts_and_leaves_no_binary(env):
     e, root, home, _ = env
-    _put(
-        root, f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}/{APP}", b"tampered"
-    )
+    _put(root, f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}/{APP}", b"tampered")
     r = _run(e)
     assert r.returncode != 0 and "mismatch" in r.stderr
     assert not (home / ".redoubt" / APP).exists()
@@ -151,9 +146,7 @@ def test_failed_install_keeps_the_previous_binary(env):
     old = home / ".redoubt" / APP
     old.parent.mkdir(parents=True)
     old.write_bytes(b"previous working install")
-    _put(
-        root, f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}/{APP}", b"tampered"
-    )
+    _put(root, f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}/{APP}", b"tampered")
     assert _run(e).returncode != 0
     assert old.read_bytes() == b"previous working install"
 
@@ -188,9 +181,7 @@ def test_missing_sums_is_fatal_when_checksum_is_required(env):
 
 def test_sums_download_error_is_never_treated_as_missing(env):
     e, _root, home, _ = env
-    e["MOCK_SUMS"] = (
-        "error"  # e.g. an attacker blocking the checksum file: must NOT downgrade to "unverified"
-    )
+    e["MOCK_SUMS"] = "error"  # e.g. an attacker blocking the checksum file: must NOT downgrade to "unverified"
     r = _run(e)
     assert r.returncode != 0 and "refusing" in r.stderr
     assert not (home / ".redoubt" / APP).exists()
@@ -209,11 +200,7 @@ def test_hostile_or_malformed_tags_are_rejected(env, bad):
     e["MOCK_LATEST_TAG"] = bad
     r = _run(e)
     assert r.returncode != 0
-    assert (
-        not list((home / ".redoubt").glob("*"))
-        if (home / ".redoubt").exists()
-        else True
-    )
+    assert not list((home / ".redoubt").glob("*")) if (home / ".redoubt").exists() else True
 
 
 ## ---------------------------------------------------------------- developer scripts (DOC-1, VV-1, P6-1, P1-1)
@@ -250,9 +237,7 @@ def test_p6_verify_tag_validates_usage_and_git_before_resolving_head(tmp_path):
     if bash is None:
         pytest.skip("bash needed")
     script = os.path.join(DEV_DIR, "p6_verify_tag.sh")
-    r = subprocess.run(
-        [bash, script], capture_output=True, text=True, timeout=30, check=False
-    )
+    r = subprocess.run([bash, script], capture_output=True, text=True, timeout=30, check=False)
     assert r.returncode == 2 and "Usage" in r.stderr
     env = dict(os.environ, PATH=str(tmp_path))  # no git on PATH
     r = subprocess.run(
@@ -275,9 +260,7 @@ def test_p1_checksums_self_entry_is_exact_not_substring(tmp_path):
     asset.write_bytes(b"asset data\n")
     digest = hashlib.sha256(asset.read_bytes()).hexdigest()
     manifest = tmp_path / "SHA256SUMS"
-    manifest.write_text(
-        f"{digest}  SHA256SUMS.bak\n"
-    )  # contains SUMS basename but is NOT the manifest itself
+    manifest.write_text(f"{digest}  SHA256SUMS.bak\n")  # contains SUMS basename but is NOT the manifest itself
     r = subprocess.run(
         [sh, script, "SHA256SUMS"],
         cwd=tmp_path,

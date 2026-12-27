@@ -50,9 +50,7 @@ def test_checksum_typo_is_detected():
 
 def test_is_onion_address_is_a_cheap_classifier():
     assert onion.is_onion_address("x.onion") and onion.is_onion_address(" X.ONION ")
-    assert not onion.is_onion_address("192.168.1.1") and not onion.is_onion_address(
-        None
-    )
+    assert not onion.is_onion_address("192.168.1.1") and not onion.is_onion_address(None)
 
 
 def test_seed_derives_a_valid_address_that_parses_back_to_the_same_key():
@@ -68,9 +66,7 @@ def test_expanded_key_is_clamped_and_matches_rfc8032_scalar():
     seed = bytes(range(32))
     key = onion.expanded_secret_key(seed)
     assert len(key) == 64 and key[0] & 7 == 0 and key[31] & 0x80 == 0 and key[31] & 0x40
-    assert (
-        onion.add_onion_key_arg(seed) == "ED25519-V3:" + base64.b64encode(key).decode()
-    )
+    assert onion.add_onion_key_arg(seed) == "ED25519-V3:" + base64.b64encode(key).decode()
 
 
 def test_wrong_seed_length_is_rejected():
@@ -121,9 +117,7 @@ def test_socks5_sends_the_hostname_unresolved_and_returns_a_usable_socket():
         s.close()
         srv.close()
     assert cap["hello"] == b"\x05\x01\x00"  # no-auth only
-    assert (
-        cap["atyp"] == 3 and cap["cmd"] == 1
-    )  # DOMAINNAME, CONNECT: never resolved locally
+    assert cap["atyp"] == 3 and cap["cmd"] == 1  # DOMAINNAME, CONNECT: never resolved locally
     assert cap["name"] == DDG + ".onion" and cap["port"] == 60717
 
 

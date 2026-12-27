@@ -16,9 +16,7 @@ def test_parse_version_valid(text, expected):
     assert uc.parse_version(text) == expected
 
 
-@pytest.mark.parametrize(
-    "text", ["", "2.1", "2.1.1.1", "2.1.1-rc1", "latest", "2.1.x", None, 211]
-)
+@pytest.mark.parametrize("text", ["", "2.1", "2.1.1.1", "2.1.1-rc1", "latest", "2.1.x", None, 211])
 def test_parse_version_invalid(text):
     with pytest.raises(uc.UpdateCheckError):
         uc.parse_version(text)
@@ -80,9 +78,7 @@ def test_fetch_too_large():
         uc.fetch_latest_version()
 
 
-@pytest.mark.parametrize(
-    "exc", [urllib.error.URLError("offline"), TimeoutError(), ConnectionResetError()]
-)
+@pytest.mark.parametrize("exc", [urllib.error.URLError("offline"), TimeoutError(), ConnectionResetError()])
 def test_fetch_network_errors(exc):
     with (
         mock.patch("urllib.request.urlopen", side_effect=exc),

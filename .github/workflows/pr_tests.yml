@@ -76,8 +76,8 @@ jobs:
         run: pip install ruff==0.14.10
       - name: Check coding standards (Ruff)
         run: |
-            ruff check .
-            ruff format --check .
+          ruff check .
+          ruff format --check .
 
       - name: System libraries and Tor
         run: |

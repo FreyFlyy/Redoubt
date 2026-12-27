@@ -35,7 +35,8 @@ logger = logger_mod.get_logger(__name__)
 
 class WrongPassphraseError(InvalidTag, ValueError):
     """Wrong passphrase or corrupted identity file. Both an InvalidTag (what the interactive loader catches to print the
-    right message) and a ValueError (what existing callers and tests of migrate_if_needed expect): no text parsing needed"""
+    right message) and a ValueError (what existing callers and tests of migrate_if_needed expect):
+    no text parsing needed"""
 
 
 # Argon2id parameters for legacy (v2.1.0 and earlier) - MUST match original values
@@ -86,7 +87,7 @@ def _journal_read(db_path: str | None = None):
     """Read the migration journal. Returns a dict or None. Never raises: corrupt/unknown journals are ignored."""
     path = _journal_path(db_path)
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             payload = json.load(f)
     except FileNotFoundError:
         return None
@@ -94,14 +95,10 @@ def _journal_read(db_path: str | None = None):
         logger.warning(f"Ignoring unreadable migration journal {path}: {e}")
         return None
     if not isinstance(payload, dict) or payload.get("version") != JOURNAL_VERSION:
-        logger.warning(
-            f"Ignoring migration journal {path}: unsupported version or format"
-        )
+        logger.warning(f"Ignoring migration journal {path}: unsupported version or format")
         return None
     if payload.get("phase") not in _PHASE_RANK:
-        logger.warning(
-            f"Ignoring migration journal {path}: unknown phase {payload.get('phase')!r}"
-        )
+        logger.warning(f"Ignoring migration journal {path}: unknown phase {payload.get('phase')!r}")
         return None
     return payload
 
@@ -189,9 +186,7 @@ def _journal_complete_and_delete(db_path: str):
     _journal_delete(db_path)
 
 
-def _derive_cached_key(
-    passphrase: str, salt: bytes, time_cost, key_cache, current: bool
-) -> bytes:
+def _derive_cached_key(passphrase: str, salt: bytes, time_cost, key_cache, current: bool) -> bytes:
     """Derive (or reuse within the current migrate_if_needed call) an Argon2id master key.
 
     SECURITY: the cache is strictly per-call (a local dict cleared on exit) and never module-level,
@@ -231,9 +226,7 @@ def _derive_current_key(passphrase: str, salt: bytes, key_cache=None) -> bytes:
     return _derive_cached_key(passphrase, salt, None, key_cache, current=True)
 
 
-def _derive_legacy_key(
-    passphrase: str, salt: bytes, time_cost: int, key_cache=None
-) -> bytes:
+def _derive_legacy_key(passphrase: str, salt: bytes, time_cost: int, key_cache=None) -> bytes:
     return _derive_cached_key(passphrase, salt, time_cost, key_cache, current=False)
 
 
@@ -260,9 +253,7 @@ def _confirm_migration(description: str) -> bool:
         return False
 
 
-def _derive_vault_key_with_time_cost(
-    passphrase: str, salt: bytes, time_cost: int
-) -> bytes:
+def _derive_vault_key_with_time_cost(passphrase: str, salt: bytes, time_cost: int) -> bytes:
     """Derive master vault key with specific Argon2id time_cost (for legacy compatibility)."""
     kdf = Argon2id(
         salt=salt,
@@ -309,9 +300,7 @@ def _get_db_file():
     return DB_FILE
 
 
-def _try_load_identity_new_format(
-    vault_passphrase: str, time_cost: int | None = None, key_cache=None
-):
+def _try_load_identity_new_format(vault_passphrase: str, time_cost: int | None = None, key_cache=None):
     """
     Try loading identity with new format (subkey).
     Returns (priv, master_key, time_cost_used) or None.
@@ -330,13 +319,9 @@ def _try_load_identity_new_format(
             master_vault_key = _derive_current_key(vault_passphrase, salt, key_cache)
             used_time_cost = crypto.ARGON2ID_TIME_COST
         else:
-            master_vault_key = _derive_legacy_key(
-                vault_passphrase, salt, time_cost, key_cache
-            )
+            master_vault_key = _derive_legacy_key(vault_passphrase, salt, time_cost, key_cache)
             used_time_cost = time_cost
-        identity_vault_key = _derive_subkey(
-            master_vault_key, crypto.VAULT_KEY_IDENTITY_LABEL
-        )
+        identity_vault_key = _derive_subkey(master_vault_key, crypto.VAULT_KEY_IDENTITY_LABEL)
         raw_priv = bytearray(_vault_decrypt(identity_vault_key, blob))
         priv = crypto.private_key_from_raw(bytes(raw_priv))
         secure_memory.zero_bytearray(raw_priv)
@@ -345,9 +330,7 @@ def _try_load_identity_new_format(
         return None
 
 
-def _try_load_identity_old_format(
-    vault_passphrase: str, time_cost: int | None = None, key_cache=None
-):
+def _try_load_identity_old_format(vault_passphrase: str, time_cost: int | None = None, key_cache=None):
     """
     Try loading identity with old format (direct master key).
     Returns (priv, master_key, time_cost_used) or None.
@@ -366,9 +349,7 @@ def _try_load_identity_old_format(
             master_vault_key = _derive_current_key(vault_passphrase, salt, key_cache)
             used_time_cost = crypto.ARGON2ID_TIME_COST
         else:
-            master_vault_key = _derive_legacy_key(
-                vault_passphrase, salt, time_cost, key_cache
-            )
+            master_vault_key = _derive_legacy_key(vault_passphrase, salt, time_cost, key_cache)
             used_time_cost = time_cost
         # Old format: vault_key used directly for AES-GCM
         raw_priv = bytearray(_vault_decrypt(master_vault_key, blob))
@@ -410,12 +391,7 @@ def _verify_db_file(db_path: str, db_key: bytes, require_secrets: bool = False) 
         conn = sqlcipher.connect(db_path, check_same_thread=False)
         conn.execute(f"PRAGMA key = \"x'{db_key.hex()}'\"")
         conn.execute("SELECT count(*) FROM sqlite_master")
-        tables = {
-            row[0]
-            for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
-        }
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         required = {"contacts", "messages", "outbox"}
         if require_secrets:
             required.add("secrets")
@@ -505,9 +481,7 @@ def _migrate_identity_file(
 
     # If legacy_time_cost is provided, derive legacy master key to decrypt
     if legacy_time_cost is not None:
-        legacy_master_key = _derive_legacy_key(
-            vault_passphrase, salt, legacy_time_cost, key_cache
-        )
+        legacy_master_key = _derive_legacy_key(vault_passphrase, salt, legacy_time_cost, key_cache)
     else:
         legacy_master_key = master_vault_key
 
@@ -523,9 +497,7 @@ def _migrate_identity_file(
 
     # Try new format (identity subkey with legacy time_cost)
     if raw_priv is None:
-        legacy_identity_vault_key = _derive_subkey(
-            legacy_master_key, crypto.VAULT_KEY_IDENTITY_LABEL
-        )
+        legacy_identity_vault_key = _derive_subkey(legacy_master_key, crypto.VAULT_KEY_IDENTITY_LABEL)
         try:
             raw_priv = bytearray(_vault_decrypt(legacy_identity_vault_key, blob))
         except InvalidTag:
@@ -540,9 +512,7 @@ def _migrate_identity_file(
 
     # Try new format with current master key
     if raw_priv is None:
-        identity_vault_key = _derive_subkey(
-            master_vault_key, crypto.VAULT_KEY_IDENTITY_LABEL
-        )
+        identity_vault_key = _derive_subkey(master_vault_key, crypto.VAULT_KEY_IDENTITY_LABEL)
         try:
             raw_priv = bytearray(_vault_decrypt(identity_vault_key, blob))
         except InvalidTag:
@@ -552,9 +522,7 @@ def _migrate_identity_file(
         raise ValueError("Cannot decrypt identity file with either format")
 
     # Re-encrypt with new key (identity subkey) using CURRENT parameters
-    identity_vault_key = _derive_subkey(
-        master_vault_key, crypto.VAULT_KEY_IDENTITY_LABEL
-    )
+    identity_vault_key = _derive_subkey(master_vault_key, crypto.VAULT_KEY_IDENTITY_LABEL)
     new_blob = _vault_encrypt(identity_vault_key, bytes(raw_priv))
     secure_memory.zero_bytearray(raw_priv)
 
@@ -589,7 +557,8 @@ def _migrate_identity_file(
 
     if legacy_time_cost is not None:
         logger.info(
-            f"Migrated identity.enc to new key-separated format (Argon2id time_cost {legacy_time_cost} -> {crypto.ARGON2ID_TIME_COST})"
+            f"Migrated identity.enc to new key-separated format "
+            f"(Argon2id time_cost {legacy_time_cost} -> {crypto.ARGON2ID_TIME_COST})"
         )
     else:
         logger.info("Migrated identity.enc to new key-separated format")
@@ -630,9 +599,7 @@ def _create_pre_migration_backup(db_file: str, backup_path: str, old_db_key: byt
         raise
 
 
-def _migrate_database(
-    old_conn, old_db_key, master_vault_key: bytes, db_path: str | None = None
-):
+def _migrate_database(old_conn, old_db_key, master_vault_key: bytes, db_path: str | None = None):
     """Migrate database from old key to new db subkey by re-encrypting all encrypted blobs."""
     new_db_key = _derive_subkey(master_vault_key, crypto.VAULT_KEY_DATABASE_LABEL)
 
@@ -670,9 +637,7 @@ def _migrate_database(
         new_conn.executescript(SCHEMA)
 
         # Migrate contacts (streamed: bounded memory even for large tables)
-        old_cur = old_conn.execute(
-            "SELECT fingerprint, ip, encrypted_blob FROM contacts"
-        )
+        old_cur = old_conn.execute("SELECT fingerprint, ip, encrypted_blob FROM contacts")
         while True:
             rows = old_cur.fetchmany(STREAM_BATCH_SIZE)
             if not rows:
@@ -682,9 +647,7 @@ def _migrate_database(
                 try:
                     data = json.loads(_vault_decrypt(old_db_key, blob).decode("utf-8"))
                 except Exception:
-                    logger.exception(
-                        f"Failed to decrypt contact {fp[:12]}... during migration"
-                    )
+                    logger.exception(f"Failed to decrypt contact {fp[:12]}... during migration")
                     skipped["contacts"] += 1
                     continue
                 # Re-encrypt with new key
@@ -706,21 +669,19 @@ def _migrate_database(
                 try:
                     data = json.loads(_vault_decrypt(old_db_key, blob).decode("utf-8"))
                 except Exception:
-                    logger.exception(
-                        f"Failed to decrypt message {mid} during migration"
-                    )
+                    logger.exception(f"Failed to decrypt message {mid} during migration")
                     skipped["messages"] += 1
                     continue
                 new_blob = _vault_encrypt(new_db_key, json.dumps(data).encode("utf-8"))
                 new_conn.execute(
-                    "INSERT INTO messages (id, contact_fingerprint, direction, timestamp, encrypted_blob, unreceived) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO messages "
+                    "(id, contact_fingerprint, direction, timestamp, encrypted_blob, unreceived) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
                     (mid, cfp, direction, ts, new_blob, unreceived),
                 )
 
         # Migrate outbox
-        old_cur = old_conn.execute(
-            "SELECT id, contact_fingerprint, message_at_rest, created_at, attempts FROM outbox"
-        )
+        old_cur = old_conn.execute("SELECT id, contact_fingerprint, message_at_rest, created_at, attempts FROM outbox")
         while True:
             rows = old_cur.fetchmany(STREAM_BATCH_SIZE)
             if not rows:
@@ -729,23 +690,20 @@ def _migrate_database(
                 try:
                     text = _vault_decrypt(old_db_key, blob).decode("utf-8")
                 except Exception:
-                    logger.exception(
-                        f"Failed to decrypt outbox message {mid} during migration"
-                    )
+                    logger.exception(f"Failed to decrypt outbox message {mid} during migration")
                     skipped["outbox"] += 1
                     continue
                 new_blob = _vault_encrypt(new_db_key, text.encode("utf-8"))
                 new_conn.execute(
-                    "INSERT INTO outbox (id, contact_fingerprint, message_at_rest, created_at, attempts) VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO outbox "
+                    "(id, contact_fingerprint, message_at_rest, created_at, attempts) "
+                    "VALUES (?, ?, ?, ?, ?)",
                     (mid, cfp, new_blob, created_at, attempts),
                 )
 
         # Migrate secrets (older schemas may not have the table: check for compatibility)
         has_secrets = (
-            old_conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='secrets'"
-            ).fetchone()
-            is not None
+            old_conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='secrets'").fetchone() is not None
         )
         if has_secrets:
             old_cur = old_conn.execute("SELECT name, encrypted_blob FROM secrets")
@@ -757,9 +715,7 @@ def _migrate_database(
                     try:
                         plain = _vault_decrypt(old_db_key, blob)
                     except Exception:
-                        logger.exception(
-                            f"Failed to decrypt secret '{name}' during migration"
-                        )
+                        logger.exception(f"Failed to decrypt secret '{name}' during migration")
                         skipped["secrets"] += 1
                         continue
                     new_blob = _vault_encrypt(new_db_key, plain)
@@ -803,9 +759,7 @@ def _migrate_database(
     logger.info("Migrated redoubt.db to new key-separated format")
 
     total_skipped = sum(skipped.values())
-    if (
-        total_skipped
-    ):  # never lose data silently: the untouched original stays in backup_path
+    if total_skipped:  # never lose data silently: the untouched original stays in backup_path
         msg = (
             f"{skipped['contacts']} contact(s), {skipped['messages']} message(s), {skipped['outbox']} "
             f"pending message(s) and {skipped['secrets']} secret(s) could NOT be decrypted and were NOT migrated. "
@@ -835,9 +789,7 @@ def _create_legacy_backups(identity_file: str, db_file: str) -> tuple[str, str]:
     backup_dir = os.path.join(os.path.dirname(identity_file), "backups")
     os.makedirs(backup_dir, mode=0o700, exist_ok=True)
     try:
-        os.chmod(
-            backup_dir, 0o700
-        )  # best-effort on exotic filesystems, like identity._ensure_dir
+        os.chmod(backup_dir, 0o700)  # best-effort on exotic filesystems, like identity._ensure_dir
     except OSError:
         pass
 
@@ -870,9 +822,7 @@ def _create_legacy_backups(identity_file: str, db_file: str) -> tuple[str, str]:
     return identity_backup, db_backup
 
 
-def _restore_legacy_backups(
-    identity_file: str, identity_backup: str, db_file: str, db_backup: str
-) -> bool:
+def _restore_legacy_backups(identity_file: str, identity_backup: str, db_file: str, db_backup: str) -> bool:
     """Best-effort rollback after a failed migration: put the legacy files back so the user is not locked out.
 
     Returns True when the rollback restored a consistent state, False if a restore failed and the
@@ -885,9 +835,7 @@ def _restore_legacy_backups(
             logger.info(f"Restored legacy identity from backup: {identity_backup}")
         except OSError as e:
             ok = False
-            logger.error(
-                f"Could not restore legacy identity backup {identity_backup}: {e}"
-            )
+            logger.error(f"Could not restore legacy identity backup {identity_backup}: {e}")
     if db_backup and os.path.exists(db_backup) and not os.path.exists(db_file):
         try:
             os.replace(db_backup, db_file)
@@ -897,9 +845,7 @@ def _restore_legacy_backups(
                         os.replace(db_backup + suffix, db_file + suffix)
                     except OSError as e:
                         ok = False
-                        logger.error(
-                            f"Could not restore legacy database {suffix} backup {db_backup + suffix}: {e}"
-                        )
+                        logger.error(f"Could not restore legacy database {suffix} backup {db_backup + suffix}: {e}")
             logger.info(f"Restored legacy database from backup: {db_backup}")
         except OSError as e:
             ok = False
@@ -935,9 +881,7 @@ def _recover_missing_db(db_file: str, master_key: bytes):
             for suffix in ("-wal", "-shm"):
                 if os.path.exists(backup_path + suffix):
                     os.replace(backup_path + suffix, db_file + suffix)
-            logger.info(
-                f"Recovered database after interrupted migration from backup: {backup_path}"
-            )
+            logger.info(f"Recovered database after interrupted migration from backup: {backup_path}")
         except OSError as e:
             logger.error(f"Could not restore database backup {backup_path}: {e}")
             raise
@@ -949,8 +893,7 @@ def _recover_missing_db(db_file: str, master_key: bytes):
     if conn is not None:
         _close_connection_quietly(conn)
         if not _confirm_migration(
-            "Finalize an interrupted database migration (the migrated redoubt.db was not moved "
-            "into place yet)."
+            "Finalize an interrupted database migration (the migrated redoubt.db was not moved into place yet)."
         ):
             raise ValueError("Migration cancelled by user")
         try:
@@ -960,18 +903,12 @@ def _recover_missing_db(db_file: str, master_key: bytes):
                     os.replace(migrating_path + suffix, db_file + suffix)
             logger.info(f"Finalized interrupted database migration: {migrating_path}")
         except OSError as e:
-            logger.error(
-                f"Could not finalize interrupted migration database {migrating_path}: {e}"
-            )
+            logger.error(f"Could not finalize interrupted migration database {migrating_path}: {e}")
             raise
         return
 
-    logger.error(
-        f"Cannot recover {db_file}: found only an invalid partial migration database {migrating_path}"
-    )
-    raise ValueError(
-        "Corrupted or incomplete database migration: cannot recover database"
-    )
+    logger.error(f"Cannot recover {db_file}: found only an invalid partial migration database {migrating_path}")
+    raise ValueError("Corrupted or incomplete database migration: cannot recover database")
 
 
 def _finalize_interrupted_migrating(db_file: str, master_key: bytes) -> bool:
@@ -990,8 +927,7 @@ def _finalize_interrupted_migrating(db_file: str, master_key: bytes) -> bool:
     if conn is None:
         return False
     if not _confirm_migration(
-        "Finalize an interrupted database migration (the migrated redoubt.db was not moved "
-        "into place yet)."
+        "Finalize an interrupted database migration (the migrated redoubt.db was not moved into place yet)."
     ):
         raise ValueError("Migration cancelled by user")
     try:
@@ -1001,9 +937,7 @@ def _finalize_interrupted_migrating(db_file: str, master_key: bytes) -> bool:
                 os.replace(migrating_path + suffix, db_file + suffix)
         logger.info(f"Finalized interrupted database migration: {migrating_path}")
     except OSError as e:
-        logger.error(
-            f"Could not finalize interrupted migration database {migrating_path}: {e}"
-        )
+        logger.error(f"Could not finalize interrupted migration database {migrating_path}: {e}")
         raise
     return True
 
@@ -1072,9 +1006,7 @@ def _recover_with_journal(
 
     if phase in ("started", "backups_created", "identity_migrated"):
         if os.path.exists(db_file):
-            if _db_opens_expected_format(
-                db_file, master_key, journal, passphrase, salt, key_cache
-            ):
+            if _db_opens_expected_format(db_file, master_key, journal, passphrase, salt, key_cache):
                 # Nothing destructive touched the DB; discard partial .migrating artifacts and let
                 # the normal migration/startup flow continue.
                 _finish_cleanup()
@@ -1106,9 +1038,7 @@ def _recover_with_journal(
                 for suffix in ("-wal", "-shm"):
                     if os.path.exists(backup_path + suffix):
                         os.replace(backup_path + suffix, db_file + suffix)
-                logger.info(
-                    f"Recovered database after interrupted migration from backup: {backup_path}"
-                )
+                logger.info(f"Recovered database after interrupted migration from backup: {backup_path}")
             except OSError as e:
                 logger.error(f"Could not restore database backup {backup_path}: {e}")
                 raise
@@ -1136,14 +1066,13 @@ def _recover_with_journal(
             # Journal claims the swap happened but the DB is not the expected new format.
             # Never delete a valid DB or backup because of a misleading journal.
             logger.warning(
-                f"Migration journal at phase '{phase}' but {db_file} is not a valid new-format database; leaving files untouched"
+                f"Migration journal at phase '{phase}' but {db_file} is not a valid new-format database; "
+                "leaving files untouched"
             )
             _journal_delete(db_file)
             return
         # DB missing: prefer finalizing .migrating (the swap's target), otherwise restore via heuristic.
-        if os.path.exists(migrating_path) and _finalize_interrupted_migrating(
-            db_file, master_key
-        ):
+        if os.path.exists(migrating_path) and _finalize_interrupted_migrating(db_file, master_key):
             _finish_cleanup()
             return
         if os.path.exists(backup_path):
@@ -1155,9 +1084,7 @@ def _recover_with_journal(
             # Invalid .migrating and no backup: keep the existing heuristic error/prompt semantics.
             _recover_missing_db(db_file, master_key)
             return
-        logger.warning(
-            f"Migration journal at phase '{phase}' but neither {db_file} nor recovery artifacts exist"
-        )
+        logger.warning(f"Migration journal at phase '{phase}' but neither {db_file} nor recovery artifacts exist")
         _journal_delete(db_file)
         return
 
@@ -1203,13 +1130,8 @@ def _migrate_identity_with_backups(
         )
         _journal_complete_and_delete(db_file)
     except Exception as e:
-        logger.error(
-            f"Migration failed: {e}. "
-            f"Legacy backups are available at: {identity_backup}, {db_backup}"
-        )
-        restored = _restore_legacy_backups(
-            identity_file, identity_backup, db_file, db_backup
-        )
+        logger.error(f"Migration failed: {e}. Legacy backups are available at: {identity_backup}, {db_backup}")
+        restored = _restore_legacy_backups(identity_file, identity_backup, db_file, db_backup)
         if restored:
             _journal_delete(db_file)
         raise
@@ -1260,13 +1182,8 @@ def _migrate_database_with_backups(
             logger.info("Migration completed successfully")
             _journal_complete_and_delete(db_file)
         except Exception as e:
-            logger.error(
-                f"Migration failed: {e}. "
-                f"Legacy backups are available at: {identity_backup}, {db_backup}"
-            )
-            restored = _restore_legacy_backups(
-                identity_file, identity_backup, db_file, db_backup
-            )
+            logger.error(f"Migration failed: {e}. Legacy backups are available at: {identity_backup}, {db_backup}")
+            restored = _restore_legacy_backups(identity_file, identity_backup, db_file, db_backup)
             if restored:
                 _journal_delete(db_file)
             raise
@@ -1344,9 +1261,7 @@ def migrate_if_needed(vault_passphrase: str) -> tuple[bool, bytes]:
 
             # Crash-partial states: the identity was already migrated to the current format/time_cost
             # but the database is still encrypted with the legacy time_cost derived key.
-            legacy_master = _derive_legacy_key(
-                vault_passphrase, salt, ARGON2ID_LEGACY_TIME_COST, key_cache
-            )
+            legacy_master = _derive_legacy_key(vault_passphrase, salt, ARGON2ID_LEGACY_TIME_COST, key_cache)
             old_conn, old_db_key = _try_open_db_old_format(legacy_master)
             if old_conn is not None:
                 _migrate_database_with_backups(
@@ -1392,9 +1307,7 @@ def migrate_if_needed(vault_passphrase: str) -> tuple[bool, bytes]:
         if result is not None:
             _priv, master_key_legacy, _used_time_cost = result
             # Derive the master key using the current parameters for migration
-            master_vault_key_current = _derive_current_key(
-                vault_passphrase, salt, key_cache
-            )
+            master_vault_key_current = _derive_current_key(vault_passphrase, salt, key_cache)
             _recover_with_journal(
                 db_file,
                 master_vault_key_current,
@@ -1511,9 +1424,7 @@ def migrate_if_needed(vault_passphrase: str) -> tuple[bool, bytes]:
 
         if result is not None:
             _priv, master_key_legacy, _used_time_cost = result
-            master_vault_key_current = _derive_current_key(
-                vault_passphrase, salt, key_cache
-            )
+            master_vault_key_current = _derive_current_key(vault_passphrase, salt, key_cache)
             _recover_with_journal(
                 db_file,
                 master_vault_key_current,
@@ -1572,19 +1483,17 @@ def load_identity_with_migration(vault_passphrase: str):
     """
     try:
         _migrated, master_vault_key = migrate_if_needed(vault_passphrase)
-    except FileNotFoundError:
+    except FileNotFoundError as e:
         # No identity file - this shouldn't happen in normal flow
         # but tests might call this directly
-        raise InvalidTag("Identity file not found")
+        raise InvalidTag("Identity file not found") from e
 
     # Now load with new format (guaranteed to work after migration)
     identity_file = _get_identity_file()
     with open(identity_file, "rb") as f:
         data = f.read()
     _salt, blob = data[:16], data[16:]
-    identity_vault_key = _derive_subkey(
-        master_vault_key, crypto.VAULT_KEY_IDENTITY_LABEL
-    )
+    identity_vault_key = _derive_subkey(master_vault_key, crypto.VAULT_KEY_IDENTITY_LABEL)
     raw_priv = bytearray(_vault_decrypt(identity_vault_key, blob))
     priv = crypto.private_key_from_raw(bytes(raw_priv))
     secure_memory.zero_bytearray(raw_priv)
@@ -1618,9 +1527,7 @@ def create_storage_with_migration(master_vault_key: bytes, db_path: str | None =
     conn, old_db_key = _try_open_db_old_format(master_vault_key, db_path)
     if conn is not None:
         # Migration was skipped somehow, do it now
-        logger.warning(
-            "Database still in old format after identity migration, migrating now..."
-        )
+        logger.warning("Database still in old format after identity migration, migrating now...")
         _migrate_database(conn, old_db_key, master_vault_key, db_path)
         from .storage import Storage
 

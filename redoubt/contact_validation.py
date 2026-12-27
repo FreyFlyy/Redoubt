@@ -53,22 +53,16 @@ def parse_peer_address(text: str) -> str:
     """Validate a peer address: IPv4 or v3 onion. Returns the canonical form. Raises ValueError (user-presentable)"""
     text = text.strip()
     if onion_mod.is_onion_address(text):
-        return onion_mod.normalize_onion_address(
-            text
-        )  # its own, more specific error messages
+        return onion_mod.normalize_onion_address(text)  # its own, more specific error messages
     try:
         addr = ipaddress.ip_address(text)
         if (
             addr.version != 4 or addr.is_unspecified or addr.is_multicast
         ):  # the listener/connector are IPv4-only (AF_INET)
             raise ValueError
-        return str(
-            addr
-        )  # canonical form, so it matches the source IP seen by the listener
+        return str(addr)  # canonical form, so it matches the source IP seen by the listener
     except ValueError:
-        raise ValueError(
-            "Not a valid peer address (expected an IPv4 address or a v3 .onion address)."
-        ) from None
+        raise ValueError("Not a valid peer address (expected an IPv4 address or a v3 .onion address).") from None
 
 
 def format_fingerprint(fp: str) -> str:
@@ -106,16 +100,12 @@ def validate_new_contact(storage, ident, name, ip_input, pubkey_b64, fingerprint
     name = name.strip()
     ip_input = ip_input.strip()
     pubkey_b64 = pubkey_b64.strip()
-    fingerprint_input = _validate_fingerprint_format(
-        normalize_fingerprint(fingerprint_input)
-    )
+    fingerprint_input = _validate_fingerprint_format(normalize_fingerprint(fingerprint_input))
 
     if not name:
         raise ValueError("Name cannot be empty.")
     if name.lower().startswith(ONION_NAME_PREFIX.strip().lower()):
-        raise ValueError(
-            'Name cannot start with "(On)": that prefix marks onion contacts.'
-        )
+        raise ValueError('Name cannot start with "(On)": that prefix marks onion contacts.')
 
     ip = parse_peer_address(ip_input)  # IPv4 or onion
 
@@ -125,18 +115,14 @@ def validate_new_contact(storage, ident, name, ip_input, pubkey_b64, fingerprint
             raise ValueError("wrong length")
         X25519PublicKey.from_public_bytes(pubkey_raw)
     except Exception:  # noqa: BLE001 - convert any decode/key error to user-facing ValueError
-        raise ValueError(
-            "Public key is not a valid X25519 key (base64 of 32 bytes)."
-        ) from None
+        raise ValueError("Public key is not a valid X25519 key (base64 of 32 bytes).") from None
 
     # Canonical base64 form (no internal whitespace/newlines, standard padding)
     pubkey_b64 = protocol_mod.b64(pubkey_raw)
 
     computed_fp = crypto.fingerprint_of(pubkey_raw)
     if not _fingerprint_matches(computed_fp, fingerprint_input):
-        raise ValueError(
-            "Fingerprint does not match Public key. Always share it on a secure out-of-band channel."
-        )
+        raise ValueError("Fingerprint does not match Public key. Always share it on a secure out-of-band channel.")
 
     if computed_fp == ident.fingerprint:
         raise ValueError("This is your own identity.")
