@@ -338,7 +338,7 @@ Runs the test suite and SonarCloud analysis for pull requests targeting `main`. 
   - Checks out the repository with `fetch-depth: 0` (full history for SonarCloud blame/new-code detection) and `persist-credentials: false`.
   - Installs system libraries/dev headers (`build-essential`, `python3-dev`, `libsqlcipher-dev`, `libssl-dev`, `libffi-dev`) and Tor.
   - Installs exact pinned runtime and test dependencies in `--only-binary :all: --no-deps` mode (including `pytest`, `pytest-cov`, `coverage`), with `PIP_CONSTRAINT="$PWD/packaging/constraints-linux.txt"` acting as a consistency check for the runtime/build packages; test tools are pinned inline in the workflow because they are not listed in the constraints file. Tests run against the checked-out source via `PYTHONPATH="$PWD"` rather than an editable install.
-  - Runs `python -m pytest tests -v -rs --cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=75`.
+  - Runs `python -m pytest tests -v -rs --cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=90`.
   - Runs the SonarCloud scan after a green test step (see below). Fork PRs skip the scan because they do not receive the `SONAR_TOKEN` secret.
 
 **Permissions and concurrency:** workflow permissions are `contents: read` and `pull-requests: read`. Concurrency is grouped per PR number (or per commit SHA on `main`/manual runs) with `cancel-in-progress: true`, so superseded runs are cancelled.
@@ -371,7 +371,7 @@ validate
 - `validate` (`Validate tag and versions`): checks the tag format (`vMAJOR.MINOR.PATCH[-rc.N]`), confirms the tag is annotated and points to the checked-out commit, runs `developers/verify_versions.sh` to require `redoubt/__init__.py` and `pyproject.toml` to match the tag version, and exports `version` and `commit` outputs.
 - `test` (`Test suite`, needs `validate`): on `ubuntu-22.04` with Python `3.12.16` x64, installs system libraries + Tor and the same exact pinned runtime/test dependency set as PR Tests, prints the cryptography OpenSSL and SQLCipher versions, and runs the full pytest suite with:
   - `--cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml`
-  - `--cov-fail-under=75`
+  - `--cov-fail-under=90`
   - `--junitxml=junit.xml`
   - After tests pass it runs the pinned SonarCloud scan with `-Dsonar.branch.name=main` (tag builds are release builds of `main`), then uploads `junit.xml` and `coverage.xml` as the `test-reports` artifact (`if: always()`, 7-day retention).
 - `security` (`Security scans`, needs `validate`): installs pinned `pip-audit==2.10.1` and `bandit==1.9.4` with `--only-binary :all:`, runs `pip-audit -r requirements.txt` against the fully pinned runtime dependency list, and runs `bandit -r redoubt -ll --skip B104` (medium+ severity findings fail; B104 bind `0.0.0.0` is intentional for the P2P listener).

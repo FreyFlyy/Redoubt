@@ -116,7 +116,7 @@ jobs:
           PYTHONPATH="$PWD" python -m pytest tests -v -rs \
             --cov=redoubt --cov-report=term-missing \
             --cov-report=xml:coverage.xml \
-            --cov-fail-under=75
+            --cov-fail-under=90
 
       - name: SonarCloud Scan
         # Fork PRs do not receive repository secrets.
