@@ -34,6 +34,9 @@ jobs:
           status=0
           for f in requirements.txt packaging/constraints-linux.txt packaging/constraints-windows.txt; do
             echo "== $f"
-            pip-audit -r "$f" --no-deps --disable-pip || status=1
+            pip-audit -r "$f" || status=1
           done
+          # Version ranges in pyproject.toml, as resolved today (what pipx installs)
+          echo "== pyproject.toml"
+          pip-audit . || status=1
           exit $status
