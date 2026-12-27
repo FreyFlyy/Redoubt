@@ -389,3 +389,9 @@ validate
 - **Authentication:** the `SONAR_TOKEN` GitHub Actions secret. The scan step runs only after a green test step; fork PRs skip it because repository secrets are not exposed to fork workflows.
 - **Coverage report:** `pytest-cov` writes coverage XML `coverage.xml` (`--cov-report=xml:coverage.xml`) after the test step. `pyproject.toml` sets `[tool.coverage.run] relative_files = true` so paths in the report are repository-relative. The scanner imports the report on both PR runs (`PR Tests`) and release tag builds (`build-release`); release builds pass `-Dsonar.branch.name=main` because they analyze tagged commits from `main`.
 - **Badges:** `README.md` displays SonarCloud Quality Gate and Reliability Rating badges, plus a coverage badge fed from the SonarCloud API via Shields.io (green value color).
+
+## Dependency Management
+
+- **Selection:** Direct runtime dependencies (`cryptography`, `sqlcipher3`, `textual`, `rich`) are kept minimal and restricted to established, actively maintained FLOSS libraries (`pyproject.toml`).
+- **Acquisition & Pinning:** All direct and transitive build/runtime dependencies are pinned to exact versions in `requirements.txt`, `packaging/constraints-linux.txt`, and `packaging/constraints-windows.txt`, and installed exclusively in binary-only mode (`--only-binary :all:`) over HTTPS.
+- **Tracking & Auditing:** Dependencies are audited automatically before every release using `pip-audit` (`.github/workflows/build-release.yml`) and updated deliberately after reviewing upstream changelogs and running the full test suite.
