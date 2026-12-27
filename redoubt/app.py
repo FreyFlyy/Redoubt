@@ -138,7 +138,7 @@ def cmd_remove_contact(storage):
 
     try:
         pubkey_raw = protocol_mod.unb64(pubkey_b64)
-    except (TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - CLI input: convert any decode error to a friendly message
         print("[ERROR] Public key is not a valid base64. Contact was not removed.")
         return
 
@@ -147,7 +147,7 @@ def cmd_remove_contact(storage):
         return
     try:
         stored_pubkey_raw = protocol_mod.unb64(stored_pubkey_b64)
-    except (TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - stored value: treat any decode error as unmatched
         stored_pubkey_raw = None
     if pubkey_raw != stored_pubkey_raw:
         print(

@@ -124,7 +124,7 @@ def validate_new_contact(storage, ident, name, ip_input, pubkey_b64, fingerprint
         if len(pubkey_raw) != 32:
             raise ValueError("wrong length")
         X25519PublicKey.from_public_bytes(pubkey_raw)
-    except (TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - convert any decode/key error to user-facing ValueError
         raise ValueError(
             "Public key is not a valid X25519 key (base64 of 32 bytes)."
         ) from None

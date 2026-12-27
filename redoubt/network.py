@@ -480,7 +480,9 @@ class NetworkManager:
             return True  # a live session: presence is just a write
         now = time.monotonic()
         last = self._onion_last_attempt.get(cid)
-        return not (last is not None and now - last < ONION_RETRY_INTERVAL)
+        if last is not None and now - last < ONION_RETRY_INTERVAL:  # noqa: SIM103 - early return is clearer
+            return False
+        return True
 
     def _mark_onion_attempt(self, cid):
         """Record the start of an onion connect attempt (no-op when a live session already makes presence a plain write)"""
