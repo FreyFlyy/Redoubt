@@ -63,7 +63,7 @@ Procedure P6: verifies that a release tag is annotated, SSH-signed with the rele
 ### What it checks
 
 1. `refs/tags/TAG` exists locally and is an annotated tag (`git cat-file -t` returns `tag`);
-2. the tag has a valid SSH signature verified against `docs/release-signing-key.pub` (principal `francesco.scolz@gmail.com`; override with `REDOUBT_SIGNING_KEY` / `REDOUBT_SIGNING_PRINCIPAL` for key rotation or tests);
+2. the tag has a valid SSH signature verified against the release signing key pinned in the script (public copy: `docs/release-signing-key.pub`; principal `francesco.scolz@gmail.com`; override with `REDOUBT_SIGNING_KEY` / `REDOUBT_SIGNING_PRINCIPAL` for key rotation or tests);
 3. `origin` has the tag (both the tag object and the peeled commit);
 4. the remote peeled commit equals the local peeled commit;
 5. the peeled commit equals `EXPECTED_COMMIT` (or `HEAD` by default).

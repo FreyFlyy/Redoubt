@@ -67,7 +67,7 @@ Why two parts: the RC is the rehearsal. It proves a commit can be built, publish
 | Stable | `vX.Y.Z` | `vX.Y.Z` | `X.Y.Z` | Release (marked `--latest`) |
 
 - The Release description is taken from `RELEASE_NOTES.md` on the tagged commit. Make sure it is final before pushing the tag.
-- Tags must be **annotated and SSH-signed**: the workflow checks that the tag object type is `tag`, that `git verify-tag` accepts its SSH signature against `docs/release-signing-key.pub`, and that its peeled commit matches the checked-out commit.
+- Tags must be **annotated and SSH-signed**: the workflow checks that the tag object type is `tag`, that `git verify-tag` accepts its SSH signature against the release signing key pinned in the workflow (public copy: `docs/release-signing-key.pub`), and that its peeled commit matches the checked-out commit.
 - Builds run on GitHub-hosted runners: Ubuntu 22.04 with Python 3.12.16 (AppImage) and `windows-2022` with Python 3.12.10 (ZIP). GitHub-hosted `windows-2022` is Windows Server 2022, not Windows 10 22H2; for an exact Windows 10 22H2 build a self-hosted runner must be used.
 - The workflow does **not** run the manual smoke tests S1–S7. Those remain the maintainer's post-publication checks (phase 6 for RC, phase 13 for stable).
 - Editing a Release description afterwards does not restart the workflow.
@@ -294,7 +294,7 @@ A later success never erases this record.
 
 - [ ] **3.1** After pushing the annotated tag `vX.Y.Z-rc.N` (phase 2), `.github/workflows/build-release.yml` starts automatically for that tag.
 - [ ] **3.2** The workflow runs, in order:
-  - `validate`: tag format `vX.Y.Z-rc.N`, annotated and SSH-signed tag (verified against `docs/release-signing-key.pub`), peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z-rc.N`;
+  - `validate`: tag format `vX.Y.Z-rc.N`, annotated and SSH-signed tag (verified against the release signing key pinned in the workflow), peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z-rc.N`;
   - `test`: complete pytest suite on the tagged commit (same command as phase 1, coverage ≥ 90), Python 3.12.16;
   - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt -ll --skip B104`;
   - `build-linux`: AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and constraints) + P2 static checks (glibc ≤ 2.35);
@@ -448,7 +448,7 @@ A later success never erases this record.
   git diff --stat vX.Y.Z-rc.N vX.Y.Z
   git show -s --format=%B vX.Y.Z
   ```
-  - [ ] `git cat-file -t` prints `tag` (annotated), and `p6_verify_tag.sh` confirms the SSH signature against `docs/release-signing-key.pub`.
+  - [ ] `git cat-file -t` prints `tag` (annotated), and `p6_verify_tag.sh` confirms the SSH signature against the pinned release signing key.
   - [ ] The tag message contains `Validated-RC: vX.Y.Z-rc.N` with the right RC.
   - [ ] The tag points to the stable preparation commit.
   - [ ] Both version files in the tag contain `X.Y.Z`.
@@ -462,7 +462,7 @@ A later success never erases this record.
 
 - [ ] **10.1** The push of tag `vX.Y.Z` starts `.github/workflows/build-release.yml` automatically.
 - [ ] **10.2** The workflow runs, in order:
-  - `validate`: tag format `vX.Y.Z`, annotated and SSH-signed tag (verified against `docs/release-signing-key.pub`), peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z`;
+  - `validate`: tag format `vX.Y.Z`, annotated and SSH-signed tag (verified against the release signing key pinned in the workflow), peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z`;
   - `test`: complete pytest suite on the tagged commit (coverage ≥ 90), Python 3.12.16;
   - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt -ll --skip B104`;
   - `build-linux`: stable AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and constraints) + P2 static checks (glibc ≤ 2.35);
@@ -762,7 +762,7 @@ These are defined once so the phases do not repeat them. The commands are sugges
 
 ## P6 — Verify a tag (local intent vs remote)
 
-- [ ] The tag carries a valid SSH signature from the release signing key: `developers/p6_verify_tag.sh` builds the allowed-signers file from `docs/release-signing-key.pub` and runs `git verify-tag`; manually, `git -c gpg.ssh.allowedSignersFile=<allowed_signers> verify-tag <TAG>` must report a good signature.
+- [ ] The tag carries a valid SSH signature from the release signing key: `developers/p6_verify_tag.sh` builds the allowed-signers file from the release signing key pinned in the script (public copy: `docs/release-signing-key.pub`) and runs `git verify-tag`; manually, `git -c gpg.ssh.allowedSignersFile=<allowed_signers> verify-tag <TAG>` must report a good signature.
 - [ ] `git ls-remote origin refs/tags/<TAG> 'refs/tags/<TAG>^{}'` prints two lines: tag object and peeled commit.
 - [ ] The peeled commit equals the commit you intended (`git rev-parse HEAD` before tagging, or `git rev-parse '<TAG>^{commit}'` locally).
 - [ ] For the stable tag, both hashes also equal the local ones.
@@ -772,7 +772,7 @@ These are defined once so the phases do not repeat them. The commands are sugges
 
 *This procedure describes what `.github/workflows/build-release.yml` does after a tag push. It uses GitHub-hosted runners, not the maintainer's machines. Manual smoke tests P3/P5 are performed after publication in phases 6 and 13.*
 
-- [ ] **P7.1 Exact tag checkout and validation**: `validate` checks that `<TAG>` is annotated and SSH-signed (signature verified against `docs/release-signing-key.pub`), that its peeled commit equals the checked-out commit, and that both version declarations equal `<VER>` (tag without leading `v`).
+- [ ] **P7.1 Exact tag checkout and validation**: `validate` checks that `<TAG>` is annotated and SSH-signed (signature verified against the release signing key pinned in the workflow), that its peeled commit equals the checked-out commit, and that both version declarations equal `<VER>` (tag without leading `v`).
 - [ ] **P7.2 Linux build**: `build-linux` runs on Ubuntu 22.04 x86_64 (glibc 2.35) with Python exactly 3.12.16 and `packaging/constraints-linux.txt`. It installs pinned appimagetool 1.9.1, runs `packaging/build-appimage.sh`, and produces `Redoubt-<VER>-x86_64.AppImage`.
 - [ ] **P7.3 Windows build**: `build-windows` runs on GitHub-hosted `windows-2022` (Windows Server 2022; for exact Windows 10 22H2 a self-hosted runner is required) with Python exactly 3.12.10 and `packaging/constraints-windows.txt`. It runs `packaging/build-windows.ps1` with PyInstaller `--onedir` and produces `Redoubt-<VER>-windows-x86_64.zip` containing `redoubt/Redoubt.exe` and `redoubt/_internal/...`.
 - [ ] **P7.4 Embedded build info** *(proposed; not implemented)*: artifacts do not currently embed a build-info file; the workflow run log and `pip freeze` output provide the toolchain/dependency traceability.

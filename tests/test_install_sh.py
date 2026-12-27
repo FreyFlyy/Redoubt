@@ -251,6 +251,17 @@ def test_p6_verify_tag_validates_usage_and_git_before_resolving_head(tmp_path):
     assert r.returncode == 2 and "git not found" in r.stderr
 
 
+def test_release_signing_key_is_pinned_outside_docs_copy():
+    with open(os.path.join(ROOT, "docs", "release-signing-key.pub"), encoding="utf-8") as f:
+        key = " ".join(f.read().split()[:2])
+    for rel in (
+        os.path.join(".github", "workflows", "build-release.yml"),
+        os.path.join("developers", "p6_verify_tag.sh"),
+    ):
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+            assert key in f.read(), f"{rel} must pin the release signing key"
+
+
 def test_p6_verify_tag_requires_valid_signature(tmp_path):
     bash = shutil.which("bash")
     git = shutil.which("git")

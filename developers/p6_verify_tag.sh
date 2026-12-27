@@ -8,13 +8,17 @@
 #
 # Checks:
 #   1. tag exists locally and is annotated (object type == tag)
-#   2. tag carries a valid SSH signature from the release signing key
+#   2. tag carries a valid SSH signature from the pinned release signing key
 #   3. remote origin has the tag (tag object + peeled commit)
 #   4. remote peeled commit == local peeled commit
 #   5. peeled commit == EXPECTED_COMMIT
 #
+# The trust anchor is the public key pinned below (same key documented in
+# docs/release-signing-key.pub), NOT the copy in the checked-out tree: a tag
+# commit can replace its own docs file, so reading it would be circular.
+#
 # Environment overrides (key rotation / testing):
-#   REDOUBT_SIGNING_KEY        public key file (default: <repo>/docs/release-signing-key.pub)
+#   REDOUBT_SIGNING_KEY        public key file replacing the pinned key
 #   REDOUBT_SIGNING_PRINCIPAL  allowed-signers principal (default: francesco.scolz@gmail.com)
 #
 # Exit codes: 0 = OK; 1 = mismatch / not annotated / invalid signature / missing; 2 = usage.
@@ -29,8 +33,11 @@ ok() { echo "P6 OK: $*"; }
 
 command -v git >/dev/null 2>&1 || { echo "Error: git not found" >&2; exit 2; }
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+# Pinned release signing key (public part only). Keep in sync with
+# docs/release-signing-key.pub and .github/workflows/build-release.yml.
+RELEASE_SIGNING_PUBKEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHc85SKQgIgAqdeqJZEATqOmOpnpiJY+DJSy/Ij1ScOd"
+RELEASE_SIGNING_PRINCIPAL="francesco.scolz@gmail.com"
+
 EXPECTED="${2:-$(git rev-parse HEAD)}"
 
 # 1. local annotated tag
@@ -41,19 +48,20 @@ LOCAL_TAG_OBJ="$(git rev-parse "refs/tags/$TAG")"
 LOCAL_PEELED="$(git rev-parse "refs/tags/$TAG^{}")"
 ok "local annotated tag -> peeled commit $LOCAL_PEELED"
 
-# 2. valid SSH signature from the release signing key
-SIGNING_KEY_FILE="${REDOUBT_SIGNING_KEY:-$REPO_ROOT/docs/release-signing-key.pub}"
-SIGNING_PRINCIPAL="${REDOUBT_SIGNING_PRINCIPAL:-francesco.scolz@gmail.com}"
-[[ -f "$SIGNING_KEY_FILE" ]] || fail "release signing key not found: $SIGNING_KEY_FILE"
+# 2. valid SSH signature from the pinned release signing key
+SIGNING_PRINCIPAL="${REDOUBT_SIGNING_PRINCIPAL:-$RELEASE_SIGNING_PRINCIPAL}"
+if [[ -n "${REDOUBT_SIGNING_KEY:-}" ]]; then
+  [[ -f "$REDOUBT_SIGNING_KEY" ]] || fail "release signing key not found: $REDOUBT_SIGNING_KEY"
+  SIGNING_PUBKEY="$(tr '\n' ' ' < "$REDOUBT_SIGNING_KEY")"
+else
+  SIGNING_PUBKEY="$RELEASE_SIGNING_PUBKEY"
+fi
+SIGNING_PUBKEY="${SIGNING_PUBKEY% }"
 command -v ssh-keygen >/dev/null 2>&1 || fail "ssh-keygen not found (required to verify SSH tag signatures)"
 
 ALLOWED_SIGNERS="$(mktemp)"
 trap 'rm -f "$ALLOWED_SIGNERS"' EXIT
-{
-  printf '%s ' "$SIGNING_PRINCIPAL"
-  tr '\n' ' ' < "$SIGNING_KEY_FILE"
-  printf '\n'
-} > "$ALLOWED_SIGNERS"
+printf '%s %s\n' "$SIGNING_PRINCIPAL" "$SIGNING_PUBKEY" > "$ALLOWED_SIGNERS"
 
 if ! SIGNATURE_OUTPUT="$(git -c gpg.ssh.allowedSignersFile="$ALLOWED_SIGNERS" verify-tag "$TAG" 2>&1)"; then
   printf '%s\n' "$SIGNATURE_OUTPUT" >&2

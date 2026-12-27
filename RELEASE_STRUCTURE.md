@@ -42,7 +42,8 @@ All requirements are mandatory unless explicitly marked optional.
 - No other file may maintain an independent project version. Packaging scripts, AppImage metadata, PyInstaller configuration, Windows version resources and other consumers MUST derive the version from project metadata.
 
 ### 2.4. Tag integrity
-- Every release tag MUST be an annotated Git tag carrying a valid SSH signature from the project's release signing key (`docs/release-signing-key.pub`).
+- Every release tag MUST be an annotated Git tag carrying a valid SSH signature from the project's release signing key (public copy: `docs/release-signing-key.pub`).
+- The release workflow and `developers/p6_verify_tag.sh` MUST verify the signature against a key pinned outside the tag tree (in the workflow / script), not against a file from the checked-out tag commit.
 - The release workflow MUST verify the tag annotation, its signature and its commit relationship before building.
 - After a release tag is pushed, it is immutable.
 - A stable version identifier is **consumed** when its stable tag has been pushed, even if the workflow fails before publishing a GitHub Release, including when the tag is later `BROKEN`. A consumed identifier MUST NOT be reused; the next eligible version needs a new RC cycle.
@@ -130,7 +131,7 @@ The suite passes only if: no unexpected failures; no unexpected execution errors
 ## 9. CI/CD integrity
 
 - **Triggers**: candidate tag pushes (`vX.Y.Z-rc.N`) and stable tag pushes (`vX.Y.Z`) matching `v*` start the release workflow; `workflow_dispatch` can run the same pipeline for an existing tag. Candidate and stable tags are validated independently.
-- **Workflow validates**: tag format; annotated tag object type; SSH signature against `docs/release-signing-key.pub`; tag-to-commit relationship; version declarations; complete test suite; security scans (`pip-audit`, `bandit`); Linux and Windows build results; static artifact checks (P2/P4); `SHA256SUMS` and checksums (P1); publication result.
+- **Workflow validates**: tag format; annotated tag object type; SSH signature against the release signing key pinned in the workflow; tag-to-commit relationship; version declarations; complete test suite; security scans (`pip-audit`, `bandit`); Linux and Windows build results; static artifact checks (P2/P4); `SHA256SUMS` and checksums (P1); publication result.
 - Builds come from the exact commit referenced by the tag, never the branch head; the workflow verifies that the release tag matches the commit used for the build.
 - **Publication**: after all checks pass, the workflow creates the GitHub Release (pre-release for RC tags, latest stable Release for stable tags) with exactly the AppImage, ZIP and `SHA256SUMS` attached. `RELEASE_NOTES.md` on the tagged commit is used as the Release description. If a Release for the tag already exists, the publish job fails and does not modify it.
 - **Manual execution**: `workflow_dispatch` with an existing tag runs the same build/test/package/publish pipeline for that tag; it does not validate `main` and may publish a Release if none exists. It must not be used to bypass or replace a failed tag-triggered workflow.

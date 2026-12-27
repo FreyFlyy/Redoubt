@@ -66,9 +66,14 @@ jobs:
             exit 1
           fi
 
+          # Trust anchor: release signing key pinned in this workflow, NOT read
+          # from the checked-out tag tree (which the tag itself could alter).
+          # Keep in sync with docs/release-signing-key.pub and p6_verify_tag.sh.
+          RELEASE_SIGNING_PRINCIPAL="francesco.scolz@gmail.com"
+          RELEASE_SIGNING_PUBKEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHc85SKQgIgAqdeqJZEATqOmOpnpiJY+DJSy/Ij1ScOd"
           ALLOWED_SIGNERS="$(mktemp)"
           trap 'rm -f "$ALLOWED_SIGNERS"' EXIT
-          printf '%s %s\n' "francesco.scolz@gmail.com" "$(cat docs/release-signing-key.pub)" > "$ALLOWED_SIGNERS"
+          printf '%s %s\n' "$RELEASE_SIGNING_PRINCIPAL" "$RELEASE_SIGNING_PUBKEY" > "$ALLOWED_SIGNERS"
           if ! git -c gpg.ssh.allowedSignersFile="$ALLOWED_SIGNERS" verify-tag "$TAG"; then
             echo "::error::Tag $TAG does not have a valid SSH signature from the release signing key"
             exit 1
