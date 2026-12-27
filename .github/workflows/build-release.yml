@@ -50,7 +50,7 @@ jobs:
           python-version: "3.12.16"
           architecture: x64
 
-      - name: Check annotated tag, commit and versions
+      - name: Check annotated, signed tag, commit and versions
         id: tag
         shell: bash
         run: |
@@ -65,6 +65,24 @@ jobs:
             echo "::error::Tag $TAG is not annotated (object type: ${TYPE:-missing})"
             exit 1
           fi
+
+          # Trust anchor: release signing key pinned in this workflow, NOT read
+          # from the checked-out tag tree (which the tag itself could alter).
+          # Keep in sync with docs/release-signing-key.pub and p6_verify_tag.sh.
+          RELEASE_SIGNING_PRINCIPAL="francesco.scolz@gmail.com"
+          RELEASE_SIGNING_PUBKEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHc85SKQgIgAqdeqJZEATqOmOpnpiJY+DJSy/Ij1ScOd"
+          if ! command -v ssh-keygen >/dev/null 2>&1; then
+            echo "::error::ssh-keygen not found (required to verify SSH tag signatures)"
+            exit 1
+          fi
+          ALLOWED_SIGNERS="$(mktemp)"
+          trap 'rm -f "$ALLOWED_SIGNERS"' EXIT
+          printf '%s %s\n' "$RELEASE_SIGNING_PRINCIPAL" "$RELEASE_SIGNING_PUBKEY" > "$ALLOWED_SIGNERS"
+          if ! git -c gpg.ssh.allowedSignersFile="$ALLOWED_SIGNERS" verify-tag "$TAG"; then
+            echo "::error::Tag $TAG does not have a valid SSH signature from the release signing key"
+            exit 1
+          fi
+          echo "Verified SSH signature of $TAG"
 
           TAG_COMMIT="$(git rev-parse "refs/tags/$TAG^{commit}")"
           HEAD_COMMIT="$(git rev-parse HEAD)"

@@ -103,6 +103,17 @@ Pinned dependencies are audited with pip-audit weekly, on dependency changes and
 
 ## Verifying releases
 
-Release artifacts are published on the [Releases page](https://github.com/FreyFlyy/Redoubt/releases)
+Release artifacts are published on the [Releases page](https://github.com/FreyFlyy/Redoubt/releases).
+
+Release tags are signed with the project's SSH release signing key, which is pinned in the release workflow and verification scripts. Its public key is reproduced here and committed for convenience at [`docs/release-signing-key.pub`](./docs/release-signing-key.pub) (fingerprint `SHA256:vQkfqz2ypEh7Psvvq/k5TwY6VnQQ+Y7zX5PmpEY+fzk`). Verify a tag using the pinned key below, not a copy read from the checked-out tag tree:
+
+```bash
+git clone https://github.com/FreyFlyy/Redoubt.git
+cd Redoubt
+printf '%s %s\n' "francesco.scolz@gmail.com" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHc85SKQgIgAqdeqJZEATqOmOpnpiJY+DJSy/Ij1ScOd" > /tmp/redoubt_allowed_signers
+git -c gpg.ssh.allowedSignersFile=/tmp/redoubt_allowed_signers verify-tag vX.Y.Z
+```
+
+A valid tag prints `Good "git" signature for francesco.scolz@gmail.com`. The release workflow rejects unsigned or wrongly signed tags, and `developers/p6_verify_tag.sh` performs the same verification locally. See [RELEASE_STRUCTURE.md](./RELEASE_STRUCTURE.md#8-integrity-and-trust-model) for the release trust model.
 
 Only trust AppImages downloaded from this repository's official releases.

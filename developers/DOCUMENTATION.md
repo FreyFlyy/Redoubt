@@ -49,7 +49,7 @@ Verifies that the two project version declarations are equal, and optionally tha
 
 ## `p6_verify_tag.sh`
 
-Procedure P6: verifies that a release tag is annotated, exists on the remote `origin`, and points to the intended commit.
+Procedure P6: verifies that a release tag is annotated, SSH-signed with the release signing key, exists on the remote `origin`, and points to the intended commit.
 
 ### Usage
 
@@ -59,13 +59,15 @@ Procedure P6: verifies that a release tag is annotated, exists on the remote `or
 
 - `TAG`: tag name, e.g. `v2.3.2-rc.7` or `v2.3.2`.
 - `EXPECTED_COMMIT`: full expected commit SHA. Defaults to `git rev-parse HEAD`.
+- `REDOUBT_P6_LOCAL_ONLY=1`: verify only the local annotated tag, signature and target commit (skip remote `origin` checks); used by `promote_rc_to_stable.sh` before pushing.
 
 ### What it checks
 
 1. `refs/tags/TAG` exists locally and is an annotated tag (`git cat-file -t` returns `tag`);
-2. `origin` has the tag (both the tag object and the peeled commit);
-3. the remote peeled commit equals the local peeled commit;
-4. the peeled commit equals `EXPECTED_COMMIT` (or `HEAD` by default).
+2. the tag has a valid SSH signature verified against the release signing key pinned in the script (public copy: `docs/release-signing-key.pub`; principal `francesco.scolz@gmail.com`; override with `REDOUBT_SIGNING_KEY` / `REDOUBT_SIGNING_PRINCIPAL` for key rotation or tests);
+3. `origin` has the tag (both the tag object and the peeled commit);
+4. the remote peeled commit equals the local peeled commit;
+5. the peeled commit equals `EXPECTED_COMMIT` (or `HEAD` by default).
 
 ### Example
 
@@ -225,4 +227,4 @@ The argument is mandatory and names the `VALIDATED` candidate.
 - both version declarations equal `X.Y.Z` and the notes heading is `# Redoubt vX.Y.Z`;
 - the tag `vX.Y.Z` does not exist on `origin`.
 
-It then creates the annotated tag `vX.Y.Z` with message `Release vX.Y.Z (Validated-RC: vX.Y.Z-rc.N)`, pushes it and verifies it with `p6_verify_tag.sh`.
+It requires `gpg.format=ssh`, creates the SSH-signed annotated tag `vX.Y.Z` with message `Release vX.Y.Z (Validated-RC: vX.Y.Z-rc.N)` (`git tag -s`), verifies the local tag signature against the pinned key before pushing (removing the local tag and aborting on failure so no unsigned/wrongly signed tag is pushed), then pushes it and verifies signature, remote and commit with `p6_verify_tag.sh`.
