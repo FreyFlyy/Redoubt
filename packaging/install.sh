@@ -2,9 +2,18 @@
 set -eu
 
 REPO="FreyFlyy/Redoubt"
-APP_DIR="$HOME/.redoubt"
-APPLICATIONS_DIR="$HOME/.local/share/applications"
-FONTS_DIR="$HOME/.local/share/fonts/MesloLGS"
+# Standard location variables: DESTDIR (staged install, prefixed to every written path) and XDG_DATA_HOME
+DESTDIR="${DESTDIR:-}"
+DATA_HOME="${XDG_DATA_HOME:-}"
+case "$DATA_HOME" in
+    /*) ;;
+    *) DATA_HOME="$HOME/.local/share" ;;   # XDG spec: unset or relative values are ignored
+esac
+
+INSTALL_DIR="$HOME/.redoubt"               # final location, referenced by the desktop entry
+APP_DIR="$DESTDIR$INSTALL_DIR"
+APPLICATIONS_DIR="$DESTDIR$DATA_HOME/applications"
+FONTS_DIR="$DESTDIR$DATA_HOME/fonts/MesloLGS"
 
 # Version to install: REDOUBT_VERSION (e.g. v2.3.0 or 2.3.0) or, by default, the latest stable GitHub release
 # REDOUBT_REQUIRE_CHECKSUM=1 refuses to install when the release publishes no SHA256SUMS
@@ -123,7 +132,9 @@ printf '%s\n' "$FONT_FILES" | while IFS= read -r FONT_FILE; do
 done
 
 # Refresh font cache
-if command -v fc-cache >/dev/null 2>&1; then
+if [ -n "$DESTDIR" ]; then
+    echo "DESTDIR set: skipping font cache refresh"
+elif command -v fc-cache >/dev/null 2>&1; then
     echo "Refreshing font cache..."
     fc-cache -f "$FONTS_DIR"
 else
@@ -139,15 +150,15 @@ Version=1.0
 Type=Application
 Name=Redoubt
 Comment=A peer-to-peer messaging app with end-to-end message encryption and hardened client runtime
-Exec=$APP_FILE
-Icon=$ICON_FILE
+Exec=$INSTALL_DIR/$APP_NAME
+Icon=$INSTALL_DIR/redoubt.png
 Terminal=true
 Categories=Network;
 StartupNotify=false
 EOF
 
 # Refresh application database if available
-if command -v update-desktop-database >/dev/null 2>&1; then
+if [ -z "$DESTDIR" ] && command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$APPLICATIONS_DIR" 2>/dev/null || true
 fi
 

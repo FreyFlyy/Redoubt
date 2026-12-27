@@ -187,6 +187,23 @@ curl -fsSL https://raw.githubusercontent.com/FreyFlyy/Redoubt/main/packaging/ins
 
 The installer verifies the latest AppImage against `SHA256SUMS`, installs it and the logo into `~/.redoubt`, installs the MesloLGS Nerd Font into `~/.local/share/fonts/MesloLGS`, then creates the desktop entry in `~/.local/share/applications`.
 
+### Install with pipx (Linux and Windows)
+
+Requires Python 3.12+, Git and [pipx](https://pipx.pypa.io).
+
+```bash
+pipx install "git+https://github.com/FreyFlyy/Redoubt@vX.Y.Z"
+redoubt
+```
+
+To uninstall:
+
+```bash
+pipx uninstall redoubt
+```
+
+Uninstalling keeps your data. To permanently delete your identity, contacts and messages, remove the `.redoubt` folder in your home directory. If you also used the install script, that folder contains the installed program too.
+
 ### Manual installation
 
 #### Windows
