@@ -105,12 +105,12 @@ The suite passes only if: no unexpected failures; no unexpected execution errors
 |---|---|---|
 | Stable artifact | `Redoubt-X.Y.Z-x86_64.AppImage` | `Redoubt-X.Y.Z-windows-x86_64.zip` |
 | Candidate artifact | `Redoubt-X.Y.Z-rc.N-x86_64.AppImage` | `Redoubt-X.Y.Z-rc.N-windows-x86_64.zip` |
-| Build OS | Ubuntu 22.04 | Windows 10 22H2 |
+| Build OS | Ubuntu 22.04 | GitHub-hosted `windows-2022` |
 | Python (exact, no other 3.12 patch) | 3.12.16 | 3.12.10 |
 | Architecture | x86_64 | x86_64 |
 | Other | glibc baseline 2.35 | PyInstaller `--onedir` |
 
-- Current implementation (`.github/workflows/build-release.yml`): builds run on Ubuntu 22.04 / Python 3.12.16 (Linux) and GitHub-hosted `windows-2022` / Python 3.12.10 (Windows; `windows-2022` is Windows Server 2022, so an exact Windows 10 22H2 build requires a self-hosted runner). The workflow validates, tests, scans, builds, checks and publishes the Release automatically on tag push; it refuses to modify an existing Release.
+- Current implementation (`.github/workflows/build-release.yml`): builds run on Ubuntu 22.04 / Python 3.12.16 (Linux) and GitHub-hosted `windows-2022` / Python 3.12.10 (Windows; `windows-2022` is Windows Server 2022, so compatibility with Windows 10 22H2 is established by the manual post-publication verification). The workflow validates, tests, scans, builds, checks and publishes the Release automatically on tag push; it refuses to modify an existing Release.
 - Candidate names and embedded metadata include `-rc.N`; stable ones MUST NOT include a pre-release suffix.
 - Build tools and dependencies use exact recorded versions declared in a committed lock/constraints file or equivalent version-controlled build configuration; the workflow fails if it cannot establish them.
 - Windows archive structure: `redoubt/Redoubt.exe` and `redoubt/_internal/...`; all runtime dependencies included.
@@ -121,7 +121,7 @@ The suite passes only if: no unexpected failures; no unexpected execution errors
 ## 8. Integrity and trust model
 
 - SHA-256 verifies artifact integrity: the downloaded file must match the checksum published with the release.
-- The checksum does not authenticate the publisher or the build workflow. The maintainer trusts repository changes and release publication because only authorized maintainers can push the relevant changes and tags. No separate cryptographic provenance attestation is required.
+- The checksum does not authenticate the publisher or the build workflow. The maintainer trusts repository changes and release publication because only authorized maintainers can push the relevant changes and tags. The workflow also generates a build provenance attestation; verifying it is optional.
 - `SHA256SUMS` contains one entry per distributable binary asset and never an entry for itself; the manifest is verified against the checksum in the build record where such comparison is required.
 - Pre-publication inspection never replaces post-publication verification. The maintainer verifies the exact published assets, not local build outputs, when published assets are available.
 - `VALIDATED` is declared by the maintainer after all mandatory checks on the published candidate assets pass. The candidate tag, Pre-release and its assets remain immutable; no separate validation record block is used.
@@ -136,13 +136,15 @@ The suite passes only if: no unexpected failures; no unexpected execution errors
 - **On failure**: the workflow reports it; if a job before `publish` fails, no Release is created; the affected tag stays unchanged. A successful run must refer to the exact tag and commit intended for publication.
 - **Concurrency**: the workflow uses a per-tag concurrency group with `cancel-in-progress: false`; duplicate Releases are prevented; the publish job refuses to overwrite an existing Release or its assets.
 - **Permissions**: minimum per job; validation/test/security/build/package jobs are read-only; only the `publish` job gets `contents: write`; third-party Actions are pinned to full commit SHAs.
-- **Repository protection**: `main` protected against unreviewed changes; release-tag creation restricted; published tags protected against deletion, force updates and replacement; rules prevent unauthorized direct changes and force-pushes.
+- **Repository protection**: every change to `main` goes through a Pull Request. Required status checks (PR Tests, LLM review and every other mandatory check) MUST pass on a branch that is up to date with `main`. Required approvals: 0 while the project has one maintainer. Direct and force pushes are prohibited; release-tag creation is restricted; published tags are protected against deletion, force updates and replacement.
+- **Release preparation**: both candidates and stable releases are prepared on `prepare/vA.B.C[-rc.N]` and merged into `main` through a Pull Request that changes only `RELEASE_NOTES.md`, `pyproject.toml` and `redoubt/__init__.py`. Release PRs are merged with **Squash and merge**. The tag is created on `main` after the merge. The stable squash commit MUST be the direct child of the validated RC commit.
+- **Reviewed (single-maintainer rule)**: a change is reviewed when, on the latest commit of its Pull Request: PR Tests pass; the LLM review has run and the maintainer has read it; every finding is fixed or answered in the PR with the reason for not fixing it. A failed or missing LLM review does not count. Where it cannot run (fork PRs), the maintainer reviews the full diff and records this in a PR comment. This rule expires when a second maintainer joins: approval by a maintainer other than the author is then required.
 - GitHub Releases are the official distribution mechanism for binaries and release documentation, created by the workflow.
 
 ## 9.1. Release notes (`RELEASE_NOTES.md`)
 
 ```md
-# Redoubt vX.Y.Z
+# Redoubt vX.Y.Z        (candidates: # Redoubt vX.Y.Z-rc.N)
 
 ## Security
 - Security fixes and improvements.
@@ -158,5 +160,6 @@ The suite passes only if: no unexpected failures; no unexpected execution errors
 ```
 
 - Use only applicable sections.
-- Notes describe changes since the **previous stable release**; stable notes MUST NOT describe only changes since the last candidate. Candidate notes may describe the candidate state and known limitations.
+- Candidate notes describe changes since the **previous release** (RC or stable) and may describe the candidate state and known limitations.
+- Stable notes describe all changes since the **previous stable release**; they MUST NOT describe only changes since the last candidate.
 - Security entries describe, when available: nature of the vulnerability, potential impact, affected versions, version containing the correction.
