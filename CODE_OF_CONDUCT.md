@@ -42,4 +42,4 @@ All complaints will be reviewed and investigated promptly and fairly. The projec
 
 ## Attribution
 
-This Code of Conduct is adapted from the [Contributor Covenant](https://contributor-covenant.org), version 2.1, available at [https://contributor-covenant.org](https://contributor-covenant.org).
+This Code of Conduct is adapted from the [Contributor Covenant](https://contributor-covenant.org), version 2.1, available at [https://www.contributor-covenant.org/version/2/1/code_of_conduct/](https://www.contributor-covenant.org/version/2/1/code_of_conduct/).
