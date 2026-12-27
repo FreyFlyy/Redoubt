@@ -113,6 +113,8 @@ with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
             rel = path.relative_to(src).as_posix()
             info = zipfile.ZipInfo("redoubt/" + rel, date_time)
             info.compress_type = zipfile.ZIP_DEFLATED
+            mode = 0o100755 if path.suffix.lower() == ".exe" else 0o100644
+            info.external_attr = mode << 16
             zf.writestr(info, path.read_bytes(), compresslevel=9)
 
 with zipfile.ZipFile(out) as zf:

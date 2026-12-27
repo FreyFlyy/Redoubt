@@ -13,6 +13,17 @@ APPDIR="$ROOT/Redoubt.AppDir"
 VENV="$ROOT/.build-venv"
 CONSTRAINTS="${CONSTRAINTS:-$ROOT/packaging/constraints-linux.txt}"
 
+# PyInstaller cannot cross-compile: ARCH must match the build host
+if [[ "$ARCH" != "$(uname -m)" ]]; then
+    echo "ARCH=$ARCH does not match host $(uname -m)"
+    exit 1
+fi
+case "$ARCH" in
+    x86_64)  RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d" ;;
+    aarch64) RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444" ;;
+    *) echo "Unsupported ARCH: $ARCH"; exit 1 ;;
+esac
+
 # Check tools
 for cmd in python appimagetool curl sha256sum; do
     command -v "$cmd" >/dev/null || {
@@ -48,10 +59,9 @@ pyinstaller --clean --noconfirm \
     launcher.py
 
 # Pinned AppImage runtime (otherwise appimagetool downloads the rolling "continuous" one)
-RUNTIME="$ROOT/.runtime-x86_64"
-RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+RUNTIME="$ROOT/.runtime-$ARCH"
 curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNTIME" \
-    "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
+    "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$ARCH"
 echo "$RUNTIME_SHA256  $RUNTIME" | sha256sum -c -
 
 # AppDir

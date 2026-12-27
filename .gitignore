@@ -26,4 +26,4 @@ SHA256SUMS
 
 # OS
 .DS_Store
-.runtime-x86_64
+.runtime-*
