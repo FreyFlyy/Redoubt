@@ -9,7 +9,7 @@ import pytest
 from redoubt import protocol as p
 
 FP = "a" * 64
-DH = b"d" * 32     # raw ratchet public key
+DH = b"d" * 32  # raw ratchet public key
 
 
 @pytest.fixture
@@ -100,9 +100,15 @@ def _msg(**over):
     return base
 
 
-@pytest.mark.parametrize("timestamp,valid", [
-    (0, True), (2**42, True), (2**42 + 1, False), (10**18, False),
-])
+@pytest.mark.parametrize(
+    "timestamp,valid",
+    [
+        (0, True),
+        (2**42, True),
+        (2**42 + 1, False),
+        (10**18, False),
+    ],
+)
 def test_message_timestamp_is_capped(timestamp, valid):
     pkt = _msg(timestamp=timestamp)
     if valid:
@@ -112,49 +118,58 @@ def test_message_timestamp_is_capped(timestamp, valid):
             p.validate_packet(pkt)
 
 
-@pytest.mark.parametrize("packet", [
-    "not a dict",
-    {"type": "NOPE"},
-    {},
-    _msg(timestamp=True),
-    _msg(timestamp=-1),
-    _msg(timestamp=2**42 + 1),
-    _msg(chain_index=2**31),
-    _msg(chain_index=-1),
-    _msg(chain_index=True),
-    _msg(sender="zz" * 32),
-    _msg(sender="a" * 63),
-    _msg(id="x" * 65),
-    _msg(nonce="***not-b64***"),
-    _msg(dh="***not-b64***"),
-    _msg(dh=p.b64(b"d" * 31)),          # ratchet key too short
-    _msg(dh=p.b64(b"d" * 33)),          # ratchet key too long
-    _msg(dh=p.b64(b"")),
-    _msg(pn=-1),
-    _msg(pn=2**31),
-    _msg(pn=True),
-    _msg(pn="3"),
-    _msg(pn=1.5),
-    _msg(chain_index="0"),
-    _msg(chain_index=1.0),
-    p.build_hello("HELLO", b"x" * 32, FP, b"n" * 16, "b" * 129, 60717),
-    p.build_hello("HELLO", b"x" * 32, FP, b"n" * 16, "bob", 0),
-    p.build_hello("HELLO", b"x" * 32, FP, b"n" * 16, "bob", 65536),
-    p.build_hello("HELLO", b"x" * 32, FP, b"n" * 16, "bob", True),
-    p.build_presence("PRESENCE", FP, "away"),
-    {"type": "MESSAGE_ACK", "id": "x"},
-    {"type": "CLOSE"},
-])
+@pytest.mark.parametrize(
+    "packet",
+    [
+        "not a dict",
+        {"type": "NOPE"},
+        {},
+        _msg(timestamp=True),
+        _msg(timestamp=-1),
+        _msg(timestamp=2**42 + 1),
+        _msg(chain_index=2**31),
+        _msg(chain_index=-1),
+        _msg(chain_index=True),
+        _msg(sender="zz" * 32),
+        _msg(sender="a" * 63),
+        _msg(id="x" * 65),
+        _msg(nonce="***not-b64***"),
+        _msg(dh="***not-b64***"),
+        _msg(dh=p.b64(b"d" * 31)),  # ratchet key too short
+        _msg(dh=p.b64(b"d" * 33)),  # ratchet key too long
+        _msg(dh=p.b64(b"")),
+        _msg(pn=-1),
+        _msg(pn=2**31),
+        _msg(pn=True),
+        _msg(pn="3"),
+        _msg(pn=1.5),
+        _msg(chain_index="0"),
+        _msg(chain_index=1.0),
+        p.build_hello("HELLO", b"x" * 32, FP, b"n" * 16, "b" * 129, 60717),
+        p.build_hello("HELLO", b"x" * 32, FP, b"n" * 16, "bob", 0),
+        p.build_hello("HELLO", b"x" * 32, FP, b"n" * 16, "bob", 65536),
+        p.build_hello("HELLO", b"x" * 32, FP, b"n" * 16, "bob", True),
+        p.build_presence("PRESENCE", FP, "away"),
+        {"type": "MESSAGE_ACK", "id": "x"},
+        {"type": "CLOSE"},
+    ],
+)
 def test_invalid_packets_rejected(packet):
     with pytest.raises(p.InvalidPacket):
         p.validate_packet(packet)
 
 
-@pytest.mark.parametrize("over", [
-    {"identity_pub": p.b64(b"x" * 31)}, {"identity_pub": p.b64(b"x" * 33)},
-    {"session_nonce": p.b64(b"n" * 15)}, {"session_nonce": p.b64(b"n" * 17)},
-    {"session_nonce": "\u00e9"}, {"identity_pub": "not base64!!"},
-])
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"identity_pub": p.b64(b"x" * 31)},
+        {"identity_pub": p.b64(b"x" * 33)},
+        {"session_nonce": p.b64(b"n" * 15)},
+        {"session_nonce": p.b64(b"n" * 17)},
+        {"session_nonce": "\u00e9"},
+        {"identity_pub": "not base64!!"},
+    ],
+)
 def test_hello_field_sizes_are_enforced(over):
     pkt = p.build_hello("HELLO", b"x" * 32, FP, b"n" * 16, "bob", 60717)
     pkt.update(over)
@@ -162,17 +177,26 @@ def test_hello_field_sizes_are_enforced(over):
         p.validate_packet(pkt)
 
 
-@pytest.mark.parametrize("over", [
-    {"nonce": p.b64(b"n" * 11)}, {"nonce": p.b64(b"n" * 13)},
-    {"ciphertext": p.b64(b"c" * 15)}, {"ciphertext": ""},
-    {"dh": p.b64(DH[:31])}, {"nonce": "\u00e9"},
-])
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"nonce": p.b64(b"n" * 11)},
+        {"nonce": p.b64(b"n" * 13)},
+        {"ciphertext": p.b64(b"c" * 15)},
+        {"ciphertext": ""},
+        {"dh": p.b64(DH[:31])},
+        {"nonce": "\u00e9"},
+    ],
+)
 def test_message_field_sizes_are_enforced(over):
     with pytest.raises(p.InvalidPacket):
         p.validate_packet(_msg(**over))
 
 
-@pytest.mark.parametrize("field", ["id", "sender", "timestamp", "chain_index", "dh", "pn", "nonce", "ciphertext"])
+@pytest.mark.parametrize(
+    "field",
+    ["id", "sender", "timestamp", "chain_index", "dh", "pn", "nonce", "ciphertext"],
+)
 def test_missing_message_field_rejected(field):
     pkt = _msg()
     del pkt[field]
@@ -181,7 +205,9 @@ def test_missing_message_field_rejected(field):
 
 
 @pytest.mark.parametrize("kind", ["HELLO", "HELLO_ACK"])
-@pytest.mark.parametrize("field", ["identity_pub", "fingerprint", "session_nonce", "name", "listen_port"])
+@pytest.mark.parametrize(
+    "field", ["identity_pub", "fingerprint", "session_nonce", "name", "listen_port"]
+)
 def test_missing_hello_field_rejected(kind, field):
     pkt = p.build_hello(kind, b"x" * 32, FP, b"n" * 16, "bob", 60717)
     del pkt[field]
@@ -199,7 +225,12 @@ def test_missing_presence_field_rejected(kind, field):
 
 
 def test_presence_timestamp_and_sender_validated():
-    for bad in (dict(timestamp=-1), dict(timestamp=True), dict(timestamp="1"), dict(sender="g" * 64)):
+    for bad in (
+        {"timestamp": -1},
+        {"timestamp": True},
+        {"timestamp": "1"},
+        {"sender": "g" * 64},
+    ):
         pkt = p.build_presence("PRESENCE", FP, "online")
         pkt.update(bad)
         with pytest.raises(p.InvalidPacket):
@@ -207,9 +238,15 @@ def test_presence_timestamp_and_sender_validated():
 
 
 @pytest.mark.parametrize("kind", ["PRESENCE", "PRESENCE_ACK"])
-@pytest.mark.parametrize("timestamp,valid", [
-    (0, True), (2**42, True), (2**42 + 1, False), (10**18, False),
-])
+@pytest.mark.parametrize(
+    "timestamp,valid",
+    [
+        (0, True),
+        (2**42, True),
+        (2**42 + 1, False),
+        (10**18, False),
+    ],
+)
 def test_presence_timestamp_is_capped(kind, timestamp, valid):
     pkt = p.build_presence(kind, FP, "online")
     pkt["timestamp"] = timestamp
@@ -234,17 +271,26 @@ def test_message_aad_covers_header_fields():
     assert p.message_aad(_msg(timestamp=2)) != aad
 
 
-@pytest.mark.parametrize("over", [
-    dict(id="id-2"), dict(sender="b" * 64), dict(timestamp=2), dict(chain_index=1),
-    dict(dh=p.b64(b"e" * 32)), dict(pn=1),
-])
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"id": "id-2"},
+        {"sender": "b" * 64},
+        {"timestamp": 2},
+        {"chain_index": 1},
+        {"dh": p.b64(b"e" * 32)},
+        {"pn": 1},
+    ],
+)
 def test_message_aad_binds_every_header_field(over):
     """Tampering with ANY header field (incl. the ratchet key and pn) changes the AAD and makes the AEAD fail"""
     aad = p.message_aad(_msg())
     tampered = p.message_aad(_msg(**over))
     assert tampered != aad
-    from redoubt import crypto
     from cryptography.exceptions import InvalidTag
+
+    from redoubt import crypto
+
     mk = os.urandom(32)
     nonce, ct = crypto.encrypt_message(mk, "hello", aad)
     with pytest.raises(InvalidTag):
@@ -262,14 +308,22 @@ def test_message_aad_ignores_unauthenticated_fields():
 @pytest.mark.parametrize("packet", valid_packets(), ids=lambda x: x["type"])
 def test_padding_is_exactly_one_block(packet):
     padded = p.add_padding(packet)
-    assert len(json.dumps(padded, separators=(",", ":")).encode()) == p.PACKET_PADDING_BLOCK
+    assert (
+        len(json.dumps(padded, separators=(",", ":")).encode())
+        == p.PACKET_PADDING_BLOCK
+    )
 
 
 def test_max_size_message_still_fits_padding_block():
     ct = os.urandom(p.MAX_MESSAGE_BYTES + 16)
-    packet = p.build_message("a" * 36, FP, 2**41, os.urandom(12), ct, 2**31 - 1, os.urandom(32), 2**31 - 1)
+    packet = p.build_message(
+        "a" * 36, FP, 2**41, os.urandom(12), ct, 2**31 - 1, os.urandom(32), 2**31 - 1
+    )
     padded = p.add_padding(packet)
-    assert len(json.dumps(padded, separators=(",", ":")).encode()) == p.PACKET_PADDING_BLOCK
+    assert (
+        len(json.dumps(padded, separators=(",", ":")).encode())
+        == p.PACKET_PADDING_BLOCK
+    )
 
 
 def test_padding_overflow_is_refused_on_our_side():
@@ -342,6 +396,7 @@ def test_valid_ciphertext_with_invalid_structure_rejected(sockpair):
 
 # ---- padding / framing: additional edge cases ----
 
+
 def test_padding_is_random_and_hex():
     a, b = p.add_padding(p.build_close(FP)), p.add_padding(p.build_close(FP))
     assert a["padding"] != b["padding"]
@@ -374,8 +429,8 @@ def test_recv_exact_returns_none_on_eof_and_resets_timeout(sockpair):
     a, b = sockpair
     a.sendall(b"abc")
     a.close()
-    assert p.recv_exact(b, 10, timeout=1) is None       # EOF before n bytes
-    assert b.gettimeout() is None                        # timeout restored
+    assert p.recv_exact(b, 10, timeout=1) is None  # EOF before n bytes
+    assert b.gettimeout() is None  # timeout restored
 
 
 def test_recv_exact_returns_none_on_timeout(sockpair):
@@ -386,6 +441,7 @@ def test_recv_exact_returns_none_on_timeout(sockpair):
 
 class _RecordingSock:
     """Fake socket: records settimeout calls and returns queued chunks before timing out"""
+
     def __init__(self, chunks=()):
         self.chunks = list(chunks)
         self.timeouts = []
@@ -441,7 +497,11 @@ def test_body_timeout_returns_none(sockpair, monkeypatch):
     a, b = sockpair
     a.sendall(struct.pack(">I", 100))
     real = p.recv_exact
-    monkeypatch.setattr(p, "recv_exact", lambda s, n, timeout=None: real(s, n, timeout=0.2 if timeout else None))
+    monkeypatch.setattr(
+        p,
+        "recv_exact",
+        lambda s, n, timeout=None: real(s, n, timeout=0.2 if timeout else None),
+    )
     assert p.read_packet(b, os.urandom(32)) == (None, None)
 
 
@@ -449,6 +509,7 @@ def test_non_json_after_valid_decryption_rejected(sockpair):
     a, b = sockpair
     key = os.urandom(32)
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
     nonce = os.urandom(12)
     body = nonce + AESGCM(key).encrypt(nonce, b"\xff\xfe not json", None)
     a.sendall(struct.pack(">I", len(body)) + body)
@@ -466,9 +527,19 @@ def test_wire_nonce_is_fresh_per_frame():
 def test_message_packet_with_max_plaintext_fits_one_frame():
     """Whole-pipeline version of the size guarantee: real AEAD ciphertext of MAX_MESSAGE_BYTES, real ratchet header"""
     from redoubt import crypto
+
     mk = os.urandom(32)
     text = "x" * p.MAX_MESSAGE_BYTES
     nonce, ct = crypto.encrypt_message(mk, text, b"aad")
-    pkt = p.build_message(p.new_message_id(), FP, p.now_ms(), nonce, ct, 2**31 - 1, os.urandom(32), 2**31 - 1)
+    pkt = p.build_message(
+        p.new_message_id(),
+        FP,
+        p.now_ms(),
+        nonce,
+        ct,
+        2**31 - 1,
+        os.urandom(32),
+        2**31 - 1,
+    )
     wire = p.frame(p.add_padding(pkt), os.urandom(32))
     assert len(wire) == 4 + p.MAX_FRAME_SIZE

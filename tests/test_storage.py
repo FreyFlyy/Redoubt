@@ -6,7 +6,8 @@ import threading
 import pytest
 from sqlcipher3 import dbapi2 as sqlcipher
 
-from redoubt import migration, storage as st
+from redoubt import migration
+from redoubt import storage as st
 
 FP1, FP2 = "1" * 64, "2" * 64
 SECRET_NAME = "zzz-very-secret-name"
@@ -70,7 +71,9 @@ def test_unread_counter(db):
 
 def test_outbox_lifecycle(db):
     db.enqueue_outbox("o1", FP1, "hello")
-    db.enqueue_outbox("o2", FP1, "world")   # same second as o1: insertion order (rowid) must decide
+    db.enqueue_outbox(
+        "o2", FP1, "world"
+    )  # same second as o1: insertion order (rowid) must decide
     assert db.has_pending(FP1) and not db.has_pending(FP2)
     assert db.pending_for(FP1) == [("o1", "hello"), ("o2", "world")]
     assert db.get_pending_ids(FP1) == {"o1", "o2"}
@@ -88,12 +91,20 @@ def test_outbox_keeps_insertion_order_inside_the_same_second(db):
 def test_enqueue_outgoing_message_is_atomic_and_idempotent(db):
     db.enqueue_outgoing_message("m1", FP1, 1234, "hello")
     assert db.get_history(FP1) == [
-        {"id": "m1", "direction": "out", "timestamp": 1234, "text": "hello", "peer_ip": None}
+        {
+            "id": "m1",
+            "direction": "out",
+            "timestamp": 1234,
+            "text": "hello",
+            "peer_ip": None,
+        }
     ]
     assert db.get_pending_ids(FP1) == {"m1"}
     assert db.pending_for(FP1) == [("m1", "hello")]
 
-    db.enqueue_outgoing_message("m1", FP1, 9999, "changed on retry")   # same id: both rows untouched
+    db.enqueue_outgoing_message(
+        "m1", FP1, 9999, "changed on retry"
+    )  # same id: both rows untouched
     assert [m["text"] for m in db.get_history(FP1)] == ["hello"]
     assert db.get_history(FP1)[0]["timestamp"] == 1234
     assert db.pending_for(FP1) == [("m1", "hello")]
@@ -156,11 +167,13 @@ def test_clear_history_also_empties_the_outbox_of_that_contact_only(db):
     assert db.get_history(FP1) == []
     assert not db.has_pending(FP1) and db.pending_for(FP1) == []
     assert not db.outbox_has("m1") and not db.outbox_has("m2")
-    assert db.outbox_has("m3") and db.has_pending(FP2)           # other contacts untouched
+    assert db.outbox_has("m3") and db.has_pending(FP2)  # other contacts untouched
     assert db.get_contact(FP1) is not None
 
 
-def test_bare_relative_db_filename_in_current_directory(tmp_path, vault_key, monkeypatch):
+def test_bare_relative_db_filename_in_current_directory(
+    tmp_path, vault_key, monkeypatch
+):
     monkeypatch.chdir(tmp_path)
     store = st.Storage(vault_key, "tmp_test.db")
     try:
@@ -177,8 +190,8 @@ def test_bare_relative_db_filename_in_current_directory(tmp_path, vault_key, mon
 def test_close_is_idempotent_and_later_queries_fail_cleanly(tmp_path, vault_key):
     s = st.Storage(vault_key, str(tmp_path / "c.db"))
     s.close()
-    s.close()                                                    # second close: no error
-    with pytest.raises(sqlcipher.ProgrammingError):              # a normal exception, not a crash
+    s.close()  # second close: no error
+    with pytest.raises(sqlcipher.ProgrammingError):  # a normal exception, not a crash
         s.get_onion_contacts()
 
 
@@ -211,9 +224,18 @@ def test_close_while_other_threads_query_does_not_crash_the_interpreter():
     a failure here is a segmentation fault, which would kill pytest itself."""
     import subprocess
     import sys
+
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    r = subprocess.run([sys.executable, "-c", _CLOSE_RACE_SCRIPT.format(root=root)], capture_output=True, text=True, timeout=120)
-    assert r.returncode == 0 and r.stdout.strip() == "ok", f"rc={r.returncode}\n{r.stderr[-800:]}"
+    r = subprocess.run(
+        [sys.executable, "-c", _CLOSE_RACE_SCRIPT.format(root=root)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert r.returncode == 0 and r.stdout.strip() == "ok", (
+        f"rc={r.returncode}\n{r.stderr[-800:]}"
+    )
 
 
 def test_pending_for_skips_corrupt_outbox_row_and_returns_healthy_ones(db):
@@ -299,19 +321,25 @@ def test_concurrent_readers_and_writers_do_not_corrupt_the_shared_connection(db)
                 db.store_message(f"w{n}-{i}", FP1, "in", i, "x")
                 db.enqueue_outbox(f"o{n}-{i}", FP1, "x")
                 db.delete_outbox(f"o{n}-{i}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - capture any worker failure for the assertion
                 errors.append(e)
             i += 1
 
     def reader():
         while not stop.is_set():
             try:
-                db.get_history(FP1, 50); db.count_unread_messages(FP1); db.has_pending(FP1)
-                db.message_exists("w0-1"); db.get_last_message(FP1); db.list_contacts()
-            except Exception as e:
+                db.get_history(FP1, 50)
+                db.count_unread_messages(FP1)
+                db.has_pending(FP1)
+                db.message_exists("w0-1")
+                db.get_last_message(FP1)
+                db.list_contacts()
+            except Exception as e:  # noqa: BLE001 - capture any worker failure for the assertion
                 errors.append(e)
 
-    ts = [threading.Thread(target=writer, args=(n,)) for n in range(2)] + [threading.Thread(target=reader) for _ in range(3)]
+    ts = [threading.Thread(target=writer, args=(n,)) for n in range(2)] + [
+        threading.Thread(target=reader) for _ in range(3)
+    ]
     for t in ts:
         t.start()
     stop.wait(1.5)
@@ -328,10 +356,19 @@ def test_migration_reports_records_it_cannot_decrypt(tmp_path, monkeypatch, caps
     conn = sqlcipher.connect(db_file, check_same_thread=False)
     conn.execute(f"PRAGMA key = \"x'{old_key.hex()}'\"")
     conn.executescript(st.SCHEMA)
-    good = migration._vault_encrypt(old_key, json.dumps({"name": "n", "ip": "1.1.1.1", "port": 1, "public_key_b64": "k"}).encode())
+    good = migration._vault_encrypt(
+        old_key,
+        json.dumps(
+            {"name": "n", "ip": "1.1.1.1", "port": 1, "public_key_b64": "k"}
+        ).encode(),
+    )
     conn.execute("INSERT INTO contacts VALUES (?,?,?)", (FP1, "1.1.1.1", good))
-    conn.execute("INSERT INTO contacts VALUES (?,?,?)", (FP2, "2.2.2.2", b"garbage" * 10))
-    conn.execute("INSERT INTO messages VALUES ('m1',?,'in',1,?,0)", (FP1, b"garbage" * 10))
+    conn.execute(
+        "INSERT INTO contacts VALUES (?,?,?)", (FP2, "2.2.2.2", b"garbage" * 10)
+    )
+    conn.execute(
+        "INSERT INTO messages VALUES ('m1',?,'in',1,?,0)", (FP1, b"garbage" * 10)
+    )
     conn.commit()
 
     skipped = migration._migrate_database(conn, old_key, master)
@@ -339,4 +376,6 @@ def test_migration_reports_records_it_cannot_decrypt(tmp_path, monkeypatch, caps
     assert skipped == {"contacts": 1, "messages": 1, "outbox": 0, "secrets": 0}
     err = capsys.readouterr().err
     assert "WARNING" in err and "1 contact(s)" in err and ".pre-migration-backup" in err
-    assert os.path.exists(db_file + ".pre-migration-backup")   # the untouched original is kept
+    assert os.path.exists(
+        db_file + ".pre-migration-backup"
+    )  # the untouched original is kept

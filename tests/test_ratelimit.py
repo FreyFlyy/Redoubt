@@ -8,7 +8,9 @@ from redoubt import ratelimit
 @pytest.fixture
 def clock(monkeypatch):
     now = [1000.0]
-    monkeypatch.setattr(ratelimit, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(
+        ratelimit, "time", types.SimpleNamespace(monotonic=lambda: now[0])
+    )
     return now
 
 
@@ -65,18 +67,23 @@ def test_flood_guard_prunes_when_threshold_equals_hard_cap_instead_of_evicting(c
     for ip in ("old1", "old2", "old3"):
         assert g.allow(ip)
     assert len(g._by_ip) == 3
-    clock[0] += 10.5                            # old1..old3 are idle
+    clock[0] += 10.5  # old1..old3 are idle
     assert g.allow("recent")
-    assert set(g._by_ip) == {"recent"}          # pruned idle entries; no need for LRU eviction
+    assert set(g._by_ip) == {"recent"}  # pruned idle entries; no need for LRU eviction
 
 
 def test_flood_guard_keeps_recent_ips_when_pruning_under_threshold(clock):
     g = ratelimit.ConnectionFloodGuard(5, 10, prune_threshold=3, hard_cap=10)
     for ip in ("a", "b", "c"):
         assert g.allow(ip)
-    clock[0] += 1                               # still within the window: nothing is idle
+    clock[0] += 1  # still within the window: nothing is idle
     assert g.allow("d")
-    assert set(g._by_ip) == {"a", "b", "c", "d"}   # prune ran (>= threshold) but evicted nobody
+    assert set(g._by_ip) == {
+        "a",
+        "b",
+        "c",
+        "d",
+    }  # prune ran (>= threshold) but evicted nobody
 
 
 def test_global_session_cap():

@@ -7,35 +7,45 @@ Protocol module for Redoubt
 import base64
 import json
 import secrets
-import socket
 import struct
 import time
 import uuid
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 ## Variables
 
-VALID_TYPES = {"HELLO", "HELLO_ACK", "MESSAGE", "MESSAGE_ACK", "PRESENCE", "PRESENCE_ACK", "CLOSE"}
+VALID_TYPES = {
+    "HELLO",
+    "HELLO_ACK",
+    "MESSAGE",
+    "MESSAGE_ACK",
+    "PRESENCE",
+    "PRESENCE_ACK",
+    "CLOSE",
+}
 WIRE_NONCE_SIZE = 12  # nonce AES-GCM standard (96 bit)
-PACKET_PADDING_BLOCK = 4096 # static padding for every message
-MAX_FRAME_SIZE = WIRE_NONCE_SIZE + PACKET_PADDING_BLOCK + 16    # max frame size (4096 padded ciphertext + 12 nonce + 16 tag)
+PACKET_PADDING_BLOCK = 4096  # static padding for every message
+MAX_FRAME_SIZE = (
+    WIRE_NONCE_SIZE + PACKET_PADDING_BLOCK + 16
+)  # max frame size (4096 padded ciphertext + 12 nonce + 16 tag)
 MAX_MESSAGE_BYTES = 2500  # max plaintext bytes per message (keeps padded packet within PACKET_PADDING_BLOCK, avoids a 2nd PADMÉ bracket); UI should warn/block past this
 IDENTITY_PUB_SIZE = 32  # raw X25519 public key
 SESSION_NONCE_SIZE = 16  # handshake nonce (os.urandom(16) in network.py)
 RATCHET_KEY_SIZE = 32  # raw X25519 ratchet public key
-GCM_TAG_SIZE = 16   # smallest possible AES-GCM ciphertext is the bare tag
+GCM_TAG_SIZE = 16  # smallest possible AES-GCM ciphertext is the bare tag
 MAX_CHAIN_SKIP = 200  # max consecutive lost/dropped messages tolerated before killing the session (fast-forward DoS guard)
 
 
 ## Exceptions
 
+
 class InvalidPacket(Exception):
     """The packet format is invalid"""
-    pass
 
 
 ## Helpers
+
 
 def b64(data: bytes) -> str:
     """Return a base64 string from raw bytes"""
@@ -50,7 +60,9 @@ def unb64(s: str) -> bytes:
         s.encode("ascii")
     except UnicodeEncodeError:
         raise ValueError("base64 string is not ASCII") from None
-    cleaned = "".join(s.split())    # tolerate pasted base64 with internal whitespace / newlines
+    cleaned = "".join(
+        s.split()
+    )  # tolerate pasted base64 with internal whitespace / newlines
     raw = base64.b64decode(cleaned, validate=True)
     if base64.b64encode(raw).decode("ascii") != cleaned:
         raise ValueError("Non-canonical base64")
@@ -69,7 +81,10 @@ def now_ms() -> int:
 
 ## Packet construction
 
-def build_hello(msg_type, identity_pub_raw, fingerprint, session_nonce, name, listen_port):
+
+def build_hello(
+    msg_type, identity_pub_raw, fingerprint, session_nonce, name, listen_port
+):
     """Build HELLO/HELLO_ACK packets"""
     return {
         "type": msg_type,
@@ -80,6 +95,7 @@ def build_hello(msg_type, identity_pub_raw, fingerprint, session_nonce, name, li
         "listen_port": listen_port,
     }
 
+
 def build_presence(msg_type, sender_fp, status):
     """Build PRESENCE/PRESENCE_ACK packets"""
     return {
@@ -89,7 +105,10 @@ def build_presence(msg_type, sender_fp, status):
         "timestamp": now_ms(),
     }
 
-def build_message(msg_id, sender_fp, timestamp, nonce, ciphertext, chain_index, dh_raw, pn):
+
+def build_message(
+    msg_id, sender_fp, timestamp, nonce, ciphertext, chain_index, dh_raw, pn
+):
     """Build MESSAGE packets (dh_raw = sender's current ratchet public key, pn = length of the previous sending chain)"""
     return {
         "type": "MESSAGE",
@@ -103,29 +122,26 @@ def build_message(msg_id, sender_fp, timestamp, nonce, ciphertext, chain_index, 
         "ciphertext": b64(ciphertext),
     }
 
+
 def build_message_ack(msg_id, sender_fp):
     """Build MESSAGE_ACK packets"""
-    return {
-        "type": "MESSAGE_ACK",
-        "id": msg_id,
-        "sender": sender_fp
-    }
+    return {"type": "MESSAGE_ACK", "id": msg_id, "sender": sender_fp}
+
 
 def build_close(sender_fp):
     """Build CLOSE packets"""
-    return {
-        "type": "CLOSE",
-        "sender": sender_fp
-    }
+    return {"type": "CLOSE", "sender": sender_fp}
 
 
 ## Padding
+
 
 def _padding_string(n: int) -> str:
     """Returns a JSON-safe string of length n to use as padding"""
     if n <= 0:
         return ""
     return secrets.token_hex((n + 1) // 2)[:n]
+
 
 def add_padding(packet: dict) -> dict:
     """Add fixed padding to every message"""
@@ -136,21 +152,32 @@ def add_padding(packet: dict) -> dict:
     target_len = PACKET_PADDING_BLOCK
 
     needed = target_len - base_len
-    if needed < 0:  # the peer would refuse the frame (MAX_FRAME_SIZE) and drop the session: fail loudly on OUR side instead
-        raise InvalidPacket(f"Packet is {base_len} bytes, larger than the {PACKET_PADDING_BLOCK}-byte padding block")
+    if (
+        needed < 0
+    ):  # the peer would refuse the frame (MAX_FRAME_SIZE) and drop the session: fail loudly on OUR side instead
+        raise InvalidPacket(
+            f"Packet is {base_len} bytes, larger than the {PACKET_PADDING_BLOCK}-byte padding block"
+        )
     padded["padding"] = _padding_string(needed)
     return padded
 
+
 def message_aad(packet: dict) -> bytes:
     """Generate AAD (Additional Authenticated Data) to ensure message integrity"""
-    return f"{packet['type']}|{packet['id']}|{packet['sender']}|{packet['timestamp']}|{packet['chain_index']}|{packet['dh']}|{packet['pn']}".encode("utf-8")
+    return f"{packet['type']}|{packet['id']}|{packet['sender']}|{packet['timestamp']}|{packet['chain_index']}|{packet['dh']}|{packet['pn']}".encode()
 
 
 ## Validation
 
+
 def _is_hex_fingerprint(s) -> bool:
     """Return if a Fingerprint is a valid SHA256"""
-    return isinstance(s, str) and len(s) == 64 and all(c in "0123456789abcdef" for c in s.lower())
+    return (
+        isinstance(s, str)
+        and len(s) == 64
+        and all(c in "0123456789abcdef" for c in s.lower())
+    )
+
 
 def validate_packet(packet: dict):
     """Validates a packet before processing"""
@@ -162,47 +189,78 @@ def validate_packet(packet: dict):
         raise InvalidPacket(f"Not valid packet type: {t}")
 
     if t in ("HELLO", "HELLO_ACK"):
-        for field in ("identity_pub", "fingerprint", "session_nonce", "name", "listen_port"):
+        for field in (
+            "identity_pub",
+            "fingerprint",
+            "session_nonce",
+            "name",
+            "listen_port",
+        ):
             if field not in packet:
                 raise InvalidPacket(f"Missing field in {t}: {field}")
-        try:    # verify base64 integrity and exact decoded sizes
+        try:  # verify base64 integrity and exact decoded sizes
             if len(unb64(packet["identity_pub"])) != IDENTITY_PUB_SIZE:
                 raise ValueError("identity key length")
             if len(unb64(packet["session_nonce"])) != SESSION_NONCE_SIZE:
                 raise ValueError("session nonce length")
-        except Exception:
+        except (TypeError, ValueError):
             raise InvalidPacket(f"Invalid base64 or field size in {t}")
         if not _is_hex_fingerprint(packet["fingerprint"]):
             raise InvalidPacket("Invalid Fingerprint (expected 64 hex SHA256 chars)")
         packet["fingerprint"] = packet["fingerprint"].lower()
         if not isinstance(packet["name"], str) or len(packet["name"]) > 128:
             raise InvalidPacket("Invalid name field")
-        if isinstance(packet["listen_port"], bool) or not isinstance(packet["listen_port"], int) or not (0 < packet["listen_port"] < 65536):
+        if (
+            isinstance(packet["listen_port"], bool)
+            or not isinstance(packet["listen_port"], int)
+            or not (0 < packet["listen_port"] < 65536)
+        ):
             raise InvalidPacket("Invalid listening port")
 
     elif t == "MESSAGE":
-        for field in ("id", "sender", "timestamp", "chain_index", "dh", "pn", "nonce", "ciphertext"):
+        for field in (
+            "id",
+            "sender",
+            "timestamp",
+            "chain_index",
+            "dh",
+            "pn",
+            "nonce",
+            "ciphertext",
+        ):
             if field not in packet:
                 raise InvalidPacket(f"Missing field in {t}: {field}")
-        try:    # verify base64 integrity and exact decoded sizes
-            if len(unb64(packet["nonce"])) != WIRE_NONCE_SIZE:   # AES-GCM nonce
+        try:  # verify base64 integrity and exact decoded sizes
+            if len(unb64(packet["nonce"])) != WIRE_NONCE_SIZE:  # AES-GCM nonce
                 raise ValueError("nonce length")
             if len(unb64(packet["ciphertext"])) < GCM_TAG_SIZE:
                 raise ValueError("ciphertext shorter than the GCM tag")
             if len(unb64(packet["dh"])) != RATCHET_KEY_SIZE:
                 raise ValueError("ratchet key length")
-        except Exception:
+        except (TypeError, ValueError):
             raise InvalidPacket(f"Invalid base64 or field size in {t}")
         if not isinstance(packet["id"], str) or len(packet["id"]) > 64:
             raise InvalidPacket("Invalid id field")
         if not _is_hex_fingerprint(packet["sender"]):
             raise InvalidPacket("Invalid sender field")
         packet["sender"] = packet["sender"].lower()
-        if isinstance(packet["timestamp"], bool) or not isinstance(packet["timestamp"], int) or not (0 <= packet["timestamp"] <= 2**42):
+        if (
+            isinstance(packet["timestamp"], bool)
+            or not isinstance(packet["timestamp"], int)
+            or not (0 <= packet["timestamp"] <= 2**42)
+        ):
             raise InvalidPacket("Invalid timestamp field")
-        if isinstance(packet["chain_index"], bool) or not isinstance(packet["chain_index"], int) or not (0 <= packet["chain_index"] < 2**31):
+        if (
+            isinstance(packet["chain_index"], bool)
+            or not isinstance(packet["chain_index"], int)
+            or not (0 <= packet["chain_index"] < 2**31)
+        ):
             raise InvalidPacket("Invalid chain_index field")
-        if isinstance(packet["pn"], bool) or not isinstance(packet["pn"], int) or not (0 <= packet["pn"] < 2**31):
+        if (
+            isinstance(packet["pn"], bool)
+            or not isinstance(packet["pn"], int)
+            or not (0 <= packet["pn"] < 2**31)
+        ):
             raise InvalidPacket("Invalid pn field")
 
     elif t == "MESSAGE_ACK":
@@ -231,11 +289,16 @@ def validate_packet(packet: dict):
         packet["sender"] = packet["sender"].lower()
         if packet["status"] not in ("online", "offline"):
             raise InvalidPacket(f"Presence status not valid: {packet['status']}")
-        if isinstance(packet["timestamp"], bool) or not isinstance(packet["timestamp"], int) or not (0 <= packet["timestamp"] <= 2**42):
+        if (
+            isinstance(packet["timestamp"], bool)
+            or not isinstance(packet["timestamp"], int)
+            or not (0 <= packet["timestamp"] <= 2**42)
+        ):
             raise InvalidPacket("Invalid timestamp field")
 
 
 ## TCP Framing and recieving
+
 
 def frame(packet: dict, wire_key: bytes) -> bytes:
     """
@@ -257,7 +320,7 @@ def recv_exact(sock, n, timeout=None):
 
     buf = b""
     try:
-        while len(buf) < n: # receive until length
+        while len(buf) < n:  # receive until length
             chunk = sock.recv(n - len(buf))
             if not chunk:
                 return None
@@ -270,9 +333,10 @@ def recv_exact(sock, n, timeout=None):
     finally:
         if timeout is not None:
             try:
-                sock.settimeout(None)   # reset timeout if changed
+                sock.settimeout(None)  # reset timeout if changed
             except OSError:
-                pass    # socket closed concurrently by another thread: nothing to reset
+                pass  # socket closed concurrently by another thread: nothing to reset
+
 
 def read_packet(sock, wire_key: bytes, timeout=None):
     """Reads an opaque frame from the socket, decrypts it using the session wire key, and validates the resulting structure.
@@ -282,7 +346,7 @@ def read_packet(sock, wire_key: bytes, timeout=None):
 
     # receive length
     raw_len = recv_exact(sock, 4, timeout=length_timeout)
-    if raw_len is None: # no length
+    if raw_len is None:  # no length
         return (None, None)
 
     # Unpack packet
@@ -292,7 +356,7 @@ def read_packet(sock, wire_key: bytes, timeout=None):
 
     # receive body
     raw = recv_exact(sock, length, timeout=body_timeout)
-    if raw is None: # no body
+    if raw is None:  # no body
         return (None, None)
 
     if len(raw) < WIRE_NONCE_SIZE:  # naive check
@@ -304,12 +368,12 @@ def read_packet(sock, wire_key: bytes, timeout=None):
 
     try:
         data = aesgcm.decrypt(nonce, ciphertext, None)
-    except Exception:
+    except Exception:  # noqa: BLE001 - untrusted wire data must map to InvalidPacket
         raise InvalidPacket("Wire decryption failed (wrong key or manipulated packet)")
 
     try:
         packet = json.loads(data.decode("utf-8"))
-    except Exception:
+    except Exception:  # noqa: BLE001 - untrusted wire data must map to InvalidPacket
         raise InvalidPacket("invalid JSON after wire decryption")
 
     validate_packet(packet)

@@ -1,4 +1,5 @@
 """Rollback of a failed legacy migration: the user must never be locked out by a half-migrated vault."""
+
 import json
 import os
 import shutil
@@ -6,13 +7,13 @@ import stat
 import subprocess
 import sys
 from datetime import datetime as _real_datetime
+from pathlib import Path
 
 import pytest
 import sqlcipher3.dbapi2 as sqlcipher
 from cryptography.exceptions import InvalidTag
 
 from redoubt import crypto, identity, migration, storage
-
 
 SECRET_NAME = "onion_service_seed"
 
@@ -32,7 +33,9 @@ def _point_vault_paths(tmp_path, monkeypatch):
     return identity_file, db_file
 
 
-def _seed_legacy_vault(tmp_path, monkeypatch, passphrase="migration-recovery-pass", secret=None):
+def _seed_legacy_vault(
+    tmp_path, monkeypatch, passphrase="migration-recovery-pass", secret=None
+):
     """Create pre-v2.1.1 (single-key) identity.enc + redoubt.db and point the modules at them."""
     identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
 
@@ -47,20 +50,38 @@ def _seed_legacy_vault(tmp_path, monkeypatch, passphrase="migration-recovery-pas
     conn = sqlcipher.connect(str(db_file), check_same_thread=False)
     conn.execute(f"PRAGMA key = \"x'{master_key.hex()}'\"")
     conn.executescript(storage.SCHEMA)
-    contact_blob = crypto.vault_encrypt(master_key, json.dumps(
-        {"name": "Old Contact", "ip": "10.0.0.1", "port": 60717, "public_key_b64": "cHVi"}
-    ).encode())
-    conn.execute("INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)", (fp, "10.0.0.1", contact_blob))
+    contact_blob = crypto.vault_encrypt(
+        master_key,
+        json.dumps(
+            {
+                "name": "Old Contact",
+                "ip": "10.0.0.1",
+                "port": 60717,
+                "public_key_b64": "cHVi",
+            }
+        ).encode(),
+    )
+    conn.execute(
+        "INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)",
+        (fp, "10.0.0.1", contact_blob),
+    )
     if secret is not None:
-        secret_blob = crypto.vault_encrypt(master_key, SECRET_NAME.encode("utf-8") + b"\x00" + secret)
-        conn.execute("INSERT INTO secrets (name, encrypted_blob) VALUES (?, ?)", (SECRET_NAME, secret_blob))
+        secret_blob = crypto.vault_encrypt(
+            master_key, SECRET_NAME.encode("utf-8") + b"\x00" + secret
+        )
+        conn.execute(
+            "INSERT INTO secrets (name, encrypted_blob) VALUES (?, ?)",
+            (SECRET_NAME, secret_blob),
+        )
     conn.commit()
     conn.close()
 
     return identity_file, db_file, salt, master_key, fp
 
 
-def _seed_new_format_legacy_time_cost_vault(tmp_path, monkeypatch, passphrase, with_secret=False):
+def _seed_new_format_legacy_time_cost_vault(
+    tmp_path, monkeypatch, passphrase, with_secret=False
+):
     """New key-separated format, but Argon2id time_cost=3 (legacy): identity and DB are derived from the legacy master key."""
     identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
     priv = crypto.generate_x25519_keypair()
@@ -70,7 +91,9 @@ def _seed_new_format_legacy_time_cost_vault(tmp_path, monkeypatch, passphrase, w
         passphrase, salt, migration.ARGON2ID_LEGACY_TIME_COST
     )
     identity_key = crypto.derive_subkey(master_legacy, crypto.VAULT_KEY_IDENTITY_LABEL)
-    identity_file.write_bytes(salt + crypto.vault_encrypt(identity_key, bytes(raw_priv)))
+    identity_file.write_bytes(
+        salt + crypto.vault_encrypt(identity_key, bytes(raw_priv))
+    )
     os.chmod(identity_file, 0o600)
 
     fp = crypto.fingerprint_of(crypto.public_key_to_raw(priv.public_key()))
@@ -78,11 +101,24 @@ def _seed_new_format_legacy_time_cost_vault(tmp_path, monkeypatch, passphrase, w
     conn = sqlcipher.connect(str(db_file), check_same_thread=False)
     conn.execute(f"PRAGMA key = \"x'{db_key.hex()}'\"")
     conn.executescript(storage.SCHEMA)
-    contact_blob = crypto.vault_encrypt(db_key, json.dumps(
-        {"name": "Old Contact", "ip": "10.0.0.1", "port": 60717, "public_key_b64": "cHVi"}
-    ).encode())
-    conn.execute("INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)", (fp, "10.0.0.1", contact_blob))
-    msg_blob = crypto.vault_encrypt(db_key, json.dumps({"text": "Kept message", "peer_ip": "10.0.0.1"}).encode())
+    contact_blob = crypto.vault_encrypt(
+        db_key,
+        json.dumps(
+            {
+                "name": "Old Contact",
+                "ip": "10.0.0.1",
+                "port": 60717,
+                "public_key_b64": "cHVi",
+            }
+        ).encode(),
+    )
+    conn.execute(
+        "INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)",
+        (fp, "10.0.0.1", contact_blob),
+    )
+    msg_blob = crypto.vault_encrypt(
+        db_key, json.dumps({"text": "Kept message", "peer_ip": "10.0.0.1"}).encode()
+    )
     conn.execute(
         "INSERT INTO messages (id, contact_fingerprint, direction, timestamp, encrypted_blob, unreceived) "
         "VALUES (?, ?, ?, ?, ?, ?)",
@@ -90,8 +126,13 @@ def _seed_new_format_legacy_time_cost_vault(tmp_path, monkeypatch, passphrase, w
     )
     secret_value = bytes(range(32))
     if with_secret:
-        secret_blob = crypto.vault_encrypt(db_key, SECRET_NAME.encode("utf-8") + b"\x00" + secret_value)
-        conn.execute("INSERT INTO secrets (name, encrypted_blob) VALUES (?, ?)", (SECRET_NAME, secret_blob))
+        secret_blob = crypto.vault_encrypt(
+            db_key, SECRET_NAME.encode("utf-8") + b"\x00" + secret_value
+        )
+        conn.execute(
+            "INSERT INTO secrets (name, encrypted_blob) VALUES (?, ?)",
+            (SECRET_NAME, secret_blob),
+        )
     conn.commit()
     conn.close()
     return identity_file, db_file, salt, fp, secret_value
@@ -102,9 +143,13 @@ def _backup_names(db_file):
     return sorted(p.name for p in backup_dir.iterdir()) if backup_dir.exists() else []
 
 
-def test_failed_database_migration_restores_legacy_identity_and_allows_retry(tmp_path, monkeypatch, fast_kdf):
+def test_failed_database_migration_restores_legacy_identity_and_allows_retry(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "migration-recovery-pass"
-    identity_file, db_file, salt, master_key, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    identity_file, db_file, salt, master_key, fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
 
     real_migrate_db = migration._migrate_database
 
@@ -119,7 +164,7 @@ def test_failed_database_migration_restores_legacy_identity_and_allows_retry(tmp
     assert migration._try_load_identity_new_format(passphrase) is None
     old = migration._try_load_identity_old_format(passphrase)
     assert old is not None and old[1] == master_key
-    old_conn, old_db_key = migration._try_open_db_old_format(master_key)
+    old_conn, _old_db_key = migration._try_open_db_old_format(master_key)
     assert old_conn is not None
     old_conn.close()
     assert not (identity_file.parent / (identity_file.name + ".tmp")).exists()
@@ -153,17 +198,30 @@ def test_new_format_identity_with_old_format_database_migrates_instead_of_wrong_
     salt = os.urandom(16)
     master_key = crypto.derive_vault_key(passphrase, salt)
     identity_key = crypto.derive_subkey(master_key, crypto.VAULT_KEY_IDENTITY_LABEL)
-    identity_file.write_bytes(salt + crypto.vault_encrypt(identity_key, bytes(raw_priv)))
+    identity_file.write_bytes(
+        salt + crypto.vault_encrypt(identity_key, bytes(raw_priv))
+    )
     os.chmod(identity_file, 0o600)
 
     fp = crypto.fingerprint_of(crypto.public_key_to_raw(priv.public_key()))
     conn = sqlcipher.connect(str(db_file), check_same_thread=False)
     conn.execute(f"PRAGMA key = \"x'{master_key.hex()}'\"")
     conn.executescript(storage.SCHEMA)
-    contact_blob = crypto.vault_encrypt(master_key, json.dumps(
-        {"name": "Old Contact", "ip": "10.0.0.1", "port": 60717, "public_key_b64": "cHVi"}
-    ).encode())
-    conn.execute("INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)", (fp, "10.0.0.1", contact_blob))
+    contact_blob = crypto.vault_encrypt(
+        master_key,
+        json.dumps(
+            {
+                "name": "Old Contact",
+                "ip": "10.0.0.1",
+                "port": 60717,
+                "public_key_b64": "cHVi",
+            }
+        ).encode(),
+    )
+    conn.execute(
+        "INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)",
+        (fp, "10.0.0.1", contact_blob),
+    )
     conn.commit()
     conn.close()
 
@@ -178,9 +236,13 @@ def test_new_format_identity_with_old_format_database_migrates_instead_of_wrong_
         store.close()
 
 
-def test_migrate_database_swap_failure_leaves_original_db_and_backup_intact(tmp_path, monkeypatch, fast_kdf):
+def test_migrate_database_swap_failure_leaves_original_db_and_backup_intact(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "rename-failure-pass"
-    _identity_file, db_file, _salt, master_key, _fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, _salt, master_key, _fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
 
     old_conn = sqlcipher.connect(str(db_file), check_same_thread=False)
     old_conn.execute(f"PRAGMA key = \"x'{master_key.hex()}'\"")
@@ -221,12 +283,16 @@ def test_migrate_database_swap_failure_leaves_original_db_and_backup_intact(tmp_
     assert journal is not None and journal["phase"] == "migrating_built"
 
 
-def test_new_format_legacy_time_cost_migrates_identity_and_database_with_backups(tmp_path, monkeypatch, fast_kdf):
+def test_new_format_legacy_time_cost_migrates_identity_and_database_with_backups(
+    tmp_path, monkeypatch, fast_kdf
+):
     """Identity new-format with time_cost=3 used to re-encrypt only identity.enc, leaving the database
     encrypted with the legacy-derived subkey (unreadable afterwards). Both files must be re-keyed and backed up."""
     passphrase = "legacy-time-cost-pass"
-    identity_file, db_file, salt, fp, secret_value = _seed_new_format_legacy_time_cost_vault(
-        tmp_path, monkeypatch, passphrase, with_secret=True
+    _identity_file, db_file, salt, fp, secret_value = (
+        _seed_new_format_legacy_time_cost_vault(
+            tmp_path, monkeypatch, passphrase, with_secret=True
+        )
     )
     migrated, new_key = migration.migrate_if_needed(passphrase)
     assert migrated is True and new_key == crypto.derive_vault_key(passphrase, salt)
@@ -267,7 +333,9 @@ def test_migrate_database_reencrypts_secrets(tmp_path, monkeypatch, fast_kdf):
     assert any(n.startswith("redoubt.db.") for n in names)
 
 
-def test_identity_only_migration_creates_identity_backup(tmp_path, monkeypatch, fast_kdf):
+def test_identity_only_migration_creates_identity_backup(
+    tmp_path, monkeypatch, fast_kdf
+):
     """The identity-only branch promises backups in the confirmation; it must create them."""
     passphrase = "identity-only-pass"
     identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
@@ -285,7 +353,9 @@ def test_identity_only_migration_creates_identity_backup(tmp_path, monkeypatch, 
     assert any(n.startswith("identity.enc.") for n in names)
 
 
-def test_half_migrated_new_identity_old_db_creates_backups(tmp_path, monkeypatch, fast_kdf):
+def test_half_migrated_new_identity_old_db_creates_backups(
+    tmp_path, monkeypatch, fast_kdf
+):
     """The new-identity + old-database branch must create backups of both existing files."""
     passphrase = "half-backup-pass"
     identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
@@ -294,16 +364,29 @@ def test_half_migrated_new_identity_old_db_creates_backups(tmp_path, monkeypatch
     salt = os.urandom(16)
     master_key = crypto.derive_vault_key(passphrase, salt)
     identity_key = crypto.derive_subkey(master_key, crypto.VAULT_KEY_IDENTITY_LABEL)
-    identity_file.write_bytes(salt + crypto.vault_encrypt(identity_key, bytes(raw_priv)))
+    identity_file.write_bytes(
+        salt + crypto.vault_encrypt(identity_key, bytes(raw_priv))
+    )
     os.chmod(identity_file, 0o600)
     fp = crypto.fingerprint_of(crypto.public_key_to_raw(priv.public_key()))
     conn = sqlcipher.connect(str(db_file), check_same_thread=False)
     conn.execute(f"PRAGMA key = \"x'{master_key.hex()}'\"")
     conn.executescript(storage.SCHEMA)
-    blob = crypto.vault_encrypt(master_key, json.dumps(
-        {"name": "Old Contact", "ip": "10.0.0.1", "port": 60717, "public_key_b64": "cHVi"}
-    ).encode())
-    conn.execute("INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)", (fp, "10.0.0.1", blob))
+    blob = crypto.vault_encrypt(
+        master_key,
+        json.dumps(
+            {
+                "name": "Old Contact",
+                "ip": "10.0.0.1",
+                "port": 60717,
+                "public_key_b64": "cHVi",
+            }
+        ).encode(),
+    )
+    conn.execute(
+        "INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)",
+        (fp, "10.0.0.1", blob),
+    )
     conn.commit()
     conn.close()
 
@@ -325,10 +408,21 @@ def test_create_storage_with_migration_uses_the_given_db_path(tmp_path, monkeypa
     conn = sqlcipher.connect(str(custom), check_same_thread=False)
     conn.execute(f"PRAGMA key = \"x'{key.hex()}'\"")
     conn.executescript(storage.SCHEMA)
-    blob = crypto.vault_encrypt(key, json.dumps(
-        {"name": "Custom Contact", "ip": "10.0.0.2", "port": 60717, "public_key_b64": "cHVi"}
-    ).encode())
-    conn.execute("INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)", (fp, "10.0.0.2", blob))
+    blob = crypto.vault_encrypt(
+        key,
+        json.dumps(
+            {
+                "name": "Custom Contact",
+                "ip": "10.0.0.2",
+                "port": 60717,
+                "public_key_b64": "cHVi",
+            }
+        ).encode(),
+    )
+    conn.execute(
+        "INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)",
+        (fp, "10.0.0.2", blob),
+    )
     conn.commit()
     conn.close()
 
@@ -363,6 +457,7 @@ class _FakeStdin:
 
 class _ExplodingConn:
     """Connection whose query and close both fail (for the exception-cleanup paths)"""
+
     def execute(self, *args, **kwargs):
         raise RuntimeError("query boom")
 
@@ -378,24 +473,30 @@ def _write_raw_identity(identity_file, salt, key, plaintext=None):
     return plaintext
 
 
-def _seed_raw_db(db_file, key, *, contacts=(), messages=(), outbox=(), secrets=(),
-                 drop_secrets=False):
+def _seed_raw_db(
+    db_file, key, *, contacts=(), messages=(), outbox=(), secrets=(), drop_secrets=False
+):
     conn = sqlcipher.connect(str(db_file), check_same_thread=False)
     conn.execute(f"PRAGMA key = \"x'{key.hex()}'\"")
     conn.executescript(storage.SCHEMA)
     if drop_secrets:
         conn.execute("DROP TABLE secrets")
     for row in contacts:
-        conn.execute("INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)", row)
+        conn.execute(
+            "INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)",
+            row,
+        )
     for row in messages:
         conn.execute(
             "INSERT INTO messages (id, contact_fingerprint, direction, timestamp, encrypted_blob, unreceived) "
-            "VALUES (?, ?, ?, ?, ?, ?)", row
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            row,
         )
     for row in outbox:
         conn.execute(
             "INSERT INTO outbox (id, contact_fingerprint, message_at_rest, created_at, attempts) "
-            "VALUES (?, ?, ?, ?, ?)", row
+            "VALUES (?, ?, ?, ?, ?)",
+            row,
         )
     for row in secrets:
         conn.execute("INSERT INTO secrets (name, encrypted_blob) VALUES (?, ?)", row)
@@ -404,9 +505,12 @@ def _seed_raw_db(db_file, key, *, contacts=(), messages=(), outbox=(), secrets=(
 
 
 def _seed_db_with_contact(db_file, key, fingerprint=FP, name="Old Contact"):
-    blob = crypto.vault_encrypt(key, json.dumps(
-        {"name": name, "ip": "10.0.0.1", "port": 60717, "public_key_b64": "cHVi"}
-    ).encode())
+    blob = crypto.vault_encrypt(
+        key,
+        json.dumps(
+            {"name": name, "ip": "10.0.0.1", "port": 60717, "public_key_b64": "cHVi"}
+        ).encode(),
+    )
     _seed_raw_db(db_file, key, contacts=[(fingerprint, "10.0.0.1", blob)])
     return blob
 
@@ -440,7 +544,9 @@ def _seed_new_format_legacy_tc_identity(tmp_path, monkeypatch, passphrase):
     return identity_file, db_file, salt, master_legacy, fp
 
 
-def _seed_old_format_legacy_tc_identity(tmp_path, monkeypatch, passphrase, with_db=False):
+def _seed_old_format_legacy_tc_identity(
+    tmp_path, monkeypatch, passphrase, with_db=False
+):
     """Pre-v2.1.1 identity (direct key), also using legacy time_cost=3."""
     identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
     priv = crypto.generate_x25519_keypair()
@@ -468,15 +574,23 @@ def _db_has_contact(db_file, key, fingerprint=FP):
     conn = sqlcipher.connect(str(db_file), check_same_thread=False)
     conn.execute(f"PRAGMA key = \"x'{key.hex()}'\"")
     try:
-        return conn.execute("SELECT count(*) FROM contacts WHERE fingerprint = ?", (fingerprint,)).fetchone()[0] == 1
+        return (
+            conn.execute(
+                "SELECT count(*) FROM contacts WHERE fingerprint = ?", (fingerprint,)
+            ).fetchone()[0]
+            == 1
+        )
     finally:
         conn.close()
 
 
 ## ---------------------------------------------------------------- interactive confirmation
 
+
 @pytest.mark.parametrize("answer", ["y\n", "Y\n", "yes\n", " si \n", "sì\n"])
-def test_confirm_migration_accepts_interactive_yes_variants(monkeypatch, capsys, answer):
+def test_confirm_migration_accepts_interactive_yes_variants(
+    monkeypatch, capsys, answer
+):
     monkeypatch.setattr(sys, "stdin", _FakeStdin(answer))
     assert migration._confirm_migration("upgrade the vault") is True
     out = capsys.readouterr().out
@@ -505,7 +619,10 @@ def test_confirm_migration_auto_confirms_when_stdin_is_not_a_tty(monkeypatch, ca
 
 ## ---------------------------------------------------------------- identity loaders edge cases
 
-def test_identity_loaders_handle_missing_short_and_garbage_files(tmp_path, monkeypatch, fast_kdf):
+
+def test_identity_loaders_handle_missing_short_and_garbage_files(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file, _ = _point_vault_paths(tmp_path, monkeypatch)
     # missing file
     assert migration._try_load_identity_new_format("pw") is None
@@ -524,7 +641,9 @@ def test_identity_loaders_handle_missing_short_and_garbage_files(tmp_path, monke
     assert migration._try_load_identity_old_format("pw") is None
 
 
-def test_identity_loaders_valid_new_format_current_and_legacy_time_cost(tmp_path, monkeypatch, fast_kdf):
+def test_identity_loaders_valid_new_format_current_and_legacy_time_cost(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file, _ = _point_vault_paths(tmp_path, monkeypatch)
     passphrase, salt = "pw", os.urandom(16)
 
@@ -537,38 +656,64 @@ def test_identity_loaders_valid_new_format_current_and_legacy_time_cost(tmp_path
     priv, returned_key, used_tc = loaded
     assert returned_key == master and used_tc == crypto.ARGON2ID_TIME_COST
     assert crypto.private_key_to_raw(priv) == raw
-    assert migration._try_load_identity_old_format(passphrase) is None  # direct-key loader must not accept subkey format
+    assert (
+        migration._try_load_identity_old_format(passphrase) is None
+    )  # direct-key loader must not accept subkey format
 
     # new format with legacy time_cost=3
-    master_legacy = migration._derive_vault_key_with_time_cost(passphrase, salt, migration.ARGON2ID_LEGACY_TIME_COST)
+    master_legacy = migration._derive_vault_key_with_time_cost(
+        passphrase, salt, migration.ARGON2ID_LEGACY_TIME_COST
+    )
     key_legacy = crypto.derive_subkey(master_legacy, crypto.VAULT_KEY_IDENTITY_LABEL)
     raw2 = _write_raw_identity(identity_file, salt, key_legacy)
-    loaded = migration._try_load_identity_new_format(passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST)
-    assert loaded is not None and loaded[1] == master_legacy and loaded[2] == migration.ARGON2ID_LEGACY_TIME_COST
+    loaded = migration._try_load_identity_new_format(
+        passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+    )
+    assert (
+        loaded is not None
+        and loaded[1] == master_legacy
+        and loaded[2] == migration.ARGON2ID_LEGACY_TIME_COST
+    )
     assert crypto.private_key_to_raw(loaded[0]) == raw2
     assert migration._try_load_identity_new_format(passphrase) is None
 
 
-def test_identity_loaders_valid_old_format_current_and_legacy_time_cost(tmp_path, monkeypatch, fast_kdf):
+def test_identity_loaders_valid_old_format_current_and_legacy_time_cost(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file, _ = _point_vault_paths(tmp_path, monkeypatch)
     passphrase, salt = "pw", os.urandom(16)
 
     master = crypto.derive_vault_key(passphrase, salt)
     raw = _write_raw_identity(identity_file, salt, master)
     loaded = migration._try_load_identity_old_format(passphrase)
-    assert loaded is not None and loaded[1] == master and loaded[2] == crypto.ARGON2ID_TIME_COST
+    assert (
+        loaded is not None
+        and loaded[1] == master
+        and loaded[2] == crypto.ARGON2ID_TIME_COST
+    )
     assert crypto.private_key_to_raw(loaded[0]) == raw
     assert migration._try_load_identity_new_format(passphrase) is None
 
-    master_legacy = migration._derive_vault_key_with_time_cost(passphrase, salt, migration.ARGON2ID_LEGACY_TIME_COST)
+    master_legacy = migration._derive_vault_key_with_time_cost(
+        passphrase, salt, migration.ARGON2ID_LEGACY_TIME_COST
+    )
     raw2 = _write_raw_identity(identity_file, salt, master_legacy)
-    loaded = migration._try_load_identity_old_format(passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST)
-    assert loaded is not None and loaded[1] == master_legacy and loaded[2] == migration.ARGON2ID_LEGACY_TIME_COST
+    loaded = migration._try_load_identity_old_format(
+        passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+    )
+    assert (
+        loaded is not None
+        and loaded[1] == master_legacy
+        and loaded[2] == migration.ARGON2ID_LEGACY_TIME_COST
+    )
     assert crypto.private_key_to_raw(loaded[0]) == raw2
     assert migration._try_load_identity_old_format(passphrase) is None
 
 
-def test_identity_loaders_reject_decrypted_plaintext_of_wrong_length(tmp_path, monkeypatch, fast_kdf):
+def test_identity_loaders_reject_decrypted_plaintext_of_wrong_length(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file, _ = _point_vault_paths(tmp_path, monkeypatch)
     salt = os.urandom(16)
     # valid AEAD encryption, but the plaintext is not a 32-byte X25519 private key
@@ -582,30 +727,44 @@ def test_identity_loaders_reject_decrypted_plaintext_of_wrong_length(tmp_path, m
 
 ## ---------------------------------------------------------------- _migrate_identity_file fallbacks
 
+
 @pytest.mark.parametrize("encrypted_with", ["current-direct", "current-subkey"])
-def test_migrate_identity_file_accepts_current_key_format_fallbacks(tmp_path, monkeypatch, fast_kdf, encrypted_with):
+def test_migrate_identity_file_accepts_current_key_format_fallbacks(
+    tmp_path, monkeypatch, fast_kdf, encrypted_with
+):
     """A mislabelled legacy_time_cost and a file already using the current key must still migrate (not raise)."""
     identity_file, _ = _point_vault_paths(tmp_path, monkeypatch)
     passphrase, salt = "pw", os.urandom(16)
     current_master = crypto.derive_vault_key(passphrase, salt)
-    key = (current_master if encrypted_with == "current-direct"
-           else crypto.derive_subkey(current_master, crypto.VAULT_KEY_IDENTITY_LABEL))
+    key = (
+        current_master
+        if encrypted_with == "current-direct"
+        else crypto.derive_subkey(current_master, crypto.VAULT_KEY_IDENTITY_LABEL)
+    )
     raw = _write_raw_identity(identity_file, salt, key)
 
-    migration._migrate_identity_file(passphrase, salt, legacy_time_cost=migration.ARGON2ID_LEGACY_TIME_COST)
+    migration._migrate_identity_file(
+        passphrase, salt, legacy_time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+    )
 
     loaded = migration._try_load_identity_new_format(passphrase)
     assert loaded is not None and crypto.private_key_to_raw(loaded[0]) == raw
     assert loaded[1] == current_master
-    assert identity_file.read_bytes()[:16] == salt        # salt preserved
+    assert identity_file.read_bytes()[:16] == salt  # salt preserved
 
 
-def test_migrate_identity_file_raises_on_undecryptable_file(tmp_path, monkeypatch, fast_kdf):
+def test_migrate_identity_file_raises_on_undecryptable_file(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file, _ = _point_vault_paths(tmp_path, monkeypatch)
     salt = os.urandom(16)
     identity_file.write_bytes(salt + os.urandom(64))
-    with pytest.raises(ValueError, match="Cannot decrypt identity file with either format"):
-        migration._migrate_identity_file("pw", salt, legacy_time_cost=migration.ARGON2ID_LEGACY_TIME_COST)
+    with pytest.raises(
+        ValueError, match="Cannot decrypt identity file with either format"
+    ):
+        migration._migrate_identity_file(
+            "pw", salt, legacy_time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+        )
 
 
 def test_migrate_identity_file_ignores_chmod_failure(tmp_path, monkeypatch, fast_kdf):
@@ -626,13 +785,22 @@ def test_migrate_identity_file_ignores_chmod_failure(tmp_path, monkeypatch, fast
 
 ## ---------------------------------------------------------------- _try_open_db_* edge cases
 
+
 def test_try_open_db_handles_query_and_close_failures(tmp_path, monkeypatch, fast_kdf):
-    monkeypatch.setattr(migration.sqlcipher, "connect", lambda *a, **k: _ExplodingConn())
+    monkeypatch.setattr(
+        migration.sqlcipher, "connect", lambda *a, **k: _ExplodingConn()
+    )
     assert migration._try_open_db_new_format(b"k" * 32) == (None, None)
     assert migration._try_open_db_old_format(b"k" * 32) == (None, None)
     # an invalid path (a directory) makes connect() itself fail before `conn` exists
-    assert migration._try_open_db_new_format(b"k" * 32, db_path=str(tmp_path)) == (None, None)
-    assert migration._try_open_db_old_format(b"k" * 32, db_path=str(tmp_path)) == (None, None)
+    assert migration._try_open_db_new_format(b"k" * 32, db_path=str(tmp_path)) == (
+        None,
+        None,
+    )
+    assert migration._try_open_db_old_format(b"k" * 32, db_path=str(tmp_path)) == (
+        None,
+        None,
+    )
 
 
 def test_try_open_db_old_format_requires_the_expected_tables(tmp_path, fast_kdf):
@@ -640,13 +808,17 @@ def test_try_open_db_old_format_requires_the_expected_tables(tmp_path, fast_kdf)
     master = os.urandom(32)
     conn = sqlcipher.connect(str(db_file), check_same_thread=False)
     conn.execute(f"PRAGMA key = \"x'{master.hex()}'\"")
-    conn.execute("CREATE TABLE contacts (fingerprint TEXT PRIMARY KEY, ip TEXT, encrypted_blob BLOB NOT NULL)")
+    conn.execute(
+        "CREATE TABLE contacts (fingerprint TEXT PRIMARY KEY, ip TEXT, encrypted_blob BLOB NOT NULL)"
+    )
     conn.commit()
     conn.close()
     assert migration._try_open_db_old_format(master, str(db_file)) == (None, None)
 
 
-def test_try_open_db_new_and_old_format_open_valid_databases(tmp_path, monkeypatch, fast_kdf):
+def test_try_open_db_new_and_old_format_open_valid_databases(
+    tmp_path, monkeypatch, fast_kdf
+):
     db_file = tmp_path / "vault.db"
     master = os.urandom(32)
     db_key = migration._derive_subkey(master, crypto.VAULT_KEY_DATABASE_LABEL)
@@ -655,7 +827,10 @@ def test_try_open_db_new_and_old_format_open_valid_databases(tmp_path, monkeypat
     conn, key = migration._try_open_db_new_format(master, str(db_file))
     assert conn is not None and key == db_key
     conn.close()
-    assert migration._try_open_db_new_format(os.urandom(32), str(db_file)) == (None, None)
+    assert migration._try_open_db_new_format(os.urandom(32), str(db_file)) == (
+        None,
+        None,
+    )
     assert migration._try_open_db_old_format(master, str(db_file)) == (None, None)
 
     old_db = tmp_path / "legacy.db"
@@ -663,7 +838,10 @@ def test_try_open_db_new_and_old_format_open_valid_databases(tmp_path, monkeypat
     conn, key = migration._try_open_db_old_format(master, str(old_db))
     assert conn is not None and key == master
     conn.close()
-    assert migration._try_open_db_old_format(os.urandom(32), str(old_db)) == (None, None)
+    assert migration._try_open_db_old_format(os.urandom(32), str(old_db)) == (
+        None,
+        None,
+    )
 
     # missing path: new-format helper may open/create an empty database (sqlcipher creates the file)
     missing = tmp_path / "missing.db"
@@ -674,15 +852,27 @@ def test_try_open_db_new_and_old_format_open_valid_databases(tmp_path, monkeypat
 
 ## ---------------------------------------------------------------- _migrate_database edge cases
 
-def test_migrate_database_skips_corrupt_outbox_and_secret_entries(tmp_path, monkeypatch, fast_kdf, capsys):
+
+def test_migrate_database_skips_corrupt_outbox_and_secret_entries(
+    tmp_path, monkeypatch, fast_kdf, capsys
+):
     db_file = tmp_path / "redoubt.db"
     old_key, master = os.urandom(32), os.urandom(32)
-    good_contact = crypto.vault_encrypt(old_key, json.dumps(
-        {"name": "Old Contact", "ip": "10.0.0.1", "port": 60717, "public_key_b64": "cHVi"}
-    ).encode())
-    good_outbox = crypto.vault_encrypt(old_key, "pending text".encode())
+    good_contact = crypto.vault_encrypt(
+        old_key,
+        json.dumps(
+            {
+                "name": "Old Contact",
+                "ip": "10.0.0.1",
+                "port": 60717,
+                "public_key_b64": "cHVi",
+            }
+        ).encode(),
+    )
+    good_outbox = crypto.vault_encrypt(old_key, b"pending text")
     _seed_raw_db(
-        db_file, old_key,
+        db_file,
+        old_key,
         contacts=[(FP, "10.0.0.1", good_contact)],
         outbox=[("o1", FP, good_outbox, 123, 2), ("o2", FP, b"garbage" * 4, 124, 0)],
         secrets=[("bad_secret", b"garbage" * 4)],
@@ -718,12 +908,17 @@ def test_migrate_database_skips_corrupt_outbox_and_secret_entries(tmp_path, monk
         backup_conn.close()
 
 
-def test_migrate_database_handles_old_schema_without_secrets_table(tmp_path, monkeypatch, fast_kdf):
+def test_migrate_database_handles_old_schema_without_secrets_table(
+    tmp_path, monkeypatch, fast_kdf
+):
     db_file = tmp_path / "old-schema.db"
     old_key, master = os.urandom(32), os.urandom(32)
-    blob = crypto.vault_encrypt(old_key, json.dumps(
-        {"name": "Old", "ip": "10.0.0.1", "port": 1, "public_key_b64": "k"}
-    ).encode())
+    blob = crypto.vault_encrypt(
+        old_key,
+        json.dumps(
+            {"name": "Old", "ip": "10.0.0.1", "port": 1, "public_key_b64": "k"}
+        ).encode(),
+    )
     _seed_raw_db(db_file, old_key, contacts=[(FP, "10.0.0.1", blob)], drop_secrets=True)
     conn = sqlcipher.connect(str(db_file), check_same_thread=False)
     conn.execute(f"PRAGMA key = \"x'{old_key.hex()}'\"")
@@ -733,7 +928,12 @@ def test_migrate_database_handles_old_schema_without_secrets_table(tmp_path, mon
     new_conn = sqlcipher.connect(str(db_file), check_same_thread=False)
     new_conn.execute(f"PRAGMA key = \"x'{new_db_key.hex()}'\"")
     try:
-        tables = {r[0] for r in new_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        tables = {
+            r[0]
+            for r in new_conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
         assert {"contacts", "messages", "outbox", "secrets"} <= tables
         assert new_conn.execute("SELECT count(*) FROM contacts").fetchone()[0] == 1
     finally:
@@ -761,7 +961,9 @@ def test_migrate_database_removes_stale_artifacts(tmp_path, monkeypatch, fast_kd
     assert _db_has_contact(stale_backup, old_key)
 
 
-def test_migrate_database_double_fault_leaves_backup_intact(tmp_path, monkeypatch, fast_kdf):
+def test_migrate_database_double_fault_leaves_backup_intact(
+    tmp_path, monkeypatch, fast_kdf
+):
     db_file = tmp_path / "redoubt.db"
     old_key, master = os.urandom(32), os.urandom(32)
     _seed_db_with_contact(db_file, old_key)
@@ -790,7 +992,10 @@ def test_migrate_database_double_fault_leaves_backup_intact(tmp_path, monkeypatc
 
 ## ---------------------------------------------------------------- backups / restore edge cases
 
-def test_create_legacy_backups_copies_wal_and_shm_and_tolerates_missing_files(tmp_path, monkeypatch, fast_kdf):
+
+def test_create_legacy_backups_copies_wal_and_shm_and_tolerates_missing_files(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
     identity_file.write_bytes(b"identity-bytes")
     db_file.write_bytes(b"db-bytes")
@@ -798,11 +1003,13 @@ def test_create_legacy_backups_copies_wal_and_shm_and_tolerates_missing_files(tm
     wal.write_bytes(b"wal-bytes")
     shm.write_bytes(b"shm-bytes")
 
-    identity_backup, db_backup = migration._create_legacy_backups(str(identity_file), str(db_file))
-    assert open(identity_backup, "rb").read() == b"identity-bytes"
-    assert open(db_backup, "rb").read() == b"db-bytes"
-    assert open(db_backup + "-wal", "rb").read() == b"wal-bytes"
-    assert open(db_backup + "-shm", "rb").read() == b"shm-bytes"
+    identity_backup, db_backup = migration._create_legacy_backups(
+        str(identity_file), str(db_file)
+    )
+    assert Path(identity_backup).read_bytes() == b"identity-bytes"
+    assert Path(db_backup).read_bytes() == b"db-bytes"
+    assert Path(str(db_backup) + "-wal").read_bytes() == b"wal-bytes"
+    assert Path(str(db_backup) + "-shm").read_bytes() == b"shm-bytes"
 
     missing_dir = tmp_path / "empty"
     missing_dir.mkdir()
@@ -813,7 +1020,9 @@ def test_create_legacy_backups_copies_wal_and_shm_and_tolerates_missing_files(tm
     assert (missing_dir / "backups").is_dir()
 
 
-def test_restore_legacy_backups_restores_and_handles_failures(tmp_path, monkeypatch, fast_kdf):
+def test_restore_legacy_backups_restores_and_handles_failures(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file = tmp_path / "identity.enc"
     identity_backup = tmp_path / "identity.bak"
     db_file = tmp_path / "redoubt.db"
@@ -825,7 +1034,9 @@ def test_restore_legacy_backups_restores_and_handles_failures(tmp_path, monkeypa
     identity_backup.write_text("old")
     db_backup.write_text("old-db")
     partial.write_text("partial")
-    migration._restore_legacy_backups(str(identity_file), str(identity_backup), str(db_file), str(db_backup))
+    migration._restore_legacy_backups(
+        str(identity_file), str(identity_backup), str(db_file), str(db_backup)
+    )
     assert identity_file.read_text() == "old"
     assert db_file.read_text() == "old-db"
     assert not partial.exists()
@@ -849,7 +1060,9 @@ def test_restore_legacy_backups_restores_and_handles_failures(tmp_path, monkeypa
 
     monkeypatch.setattr(migration.os, "replace", fail_replace)
     monkeypatch.setattr(migration.os, "unlink", fail_unlink)
-    migration._restore_legacy_backups(str(identity_file), str(identity_backup), str(db_file), str(db_backup))
+    migration._restore_legacy_backups(
+        str(identity_file), str(identity_backup), str(db_file), str(db_backup)
+    )
     assert identity_file.read_text() == "new"
     assert not db_file.exists()
     assert partial.exists()
@@ -857,24 +1070,30 @@ def test_restore_legacy_backups_restores_and_handles_failures(tmp_path, monkeypa
     # db restore replace failure only (identity backup missing, db file missing)
     monkeypatch.setattr(migration.os, "replace", real_replace)
     monkeypatch.setattr(
-        migration.os, "replace",
+        migration.os,
+        "replace",
         lambda src, dst: (_ for _ in ()).throw(OSError("db restore failed")),
     )
     db_backup.write_text("old-db")
-    migration._restore_legacy_backups(str(identity_file), "", str(db_file), str(db_backup))
+    migration._restore_legacy_backups(
+        str(identity_file), "", str(db_file), str(db_backup)
+    )
     assert not db_file.exists()
 
 
 ## ---------------------------------------------------------------- migrate_if_needed branches
 
-def test_migrate_if_needed_missing_and_corrupted_identity_files(tmp_path, monkeypatch, fast_kdf):
+
+def test_migrate_if_needed_missing_and_corrupted_identity_files(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file, _ = _point_vault_paths(tmp_path, monkeypatch)
     with pytest.raises(FileNotFoundError, match="Identity file not found"):
         migration.migrate_if_needed("pw")
     identity_file.write_bytes(b"tiny")
     with pytest.raises(ValueError, match="Corrupted identity file"):
         migration.migrate_if_needed("pw")
-    identity_file.write_bytes(os.urandom(16))          # salt only
+    identity_file.write_bytes(os.urandom(16))  # salt only
     with pytest.raises(migration.WrongPassphraseError):
         migration.migrate_if_needed("pw")
     identity_file.write_bytes(os.urandom(16) + os.urandom(32))
@@ -882,7 +1101,9 @@ def test_migrate_if_needed_missing_and_corrupted_identity_files(tmp_path, monkey
         migration.migrate_if_needed("pw")
 
 
-def test_migrate_if_needed_rejects_identity_that_decrypts_to_wrong_key_length(tmp_path, monkeypatch, fast_kdf):
+def test_migrate_if_needed_rejects_identity_that_decrypts_to_wrong_key_length(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file, _ = _point_vault_paths(tmp_path, monkeypatch)
     salt = os.urandom(16)
     master = crypto.derive_vault_key("pw", salt)
@@ -892,9 +1113,13 @@ def test_migrate_if_needed_rejects_identity_that_decrypts_to_wrong_key_length(tm
         migration.migrate_if_needed("pw")
 
 
-def test_half_migrated_branch_cancel_and_failure_restore_then_retry(tmp_path, monkeypatch, fast_kdf):
+def test_half_migrated_branch_cancel_and_failure_restore_then_retry(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "half-migrated-edge"
-    identity_file, db_file, salt, master_key, fp = _seed_half_migrated_vault(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, _salt, master_key, fp = _seed_half_migrated_vault(
+        tmp_path, monkeypatch, passphrase
+    )
 
     monkeypatch.setattr(migration, "_confirm_migration", _confirm_false)
     with pytest.raises(ValueError, match="Migration cancelled by user"):
@@ -904,61 +1129,101 @@ def test_half_migrated_branch_cancel_and_failure_restore_then_retry(tmp_path, mo
 
     monkeypatch.setattr(migration, "_confirm_migration", _confirm_true)
     real_migrate_db = migration._migrate_database
-    monkeypatch.setattr(migration, "_migrate_database", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db boom")))
+    monkeypatch.setattr(
+        migration,
+        "_migrate_database",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db boom")),
+    )
     with pytest.raises(RuntimeError, match="db boom"):
         migration.migrate_if_needed(passphrase)
-    assert _db_has_contact(db_file, master_key, fp)                 # original db still readable
+    assert _db_has_contact(db_file, master_key, fp)  # original db still readable
     assert migration._try_load_identity_new_format(passphrase) is not None
 
     monkeypatch.setattr(migration, "_migrate_database", real_migrate_db)
     migrated, key = migration.migrate_if_needed(passphrase)
     assert migrated and key == master_key
-    assert _db_has_contact(db_file, crypto.derive_subkey(key, crypto.VAULT_KEY_DATABASE_LABEL), fp)
+    assert _db_has_contact(
+        db_file, crypto.derive_subkey(key, crypto.VAULT_KEY_DATABASE_LABEL), fp
+    )
 
 
 def test_half_migrated_branch_ignores_close_error(tmp_path, monkeypatch, fast_kdf):
     passphrase = "half-close"
-    _identity_file, _db_file, _salt, master_key, _fp = _seed_half_migrated_vault(tmp_path, monkeypatch, passphrase)
-    monkeypatch.setattr(migration, "_try_open_db_old_format", lambda *a, **k: (_ExplodingConn(), b"old"))
-    monkeypatch.setattr(migration, "_migrate_database", lambda *a, **k: {"contacts": 0, "messages": 0, "outbox": 0, "secrets": 0})
+    _identity_file, _db_file, _salt, master_key, _fp = _seed_half_migrated_vault(
+        tmp_path, monkeypatch, passphrase
+    )
+    monkeypatch.setattr(
+        migration, "_try_open_db_old_format", lambda *a, **k: (_ExplodingConn(), b"old")
+    )
+    monkeypatch.setattr(
+        migration,
+        "_migrate_database",
+        lambda *a, **k: {"contacts": 0, "messages": 0, "outbox": 0, "secrets": 0},
+    )
     monkeypatch.setattr(migration, "_create_legacy_backups", lambda *a, **k: ("", ""))
     migrated, key = migration.migrate_if_needed(passphrase)
     assert migrated and key == master_key
 
 
-def test_full_legacy_new_identity_old_db_branch_migrates_and_handles_cancel_and_failure(tmp_path, monkeypatch, fast_kdf):
+def test_full_legacy_new_identity_old_db_branch_migrates_and_handles_cancel_and_failure(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "legacy-newid-olddb"
-    identity_file, db_file, salt, master_legacy, fp = _seed_new_format_legacy_tc_identity(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, salt, master_legacy, fp = (
+        _seed_new_format_legacy_tc_identity(tmp_path, monkeypatch, passphrase)
+    )
     _seed_db_with_contact(db_file, master_legacy, fp)
 
     monkeypatch.setattr(migration, "_confirm_migration", _confirm_false)
     with pytest.raises(ValueError, match="Migration cancelled by user"):
         migration.migrate_if_needed(passphrase)
     assert _db_has_contact(db_file, master_legacy, fp)
-    assert migration._try_load_identity_new_format(passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST) is not None
+    assert (
+        migration._try_load_identity_new_format(
+            passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+        )
+        is not None
+    )
 
     monkeypatch.setattr(migration, "_confirm_migration", _confirm_true)
     real_migrate_db = migration._migrate_database
-    monkeypatch.setattr(migration, "_migrate_database", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db boom")))
+    monkeypatch.setattr(
+        migration,
+        "_migrate_database",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db boom")),
+    )
     with pytest.raises(RuntimeError, match="db boom"):
         migration.migrate_if_needed(passphrase)
     assert _db_has_contact(db_file, master_legacy, fp)
-    assert migration._try_load_identity_new_format(passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST) is not None
-    assert migration._try_load_identity_new_format(passphrase) is None   # identity rolled back to the legacy time_cost
+    assert (
+        migration._try_load_identity_new_format(
+            passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+        )
+        is not None
+    )
+    assert (
+        migration._try_load_identity_new_format(passphrase) is None
+    )  # identity rolled back to the legacy time_cost
 
     monkeypatch.setattr(migration, "_migrate_database", real_migrate_db)
     migrated, new_key = migration.migrate_if_needed(passphrase)
     assert migrated and new_key == crypto.derive_vault_key(passphrase, salt)
-    assert _db_has_contact(db_file, crypto.derive_subkey(new_key, crypto.VAULT_KEY_DATABASE_LABEL), fp)
+    assert _db_has_contact(
+        db_file, crypto.derive_subkey(new_key, crypto.VAULT_KEY_DATABASE_LABEL), fp
+    )
     assert migration._try_load_identity_new_format(passphrase) is not None
     names = _backup_names(db_file)
     assert any(n.startswith("identity.enc.") for n in names)
     assert any(n.startswith("redoubt.db.") for n in names)
 
 
-def test_new_format_legacy_tc_new_db_branch_cancel_failure_and_close_error(tmp_path, monkeypatch, fast_kdf):
+def test_new_format_legacy_tc_new_db_branch_cancel_failure_and_close_error(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "legacy-tc-newdb"
-    identity_file, db_file, salt, master_legacy, fp = _seed_new_format_legacy_tc_identity(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, salt, master_legacy, fp = (
+        _seed_new_format_legacy_tc_identity(tmp_path, monkeypatch, passphrase)
+    )
     db_key_legacy = crypto.derive_subkey(master_legacy, crypto.VAULT_KEY_DATABASE_LABEL)
     _seed_db_with_contact(db_file, db_key_legacy, fp)
 
@@ -966,20 +1231,36 @@ def test_new_format_legacy_tc_new_db_branch_cancel_failure_and_close_error(tmp_p
     with pytest.raises(ValueError, match="Migration cancelled by user"):
         migration.migrate_if_needed(passphrase)
     assert _db_has_contact(db_file, db_key_legacy, fp)
-    assert migration._try_load_identity_new_format(passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST) is not None
+    assert (
+        migration._try_load_identity_new_format(
+            passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+        )
+        is not None
+    )
 
     monkeypatch.setattr(migration, "_confirm_migration", _confirm_true)
     real_migrate_db = migration._migrate_database
-    monkeypatch.setattr(migration, "_migrate_database", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db boom")))
+    monkeypatch.setattr(
+        migration,
+        "_migrate_database",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db boom")),
+    )
     with pytest.raises(RuntimeError, match="db boom"):
         migration.migrate_if_needed(passphrase)
     assert _db_has_contact(db_file, db_key_legacy, fp)
-    assert migration._try_load_identity_new_format(passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST) is not None
+    assert (
+        migration._try_load_identity_new_format(
+            passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+        )
+        is not None
+    )
 
     monkeypatch.setattr(migration, "_migrate_database", real_migrate_db)
     migrated, new_key = migration.migrate_if_needed(passphrase)
     assert migrated and new_key == crypto.derive_vault_key(passphrase, salt)
-    assert _db_has_contact(db_file, crypto.derive_subkey(new_key, crypto.VAULT_KEY_DATABASE_LABEL), fp)
+    assert _db_has_contact(
+        db_file, crypto.derive_subkey(new_key, crypto.VAULT_KEY_DATABASE_LABEL), fp
+    )
 
     # finally-block close() raising must be swallowed
     passphrase2 = "legacy-tc-close"
@@ -988,9 +1269,19 @@ def test_new_format_legacy_tc_new_db_branch_cancel_failure_and_close_error(tmp_p
     _identity2, _db2, salt2, _mlegacy2, _fp2 = _seed_new_format_legacy_tc_identity(
         close_dir, monkeypatch, passphrase2
     )
-    monkeypatch.setattr(migration, "_try_open_db_old_format", lambda *a, **k: (None, None))
-    monkeypatch.setattr(migration, "_try_open_db_new_format", lambda *a, **k: (_ExplodingCloseOnly(), b"key"))
-    monkeypatch.setattr(migration, "_migrate_database", lambda *a, **k: {"contacts": 0, "messages": 0, "outbox": 0, "secrets": 0})
+    monkeypatch.setattr(
+        migration, "_try_open_db_old_format", lambda *a, **k: (None, None)
+    )
+    monkeypatch.setattr(
+        migration,
+        "_try_open_db_new_format",
+        lambda *a, **k: (_ExplodingCloseOnly(), b"key"),
+    )
+    monkeypatch.setattr(
+        migration,
+        "_migrate_database",
+        lambda *a, **k: {"contacts": 0, "messages": 0, "outbox": 0, "secrets": 0},
+    )
     migrated, key = migration.migrate_if_needed(passphrase2)
     assert migrated and key == crypto.derive_vault_key(passphrase2, salt2)
 
@@ -1000,7 +1291,9 @@ class _ExplodingCloseOnly:
         raise RuntimeError("close boom")
 
 
-def test_old_format_identity_only_cancel_failure_and_success(tmp_path, monkeypatch, fast_kdf):
+def test_old_format_identity_only_cancel_failure_and_success(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "old-id-only"
     identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
     salt = os.urandom(16)
@@ -1014,7 +1307,11 @@ def test_old_format_identity_only_cancel_failure_and_success(tmp_path, monkeypat
 
     monkeypatch.setattr(migration, "_confirm_migration", _confirm_true)
     real_migrate_identity = migration._migrate_identity_file
-    monkeypatch.setattr(migration, "_migrate_identity_file", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("id boom")))
+    monkeypatch.setattr(
+        migration,
+        "_migrate_identity_file",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("id boom")),
+    )
     with pytest.raises(RuntimeError, match="id boom"):
         migration.migrate_if_needed(passphrase)
     restored = migration._try_load_identity_old_format(passphrase)
@@ -1031,9 +1328,13 @@ def test_old_format_identity_only_cancel_failure_and_success(tmp_path, monkeypat
     assert any(n.startswith("identity.enc.") for n in names)
 
 
-def test_old_format_both_files_cancel_leaves_files_untouched(tmp_path, monkeypatch, fast_kdf):
+def test_old_format_both_files_cancel_leaves_files_untouched(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "old-both-cancel"
-    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    identity_file, db_file, _salt, master, fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
     before = identity_file.read_bytes()
     monkeypatch.setattr(migration, "_confirm_migration", _confirm_false)
     with pytest.raises(ValueError, match="Migration cancelled by user"):
@@ -1043,56 +1344,99 @@ def test_old_format_both_files_cancel_leaves_files_untouched(tmp_path, monkeypat
     assert not (db_file.parent / "backups").exists()
 
 
-def test_old_format_legacy_tc_identity_only_cancel_failure_and_success(tmp_path, monkeypatch, fast_kdf):
+def test_old_format_legacy_tc_identity_only_cancel_failure_and_success(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "old-legacy-id-only"
-    identity_file, db_file, salt, master_legacy, _fp = _seed_old_format_legacy_tc_identity(
-        tmp_path, monkeypatch, passphrase, with_db=False
+    _identity_file, _db_file, salt, _master_legacy, _fp = (
+        _seed_old_format_legacy_tc_identity(
+            tmp_path, monkeypatch, passphrase, with_db=False
+        )
     )
 
     monkeypatch.setattr(migration, "_confirm_migration", _confirm_false)
     with pytest.raises(ValueError, match="Migration cancelled by user"):
         migration.migrate_if_needed(passphrase)
-    assert migration._try_load_identity_old_format(passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST) is not None
+    assert (
+        migration._try_load_identity_old_format(
+            passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+        )
+        is not None
+    )
 
     monkeypatch.setattr(migration, "_confirm_migration", _confirm_true)
     real_migrate_identity = migration._migrate_identity_file
-    monkeypatch.setattr(migration, "_migrate_identity_file", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("id boom")))
+    monkeypatch.setattr(
+        migration,
+        "_migrate_identity_file",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("id boom")),
+    )
     with pytest.raises(RuntimeError, match="id boom"):
         migration.migrate_if_needed(passphrase)
-    assert migration._try_load_identity_old_format(passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST) is not None
+    assert (
+        migration._try_load_identity_old_format(
+            passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+        )
+        is not None
+    )
     assert migration._try_load_identity_old_format(passphrase) is None
 
     monkeypatch.setattr(migration, "_migrate_identity_file", real_migrate_identity)
     migrated, new_key = migration.migrate_if_needed(passphrase)
     assert migrated and new_key == crypto.derive_vault_key(passphrase, salt)
     assert migration._try_load_identity_new_format(passphrase) is not None
-    assert migration._try_load_identity_old_format(passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST) is None
+    assert (
+        migration._try_load_identity_old_format(
+            passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+        )
+        is None
+    )
 
 
-def test_old_format_legacy_tc_both_files_cancel_failure_and_success(tmp_path, monkeypatch, fast_kdf):
+def test_old_format_legacy_tc_both_files_cancel_failure_and_success(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "old-legacy-both"
-    identity_file, db_file, salt, master_legacy, fp = _seed_old_format_legacy_tc_identity(
-        tmp_path, monkeypatch, passphrase, with_db=True
+    _identity_file, db_file, salt, master_legacy, fp = (
+        _seed_old_format_legacy_tc_identity(
+            tmp_path, monkeypatch, passphrase, with_db=True
+        )
     )
 
     monkeypatch.setattr(migration, "_confirm_migration", _confirm_false)
     with pytest.raises(ValueError, match="Migration cancelled by user"):
         migration.migrate_if_needed(passphrase)
     assert _db_has_contact(db_file, master_legacy, fp)
-    assert migration._try_load_identity_old_format(passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST) is not None
+    assert (
+        migration._try_load_identity_old_format(
+            passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+        )
+        is not None
+    )
 
     monkeypatch.setattr(migration, "_confirm_migration", _confirm_true)
     real_migrate_db = migration._migrate_database
-    monkeypatch.setattr(migration, "_migrate_database", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db boom")))
+    monkeypatch.setattr(
+        migration,
+        "_migrate_database",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db boom")),
+    )
     with pytest.raises(RuntimeError, match="db boom"):
         migration.migrate_if_needed(passphrase)
     assert _db_has_contact(db_file, master_legacy, fp)
-    assert migration._try_load_identity_old_format(passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST) is not None
+    assert (
+        migration._try_load_identity_old_format(
+            passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+        )
+        is not None
+    )
 
     monkeypatch.setattr(migration, "_migrate_database", real_migrate_db)
     migrated, new_key = migration.migrate_if_needed(passphrase)
     assert migrated and new_key == crypto.derive_vault_key(passphrase, salt)
-    assert _db_has_contact(db_file, crypto.derive_subkey(new_key, crypto.VAULT_KEY_DATABASE_LABEL), fp)
+    assert _db_has_contact(
+        db_file, crypto.derive_subkey(new_key, crypto.VAULT_KEY_DATABASE_LABEL), fp
+    )
     assert migration._try_load_identity_new_format(passphrase) is not None
     names = _backup_names(db_file)
     assert any(n.startswith("identity.enc.") for n in names)
@@ -1108,14 +1452,19 @@ def test_old_format_legacy_tc_both_files_cancel_failure_and_success(tmp_path, mo
 
 ## ---------------------------------------------------------------- load_identity_with_migration / create_storage_with_migration
 
-def test_load_identity_with_migration_missing_file_raises_invalid_tag(tmp_path, monkeypatch, fast_kdf):
+
+def test_load_identity_with_migration_missing_file_raises_invalid_tag(
+    tmp_path, monkeypatch, fast_kdf
+):
     _point_vault_paths(tmp_path, monkeypatch)
     with pytest.raises(InvalidTag, match="Identity file not found"):
         migration.load_identity_with_migration("pw")
 
 
-def test_create_storage_with_migration_default_path_opens_new_format(tmp_path, monkeypatch, fast_kdf):
-    identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
+def test_create_storage_with_migration_default_path_opens_new_format(
+    tmp_path, monkeypatch, fast_kdf
+):
+    _identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
     master = os.urandom(32)
     db_key = migration._derive_subkey(master, crypto.VAULT_KEY_DATABASE_LABEL)
     _seed_db_with_contact(db_file, db_key, FP, "Default Contact")
@@ -1128,7 +1477,9 @@ def test_create_storage_with_migration_default_path_opens_new_format(tmp_path, m
         store.close()
 
 
-def test_create_storage_with_migration_fresh_fallback_uses_given_path(tmp_path, monkeypatch, fast_kdf):
+def test_create_storage_with_migration_fresh_fallback_uses_given_path(
+    tmp_path, monkeypatch, fast_kdf
+):
     created = []
 
     class FakeStorage:
@@ -1137,8 +1488,12 @@ def test_create_storage_with_migration_fresh_fallback_uses_given_path(tmp_path, 
             created.append((key, db_path))
 
     monkeypatch.setattr(storage, "Storage", FakeStorage)
-    monkeypatch.setattr(migration, "_try_open_db_new_format", lambda *a, **k: (None, None))
-    monkeypatch.setattr(migration, "_try_open_db_old_format", lambda *a, **k: (None, None))
+    monkeypatch.setattr(
+        migration, "_try_open_db_new_format", lambda *a, **k: (None, None)
+    )
+    monkeypatch.setattr(
+        migration, "_try_open_db_old_format", lambda *a, **k: (None, None)
+    )
     key = b"k" * 32
     result = migration.create_storage_with_migration(key, db_path="/custom/fresh.db")
     assert isinstance(result, FakeStorage)
@@ -1150,7 +1505,9 @@ def test_create_storage_with_migration_fresh_fallback_uses_given_path(tmp_path, 
     assert isinstance(result, FakeStorage) and created[0][1].endswith("redoubt.db")
 
 
-def test_create_storage_with_migration_rejects_corrupted_db(tmp_path, monkeypatch, fast_kdf):
+def test_create_storage_with_migration_rejects_corrupted_db(
+    tmp_path, monkeypatch, fast_kdf
+):
     corrupt = tmp_path / "corrupt.db"
     corrupt.write_bytes(b"definitely not a sqlcipher database" * 10)
     with pytest.raises(ValueError, match="Cannot open database"):
@@ -1159,15 +1516,22 @@ def test_create_storage_with_migration_rejects_corrupted_db(tmp_path, monkeypatc
 
 ## ---------------------------------------------------------------- branch-complete edge cases
 
-def test_new_format_identity_with_corrupt_database_is_wrong_passphrase(tmp_path, monkeypatch, fast_kdf):
+
+def test_new_format_identity_with_corrupt_database_is_wrong_passphrase(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "new-id-corrupt-db"
-    _identity_file, db_file, _salt, _master, _fp = _seed_half_migrated_vault(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, _salt, _master, _fp = _seed_half_migrated_vault(
+        tmp_path, monkeypatch, passphrase
+    )
     db_file.write_bytes(b"garbage database bytes" * 20)
     with pytest.raises(migration.WrongPassphraseError):
         migration.migrate_if_needed(passphrase)
 
 
-def test_new_format_legacy_tc_identity_with_corrupt_database_is_wrong_passphrase(tmp_path, monkeypatch, fast_kdf):
+def test_new_format_legacy_tc_identity_with_corrupt_database_is_wrong_passphrase(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "new-legacy-id-corrupt-db"
     _identity_file, db_file, _salt, _master, _fp = _seed_new_format_legacy_tc_identity(
         tmp_path, monkeypatch, passphrase
@@ -1179,15 +1543,26 @@ def test_new_format_legacy_tc_identity_with_corrupt_database_is_wrong_passphrase
 
 ## ---------------------------------------------------------------- crash-partial legacy key recovery (FIX 1)
 
+
 def _seed_payloads(key, fp):
-    contact = crypto.vault_encrypt(key, json.dumps(
-        {"name": "Old Contact", "ip": "10.0.0.1", "port": 60717, "public_key_b64": "cHVi"}
-    ).encode())
-    message = crypto.vault_encrypt(key, json.dumps(
-        {"text": "Kept message", "peer_ip": "10.0.0.1"}
-    ).encode())
+    contact = crypto.vault_encrypt(
+        key,
+        json.dumps(
+            {
+                "name": "Old Contact",
+                "ip": "10.0.0.1",
+                "port": 60717,
+                "public_key_b64": "cHVi",
+            }
+        ).encode(),
+    )
+    message = crypto.vault_encrypt(
+        key, json.dumps({"text": "Kept message", "peer_ip": "10.0.0.1"}).encode()
+    )
     secret_value = bytes(range(64, 96))
-    secret = crypto.vault_encrypt(key, SECRET_NAME.encode("utf-8") + b"\x00" + secret_value)
+    secret = crypto.vault_encrypt(
+        key, SECRET_NAME.encode("utf-8") + b"\x00" + secret_value
+    )
     return contact, message, secret, secret_value
 
 
@@ -1204,7 +1579,9 @@ def test_current_identity_with_legacy_keyed_db_recovers_migrates_and_second_laun
         passphrase, salt, migration.ARGON2ID_LEGACY_TIME_COST
     )
     identity_key = crypto.derive_subkey(master_current, crypto.VAULT_KEY_IDENTITY_LABEL)
-    _write_raw_identity(identity_file, salt, identity_key, crypto.private_key_to_raw(priv))
+    _write_raw_identity(
+        identity_file, salt, identity_key, crypto.private_key_to_raw(priv)
+    )
     fp = crypto.fingerprint_of(crypto.public_key_to_raw(priv.public_key()))
 
     if db_format == "old-single-key":
@@ -1214,7 +1591,8 @@ def test_current_identity_with_legacy_keyed_db_recovers_migrates_and_second_laun
         payload_key = db_key
     contact, message, secret, secret_value = _seed_payloads(payload_key, fp)
     _seed_raw_db(
-        db_file, db_key,
+        db_file,
+        db_key,
         contacts=[(fp, "10.0.0.1", contact)],
         messages=[("m1", fp, "in", 1000, message, 0)],
         secrets=[(SECRET_NAME, secret)],
@@ -1239,21 +1617,34 @@ def test_current_identity_with_legacy_keyed_db_recovers_migrates_and_second_laun
 
 ## ---------------------------------------------------------------- crash window in the database rename (FIX 2)
 
+
 def test_try_open_db_does_not_create_a_missing_database(tmp_path, fast_kdf):
     missing = tmp_path / "missing.db"
-    assert migration._try_open_db_new_format(os.urandom(32), str(missing)) == (None, None)
+    assert migration._try_open_db_new_format(os.urandom(32), str(missing)) == (
+        None,
+        None,
+    )
     assert not missing.exists()
-    assert migration._try_open_db_old_format(os.urandom(32), str(missing)) == (None, None)
+    assert migration._try_open_db_old_format(os.urandom(32), str(missing)) == (
+        None,
+        None,
+    )
     assert not missing.exists()
 
 
-def test_crash_in_db_rename_window_recovers_original_data_from_backup(tmp_path, monkeypatch, fast_kdf):
+def test_crash_in_db_rename_window_recovers_original_data_from_backup(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "rename-window-backup"
-    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
-    migration._migrate_identity_file(passphrase, salt)     # identity current format, DB still legacy
+    _identity_file, db_file, salt, master, fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
+    migration._migrate_identity_file(
+        passphrase, salt
+    )  # identity current format, DB still legacy
     backup = db_file.parent / (db_file.name + ".pre-migration-backup")
     migrating = db_file.parent / (db_file.name + ".migrating")
-    os.rename(db_file, backup)                              # crash after the first rename
+    os.rename(db_file, backup)  # crash after the first rename
     new_db_key = crypto.derive_subkey(master, crypto.VAULT_KEY_DATABASE_LABEL)
     _seed_db_with_contact(migrating, new_db_key, fp, "Migrated Contact")
     assert not db_file.exists()
@@ -1263,15 +1654,21 @@ def test_crash_in_db_rename_window_recovers_original_data_from_backup(tmp_path, 
 
     store = storage.Storage(key, db_path=str(db_file))
     try:
-        assert store.get_contact(fp)[1] == "Old Contact"    # original data, not the empty/new DB
+        assert (
+            store.get_contact(fp)[1] == "Old Contact"
+        )  # original data, not the empty/new DB
     finally:
         store.close()
     assert migration.migrate_if_needed(passphrase) == (False, master)
 
 
-def test_crash_after_db_migration_only_migrating_exists_is_finalized(tmp_path, monkeypatch, fast_kdf):
+def test_crash_after_db_migration_only_migrating_exists_is_finalized(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "rename-window-migrating"
-    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, salt, master, fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
     migration._migrate_identity_file(passphrase, salt)
     db_file.unlink()
     migrating = db_file.parent / (db_file.name + ".migrating")
@@ -1292,7 +1689,9 @@ def test_crash_with_only_invalid_migrating_artifact_raises_instead_of_creating_e
     tmp_path, monkeypatch, fast_kdf
 ):
     passphrase = "rename-window-invalid"
-    identity_file, db_file, salt, _master, _fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, salt, _master, _fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
     migration._migrate_identity_file(passphrase, salt)
     db_file.unlink()
     (db_file.parent / (db_file.name + ".migrating")).write_bytes(b"not a database")
@@ -1302,9 +1701,13 @@ def test_crash_with_only_invalid_migrating_artifact_raises_instead_of_creating_e
     assert not db_file.exists()
 
 
-def test_create_storage_with_migration_recovers_missing_db_from_backup(tmp_path, monkeypatch, fast_kdf):
+def test_create_storage_with_migration_recovers_missing_db_from_backup(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "create-storage-recover"
-    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, salt, master, fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
     migration._migrate_identity_file(passphrase, salt)
     backup = db_file.parent / (db_file.name + ".pre-migration-backup")
     os.rename(db_file, backup)
@@ -1318,6 +1721,7 @@ def test_create_storage_with_migration_recovers_missing_db_from_backup(tmp_path,
 
 
 ## ---------------------------------------------------------------- connection cleanup on failure (FIX 3)
+
 
 class _CountingConn:
     def __init__(self, conn):
@@ -1335,9 +1739,13 @@ class _CountingConn:
             self.closed = True
 
 
-def test_migrate_if_needed_closes_db_connection_on_failure_and_retry_succeeds(tmp_path, monkeypatch, fast_kdf):
+def test_migrate_if_needed_closes_db_connection_on_failure_and_retry_succeeds(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "close-leak-pass"
-    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, _salt, master, fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
     real_open = migration._try_open_db_old_format
     opened = []
 
@@ -1352,7 +1760,8 @@ def test_migrate_if_needed_closes_db_connection_on_failure_and_retry_succeeds(tm
     monkeypatch.setattr(migration, "_try_open_db_old_format", spy_open)
     real_migrate = migration._migrate_database
     monkeypatch.setattr(
-        migration, "_migrate_database",
+        migration,
+        "_migrate_database",
         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("mid migration boom")),
     )
     with pytest.raises(RuntimeError, match="mid migration boom"):
@@ -1363,10 +1772,14 @@ def test_migrate_if_needed_closes_db_connection_on_failure_and_retry_succeeds(tm
     migrated, key = migration.migrate_if_needed(passphrase)
     assert migrated is True and key == master
     assert all(w.closed for w in opened)
-    assert _db_has_contact(db_file, crypto.derive_subkey(key, crypto.VAULT_KEY_DATABASE_LABEL), fp)
+    assert _db_has_contact(
+        db_file, crypto.derive_subkey(key, crypto.VAULT_KEY_DATABASE_LABEL), fp
+    )
 
 
-def test_migrate_database_closes_both_connections_on_mid_migration_failure(tmp_path, monkeypatch, fast_kdf):
+def test_migrate_database_closes_both_connections_on_mid_migration_failure(
+    tmp_path, monkeypatch, fast_kdf
+):
     db_file = tmp_path / "redoubt.db"
     old_key, master = os.urandom(32), os.urandom(32)
     _seed_db_with_contact(db_file, old_key, FP, "Old Contact")
@@ -1388,7 +1801,8 @@ def test_migrate_database_closes_both_connections_on_mid_migration_failure(tmp_p
     monkeypatch.setattr(migration.sqlcipher, "connect", tracked_connect)
     real_encrypt = migration._vault_encrypt
     monkeypatch.setattr(
-        migration, "_vault_encrypt",
+        migration,
+        "_vault_encrypt",
         lambda key, plaintext: (_ for _ in ()).throw(RuntimeError("encrypt boom")),
     )
     with pytest.raises(RuntimeError, match="encrypt boom"):
@@ -1403,10 +1817,13 @@ def test_migrate_database_closes_both_connections_on_mid_migration_failure(tmp_p
     retry_conn.execute(f"PRAGMA key = \"x'{old_key.hex()}'\"")
     skipped = migration._migrate_database(retry_conn, old_key, master, str(db_file))
     assert skipped == {"contacts": 0, "messages": 0, "outbox": 0, "secrets": 0}
-    assert _db_has_contact(db_file, crypto.derive_subkey(master, crypto.VAULT_KEY_DATABASE_LABEL))
+    assert _db_has_contact(
+        db_file, crypto.derive_subkey(master, crypto.VAULT_KEY_DATABASE_LABEL)
+    )
 
 
 ## ---------------------------------------------------------------- persistent journal and crash-atomicity
+
 
 def _journal_file(db_file):
     return db_file.parent / (db_file.name + ".migration-journal")
@@ -1433,16 +1850,23 @@ def test_journal_write_mode_content_and_delete(tmp_path, monkeypatch, fast_kdf):
     assert not journal_path.exists()
 
 
-@pytest.mark.parametrize("payload", [
-    b"{not json",
-    b'{"version": 1, "phase":',
-    json.dumps({"version": 999, "phase": "started"}).encode(),
-    json.dumps({"version": 1, "phase": "not-a-phase"}).encode(),
-    json.dumps(["not", "a", "dict"]).encode(),
-])
-def test_corrupt_or_unknown_journal_falls_back_without_lockout(tmp_path, monkeypatch, fast_kdf, payload):
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"{not json",
+        b'{"version": 1, "phase":',
+        json.dumps({"version": 999, "phase": "started"}).encode(),
+        json.dumps({"version": 1, "phase": "not-a-phase"}).encode(),
+        json.dumps(["not", "a", "dict"]).encode(),
+    ],
+)
+def test_corrupt_or_unknown_journal_falls_back_without_lockout(
+    tmp_path, monkeypatch, fast_kdf, payload
+):
     passphrase = "corrupt-journal-pass"
-    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, _salt, master, fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
     journal = _journal_file(db_file)
     journal.write_bytes(payload)
     assert migration._journal_read(str(db_file)) is None
@@ -1459,9 +1883,13 @@ def test_corrupt_or_unknown_journal_falls_back_without_lockout(tmp_path, monkeyp
         store.close()
 
 
-def test_misleading_journal_phase_never_deletes_valid_db_or_backup(tmp_path, monkeypatch, fast_kdf):
+def test_misleading_journal_phase_never_deletes_valid_db_or_backup(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "misleading-journal-pass"
-    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, _salt, master, fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
     backup = db_file.parent / (db_file.name + ".pre-migration-backup")
     shutil.copy2(db_file, backup)
     before_db = db_file.read_bytes()
@@ -1475,15 +1903,23 @@ def test_misleading_journal_phase_never_deletes_valid_db_or_backup(tmp_path, mon
     assert not _journal_file(db_file).exists()
 
 
-def test_recovery_pre_swap_phase_cleans_stale_migrating_artifacts(tmp_path, monkeypatch, fast_kdf):
+def test_recovery_pre_swap_phase_cleans_stale_migrating_artifacts(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "pre-swap-cleanup-pass"
-    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, salt, master, fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
     migrating = db_file.parent / (db_file.name + ".migrating")
     migrating.write_bytes(b"partial")
     (db_file.parent / (db_file.name + ".migrating-wal")).write_bytes(b"stale-wal")
     (db_file.parent / (db_file.name + ".migrating-shm")).write_bytes(b"stale-shm")
-    migration._journal_write(str(db_file), "identity_migrated", identity_migrated=True, legacy_time_cost=None)
-    migration._recover_with_journal(str(db_file), master, passphrase=passphrase, salt=salt)
+    migration._journal_write(
+        str(db_file), "identity_migrated", identity_migrated=True, legacy_time_cost=None
+    )
+    migration._recover_with_journal(
+        str(db_file), master, passphrase=passphrase, salt=salt
+    )
     assert _db_has_contact(db_file, master, fp)
     assert not migrating.exists()
     assert not (db_file.parent / (db_file.name + ".migrating-wal")).exists()
@@ -1491,7 +1927,9 @@ def test_recovery_pre_swap_phase_cleans_stale_migrating_artifacts(tmp_path, monk
     assert not _journal_file(db_file).exists()
 
 
-def test_migrate_database_swap_drops_old_sidecars_and_backs_up_wal_data(tmp_path, monkeypatch, fast_kdf):
+def test_migrate_database_swap_drops_old_sidecars_and_backs_up_wal_data(
+    tmp_path, monkeypatch, fast_kdf
+):
     db_file = tmp_path / "redoubt.db"
     old_key, master = os.urandom(32), os.urandom(32)
     _seed_db_with_contact(db_file, old_key)
@@ -1502,9 +1940,12 @@ def test_migrate_database_swap_drops_old_sidecars_and_backs_up_wal_data(tmp_path
     old_conn.execute("PRAGMA journal_mode=WAL")
     old_conn.execute("PRAGMA wal_autocheckpoint=0")
     second_fp = "b" * 64
-    wal_blob = crypto.vault_encrypt(old_key, json.dumps(
-        {"name": "Wal Contact", "ip": "10.0.0.3", "port": 1, "public_key_b64": "k"}
-    ).encode())
+    wal_blob = crypto.vault_encrypt(
+        old_key,
+        json.dumps(
+            {"name": "Wal Contact", "ip": "10.0.0.3", "port": 1, "public_key_b64": "k"}
+        ).encode(),
+    )
     old_conn.execute(
         "INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)",
         (second_fp, "10.0.0.3", wal_blob),
@@ -1534,7 +1975,9 @@ def test_migrate_database_swap_drops_old_sidecars_and_backs_up_wal_data(tmp_path
     assert _db_has_contact(backup, old_key, second_fp)
 
 
-def test_restore_legacy_backups_restores_and_consumes_sidecars(tmp_path, monkeypatch, fast_kdf):
+def test_restore_legacy_backups_restores_and_consumes_sidecars(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file = tmp_path / "identity.enc"
     identity_backup = tmp_path / "identity.bak"
     db_file = tmp_path / "redoubt.db"
@@ -1548,9 +1991,12 @@ def test_restore_legacy_backups_restores_and_consumes_sidecars(tmp_path, monkeyp
     (tmp_path / "redoubt.db.migrating-wal").write_text("partial-wal")
     (tmp_path / "redoubt.db.migrating-shm").write_text("partial-shm")
 
-    assert migration._restore_legacy_backups(
-        str(identity_file), str(identity_backup), str(db_file), str(db_backup)
-    ) is True
+    assert (
+        migration._restore_legacy_backups(
+            str(identity_file), str(identity_backup), str(db_file), str(db_backup)
+        )
+        is True
+    )
     assert identity_file.read_text() == "old"
     assert db_file.read_text() == "old-db"
     assert (tmp_path / "redoubt.db-wal").read_text() == "old-wal"
@@ -1562,7 +2008,9 @@ def test_restore_legacy_backups_restores_and_consumes_sidecars(tmp_path, monkeyp
     assert not (tmp_path / "redoubt.db.migrating-shm").exists()
 
 
-def test_create_legacy_backups_never_overwrites_previous_backup(tmp_path, monkeypatch, fast_kdf):
+def test_create_legacy_backups_never_overwrites_previous_backup(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
     identity_file.write_bytes(b"identity-bytes")
     db_file.write_bytes(b"db-bytes")
@@ -1575,22 +2023,28 @@ def test_create_legacy_backups_never_overwrites_previous_backup(tmp_path, monkey
             return fixed
 
     monkeypatch.setattr(migration, "datetime", _FixedDatetime)
-    first_id, first_db = migration._create_legacy_backups(str(identity_file), str(db_file))
+    first_id, first_db = migration._create_legacy_backups(
+        str(identity_file), str(db_file)
+    )
     backup_dir = db_file.parent / "backups"
     assert stat.S_IMODE(os.stat(backup_dir).st_mode) == 0o700
 
     identity_file.write_bytes(b"identity-bytes-2")
     db_file.write_bytes(b"db-bytes-2")
-    second_id, second_db = migration._create_legacy_backups(str(identity_file), str(db_file))
+    second_id, second_db = migration._create_legacy_backups(
+        str(identity_file), str(db_file)
+    )
 
     assert first_id != second_id and first_db != second_db
-    assert open(first_id, "rb").read() == b"identity-bytes"
-    assert open(first_db, "rb").read() == b"db-bytes"
-    assert open(second_id, "rb").read() == b"identity-bytes-2"
-    assert open(second_db, "rb").read() == b"db-bytes-2"
+    assert Path(first_id).read_bytes() == b"identity-bytes"
+    assert Path(first_db).read_bytes() == b"db-bytes"
+    assert Path(second_id).read_bytes() == b"identity-bytes-2"
+    assert Path(second_db).read_bytes() == b"db-bytes-2"
 
 
-def test_migrate_identity_file_cleans_temp_file_when_replace_fails(tmp_path, monkeypatch, fast_kdf):
+def test_migrate_identity_file_cleans_temp_file_when_replace_fails(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
     passphrase, salt = "id-tmp-pass", os.urandom(16)
     master = crypto.derive_vault_key(passphrase, salt)
@@ -1611,14 +2065,19 @@ def test_migrate_identity_file_cleans_temp_file_when_replace_fails(tmp_path, mon
     assert migration._try_load_identity_old_format(passphrase) is not None
 
 
-def test_journal_deleted_after_success_and_after_clean_rollback(tmp_path, monkeypatch, fast_kdf):
+def test_journal_deleted_after_success_and_after_clean_rollback(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "journal-lifecycle-pass"
-    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, _salt, master, _fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
     journal = _journal_file(db_file)
 
     real_migrate_db = migration._migrate_database
     monkeypatch.setattr(
-        migration, "_migrate_database",
+        migration,
+        "_migrate_database",
         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db boom")),
     )
     with pytest.raises(RuntimeError, match="db boom"):
@@ -1633,19 +2092,28 @@ def test_journal_deleted_after_success_and_after_clean_rollback(tmp_path, monkey
     assert not (db_file.parent / (db_file.name + ".migrating")).exists()
 
 
-def test_journal_kept_when_rollback_cannot_restore_identity(tmp_path, monkeypatch, fast_kdf):
+def test_journal_kept_when_rollback_cannot_restore_identity(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "keep-journal-pass"
-    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
-    journal = _journal_file(db_file)
+    identity_file, db_file, _salt, master, fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
+    _journal_file(db_file)
     monkeypatch.setattr(
-        migration, "_migrate_database",
+        migration,
+        "_migrate_database",
         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db boom")),
     )
     real_replace = os.replace
 
     def fail_identity_restore(src, dst):
         s = os.fspath(src)
-        if "backups" in s and "identity.enc" in s and os.fspath(dst) == str(identity_file):
+        if (
+            "backups" in s
+            and "identity.enc" in s
+            and os.fspath(dst) == str(identity_file)
+        ):
             raise OSError("restore failed")
         return real_replace(src, dst)
 
@@ -1666,17 +2134,25 @@ def _install_kdf_spies(monkeypatch):
     real_legacy = migration._derive_vault_key_with_time_cost
 
     def spy_crypto(passphrase, salt):
-        calls["crypto"].append((
-            bytes(salt), crypto.ARGON2ID_TIME_COST,
-            crypto.ARGON2ID_MEMORY_COST_KIB, crypto.ARGON2ID_PARALLELISM,
-        ))
+        calls["crypto"].append(
+            (
+                bytes(salt),
+                crypto.ARGON2ID_TIME_COST,
+                crypto.ARGON2ID_MEMORY_COST_KIB,
+                crypto.ARGON2ID_PARALLELISM,
+            )
+        )
         return real_crypto(passphrase, salt)
 
     def spy_legacy(passphrase, salt, time_cost):
-        calls["legacy"].append((
-            bytes(salt), time_cost,
-            migration.ARGON2ID_MEMORY_COST_KIB, migration.ARGON2ID_PARALLELISM,
-        ))
+        calls["legacy"].append(
+            (
+                bytes(salt),
+                time_cost,
+                migration.ARGON2ID_MEMORY_COST_KIB,
+                migration.ARGON2ID_PARALLELISM,
+            )
+        )
         return real_legacy(passphrase, salt, time_cost)
 
     monkeypatch.setattr(crypto, "derive_vault_key", spy_crypto)
@@ -1684,7 +2160,9 @@ def _install_kdf_spies(monkeypatch):
     return calls
 
 
-def test_kdf_cache_wrong_passphrase_does_exactly_two_derivations(tmp_path, monkeypatch, fast_kdf):
+def test_kdf_cache_wrong_passphrase_does_exactly_two_derivations(
+    tmp_path, monkeypatch, fast_kdf
+):
     _seed_legacy_vault(tmp_path, monkeypatch, "right-pass")
     calls = _install_kdf_spies(monkeypatch)
     with pytest.raises(migration.WrongPassphraseError):
@@ -1694,10 +2172,14 @@ def test_kdf_cache_wrong_passphrase_does_exactly_two_derivations(tmp_path, monke
     assert len(calls["crypto"]) + len(calls["legacy"]) == 2
 
 
-def test_kdf_cache_worst_correct_branch_uses_at_most_two_unique_derivations(tmp_path, monkeypatch, fast_kdf):
+def test_kdf_cache_worst_correct_branch_uses_at_most_two_unique_derivations(
+    tmp_path, monkeypatch, fast_kdf
+):
     passphrase = "legacy-both-kdf-pass"
-    identity_file, db_file, salt, master_legacy, fp = _seed_old_format_legacy_tc_identity(
-        tmp_path, monkeypatch, passphrase, with_db=True
+    _identity_file, _db_file, salt, _master_legacy, _fp = (
+        _seed_old_format_legacy_tc_identity(
+            tmp_path, monkeypatch, passphrase, with_db=True
+        )
     )
     expected = crypto.derive_vault_key(passphrase, salt)
     calls = _install_kdf_spies(monkeypatch)
@@ -1728,9 +2210,9 @@ def test_migrate_database_streams_more_than_one_batch(tmp_path, monkeypatch, fas
         if i == 700:
             blob = b"corrupt-message-blob"
         else:
-            blob = crypto.vault_encrypt(old_key, json.dumps(
-                {"text": f"m{i}", "peer_ip": "10.0.0.1"}
-            ).encode())
+            blob = crypto.vault_encrypt(
+                old_key, json.dumps({"text": f"m{i}", "peer_ip": "10.0.0.1"}).encode()
+            )
         rows.append((f"m{i}", FP, "in", i, blob, 0))
     _seed_raw_db(db_file, old_key, messages=rows)
 
@@ -1744,13 +2226,22 @@ def test_migrate_database_streams_more_than_one_batch(tmp_path, monkeypatch, fas
     check.execute(f"PRAGMA key = \"x'{new_key.hex()}'\"")
     try:
         assert check.execute("SELECT count(*) FROM messages").fetchone()[0] == total - 1
-        assert check.execute("SELECT 1 FROM messages WHERE id = 'm700'").fetchone() is None
-        for idx in (0, migration.STREAM_BATCH_SIZE - 1, migration.STREAM_BATCH_SIZE, total - 1):
+        assert (
+            check.execute("SELECT 1 FROM messages WHERE id = 'm700'").fetchone() is None
+        )
+        for idx in (
+            0,
+            migration.STREAM_BATCH_SIZE - 1,
+            migration.STREAM_BATCH_SIZE,
+            total - 1,
+        ):
             row = check.execute(
                 "SELECT encrypted_blob FROM messages WHERE id = ?", (f"m{idx}",)
             ).fetchone()
             assert row is not None
-            assert json.loads(crypto.vault_decrypt(new_key, row[0]))["text"] == f"m{idx}"
+            assert (
+                json.loads(crypto.vault_decrypt(new_key, row[0]))["text"] == f"m{idx}"
+            )
     finally:
         check.close()
 
@@ -1833,21 +2324,36 @@ def _seed_crash_vault(home, passphrase, kind):
     conn = sqlcipher.connect(str(db_file), check_same_thread=False)
     conn.execute(f"PRAGMA key = \"x'{db_key.hex()}'\"")
     conn.executescript(storage.SCHEMA)
-    contact_blob = crypto.vault_encrypt(db_key, json.dumps(
-        {"name": "Old Contact", "ip": "10.0.0.1", "port": 60717, "public_key_b64": "cHVi"}
-    ).encode())
-    message_blob = crypto.vault_encrypt(db_key, json.dumps(
-        {"text": "Kept message", "peer_ip": "10.0.0.1"}
-    ).encode())
-    secret_blob = crypto.vault_encrypt(db_key, SECRET_NAME.encode("utf-8") + b"\x00" + secret_value)
-    conn.execute("INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)",
-                 (fp, "10.0.0.1", contact_blob))
+    contact_blob = crypto.vault_encrypt(
+        db_key,
+        json.dumps(
+            {
+                "name": "Old Contact",
+                "ip": "10.0.0.1",
+                "port": 60717,
+                "public_key_b64": "cHVi",
+            }
+        ).encode(),
+    )
+    message_blob = crypto.vault_encrypt(
+        db_key, json.dumps({"text": "Kept message", "peer_ip": "10.0.0.1"}).encode()
+    )
+    secret_blob = crypto.vault_encrypt(
+        db_key, SECRET_NAME.encode("utf-8") + b"\x00" + secret_value
+    )
+    conn.execute(
+        "INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)",
+        (fp, "10.0.0.1", contact_blob),
+    )
     conn.execute(
         "INSERT INTO messages (id, contact_fingerprint, direction, timestamp, encrypted_blob, unreceived) "
         "VALUES (?, ?, ?, ?, ?, ?)",
         ("m1", fp, "in", 1000, message_blob, 0),
     )
-    conn.execute("INSERT INTO secrets (name, encrypted_blob) VALUES (?, ?)", (SECRET_NAME, secret_blob))
+    conn.execute(
+        "INSERT INTO secrets (name, encrypted_blob) VALUES (?, ?)",
+        (SECRET_NAME, secret_blob),
+    )
     conn.commit()
     conn.close()
     return {"salt": salt, "fp": fp, "secret_value": secret_value}
@@ -1859,7 +2365,11 @@ def _run_crashing_migration_child(home, passphrase, crash_hook):
         root=root, home=str(home), passphrase=passphrase, crash_hook=crash_hook
     )
     result = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, timeout=60
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
     )
     assert result.returncode == 99, (
         f"child did not crash at checkpoint rc={result.returncode}\n"
@@ -1867,7 +2377,9 @@ def _run_crashing_migration_child(home, passphrase, crash_hook):
     )
 
 
-def _assert_recovered_vault(home, passphrase, salt, fp, secret_value, expected_migrated):
+def _assert_recovered_vault(
+    home, passphrase, salt, fp, secret_value, expected_migrated
+):
     vault = home / ".redoubt"
     db_file = vault / "redoubt.db"
     journal = _journal_file(db_file)
@@ -1893,12 +2405,15 @@ def _assert_recovered_vault(home, passphrase, salt, fp, secret_value, expected_m
     assert migration.migrate_if_needed(passphrase) == (False, key)
 
 
-@pytest.mark.parametrize("phase,kind,expected_migrated", [
-    ("backups_created", "legacy-single", True),
-    ("identity_migrated", "new-legacy-time-cost", True),
-    ("migrating_built", "legacy-single", True),
-    ("db_swapped", "legacy-single", False),
-])
+@pytest.mark.parametrize(
+    "phase,kind,expected_migrated",
+    [
+        ("backups_created", "legacy-single", True),
+        ("identity_migrated", "new-legacy-time-cost", True),
+        ("migrating_built", "legacy-single", True),
+        ("db_swapped", "legacy-single", False),
+    ],
+)
 def test_forced_crash_at_journal_phase_recovers_cleanly(
     tmp_path, monkeypatch, fast_kdf, phase, kind, expected_migrated
 ):
@@ -1909,11 +2424,18 @@ def test_forced_crash_at_journal_phase_recovers_cleanly(
     hook = _PHASE_CRASH_HOOK.format(target=phase)
     _run_crashing_migration_child(home, passphrase, hook)
     _assert_recovered_vault(
-        home, passphrase, seeded["salt"], seeded["fp"], seeded["secret_value"], expected_migrated
+        home,
+        passphrase,
+        seeded["salt"],
+        seeded["fp"],
+        seeded["secret_value"],
+        expected_migrated,
     )
 
 
-def test_forced_crash_during_database_copy_discards_partial_migrating(tmp_path, monkeypatch, fast_kdf):
+def test_forced_crash_during_database_copy_discards_partial_migrating(
+    tmp_path, monkeypatch, fast_kdf
+):
     home = tmp_path / "home"
     _point_modules_at_vault(monkeypatch, home)
     passphrase = "crash-mid-copy-pass"
@@ -1928,14 +2450,18 @@ def test_forced_crash_during_database_copy_discards_partial_migrating(tmp_path, 
     )
 
 
-def test_journal_db_swapped_missing_db_finalizes_migrating_and_moves_sidecars(tmp_path, monkeypatch, fast_kdf):
+def test_journal_db_swapped_missing_db_finalizes_migrating_and_moves_sidecars(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
     passphrase = "journal-finalize-pass"
     salt = os.urandom(16)
     master = crypto.derive_vault_key(passphrase, salt)
     priv = crypto.generate_x25519_keypair()
     identity_key = crypto.derive_subkey(master, crypto.VAULT_KEY_IDENTITY_LABEL)
-    _write_raw_identity(identity_file, salt, identity_key, crypto.private_key_to_raw(priv))
+    _write_raw_identity(
+        identity_file, salt, identity_key, crypto.private_key_to_raw(priv)
+    )
     # Journal says the swap completed, DB is missing, and .migrating is the completed new-format DB.
     migrating = db_file.parent / (db_file.name + ".migrating")
     new_db_key = migration._derive_subkey(master, crypto.VAULT_KEY_DATABASE_LABEL)
@@ -1946,7 +2472,7 @@ def test_journal_db_swapped_missing_db_finalizes_migrating_and_moves_sidecars(tm
     backup.write_bytes(b"stale old backup")
     migration._journal_write(str(db_file), "db_swapped")
 
-    migrated, key = migration.migrate_if_needed(passphrase)
+    _migrated, key = migration.migrate_if_needed(passphrase)
     assert key == master
     assert db_file.exists() and not migrating.exists()
     assert (db_file.parent / (db_file.name + "-wal")).exists()
@@ -1961,6 +2487,7 @@ def test_journal_db_swapped_missing_db_finalizes_migrating_and_moves_sidecars(tm
 
 ## ---------------------------------------------------------------- low-level error-path hardening
 
+
 def test_fsync_dir_windows_skip_and_posix_oserror_are_silent(tmp_path, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(migration.os, "name", "nt")
@@ -1973,7 +2500,9 @@ def test_fsync_dir_windows_skip_and_posix_oserror_are_silent(tmp_path, monkeypat
     migration._fsync_dir(str(tmp_path / "file"))
 
 
-def test_journal_write_failure_never_raises_and_cleans_tmp(tmp_path, monkeypatch, fast_kdf):
+def test_journal_write_failure_never_raises_and_cleans_tmp(
+    tmp_path, monkeypatch, fast_kdf
+):
     _identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
     journal_path = _journal_file(db_file)
     tmp_path_journal = str(journal_path) + ".tmp"
@@ -2022,7 +2551,9 @@ def test_close_connection_none_and_required_tables_exception():
     assert migration._conn_has_required_tables(_BrokenConn()) is False
 
 
-def test_verify_db_file_returns_false_on_unreadable_or_directory_path(tmp_path, fast_kdf):
+def test_verify_db_file_returns_false_on_unreadable_or_directory_path(
+    tmp_path, fast_kdf
+):
     bad_db = tmp_path / "garbage.db"
     bad_db.write_bytes(b"not a sqlcipher database" * 20)
     assert migration._verify_db_file(str(bad_db), os.urandom(32)) is False
@@ -2041,7 +2572,9 @@ def test_best_effort_unlink_logs_oserror_and_leaves_file(tmp_path, monkeypatch):
     assert target.exists()
 
 
-def test_migrate_identity_file_swallows_tmp_cleanup_unlink_failure(tmp_path, monkeypatch, fast_kdf):
+def test_migrate_identity_file_swallows_tmp_cleanup_unlink_failure(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
     passphrase, salt = "cleanup-fail-pass", os.urandom(16)
     master = crypto.derive_vault_key(passphrase, salt)
@@ -2069,7 +2602,9 @@ def test_migrate_identity_file_swallows_tmp_cleanup_unlink_failure(tmp_path, mon
     assert migration._try_load_identity_old_format(passphrase) is not None
 
 
-def test_create_legacy_backups_ignores_backup_dir_chmod_failure(tmp_path, monkeypatch, fast_kdf):
+def test_create_legacy_backups_ignores_backup_dir_chmod_failure(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
     identity_file.write_bytes(b"identity-bytes")
     db_file.write_bytes(b"db-bytes")
@@ -2082,14 +2617,19 @@ def test_create_legacy_backups_ignores_backup_dir_chmod_failure(tmp_path, monkey
         return real_chmod(path, mode, **kwargs)
 
     monkeypatch.setattr(migration.os, "chmod", fail_chmod)
-    identity_backup, db_backup = migration._create_legacy_backups(str(identity_file), str(db_file))
-    assert open(identity_backup, "rb").read() == b"identity-bytes"
-    assert open(db_backup, "rb").read() == b"db-bytes"
+    identity_backup, db_backup = migration._create_legacy_backups(
+        str(identity_file), str(db_file)
+    )
+    assert Path(identity_backup).read_bytes() == b"identity-bytes"
+    assert Path(db_backup).read_bytes() == b"db-bytes"
 
 
 ## ---------------------------------------------------------------- pre-migration backup / build verification failures
 
-def test_migrate_database_backup_verification_failure_keeps_original_and_cleans_tmp(tmp_path, monkeypatch, fast_kdf):
+
+def test_migrate_database_backup_verification_failure_keeps_original_and_cleans_tmp(
+    tmp_path, monkeypatch, fast_kdf
+):
     db_file = tmp_path / "redoubt.db"
     old_key, master = os.urandom(32), os.urandom(32)
     _seed_db_with_contact(db_file, old_key, FP, "Original Contact")
@@ -2105,7 +2645,9 @@ def test_migrate_database_backup_verification_failure_keeps_original_and_cleans_
         return real_copy2(src, dst, *args, **kwargs)
 
     monkeypatch.setattr(migration.shutil, "copy2", corrupt_backup_copy)
-    with pytest.raises(ValueError, match="Pre-migration database backup could not be verified"):
+    with pytest.raises(
+        ValueError, match="Pre-migration database backup could not be verified"
+    ):
         migration._migrate_database(old_conn, old_key, master, str(db_file))
 
     assert _db_has_contact(db_file, old_key, FP)
@@ -2118,7 +2660,9 @@ def test_migrate_database_backup_verification_failure_keeps_original_and_cleans_
     assert journal is not None and journal["phase"] == "started"
 
 
-def test_create_pre_migration_backup_publishes_sidecars(tmp_path, monkeypatch, fast_kdf):
+def test_create_pre_migration_backup_publishes_sidecars(
+    tmp_path, monkeypatch, fast_kdf
+):
     db_file = tmp_path / "redoubt.db"
     old_key = os.urandom(32)
     _seed_db_with_contact(db_file, old_key, FP, "Main Contact")
@@ -2131,12 +2675,14 @@ def test_create_pre_migration_backup_publishes_sidecars(tmp_path, monkeypatch, f
     backup_path = str(db_file) + ".pre-migration-backup"
     migration._create_pre_migration_backup(str(db_file), backup_path, old_key)
     assert os.path.exists(backup_path)
-    assert open(backup_path + "-wal", "rb").read() == b"sidecar-wal"
-    assert open(backup_path + "-shm", "rb").read() == b"sidecar-shm"
+    assert Path(backup_path + "-wal").read_bytes() == b"sidecar-wal"
+    assert Path(backup_path + "-shm").read_bytes() == b"sidecar-shm"
     assert _db_has_contact(backup_path, old_key, FP)
 
 
-def test_migrate_database_verification_failure_cleans_migrating_and_allows_retry(tmp_path, monkeypatch, fast_kdf):
+def test_migrate_database_verification_failure_cleans_migrating_and_allows_retry(
+    tmp_path, monkeypatch, fast_kdf
+):
     db_file = tmp_path / "redoubt.db"
     old_key, master = os.urandom(32), os.urandom(32)
     _seed_db_with_contact(db_file, old_key, FP, "Original Contact")
@@ -2175,7 +2721,9 @@ def test_migrate_database_verification_failure_cleans_migrating_and_allows_retry
     assert not _journal_file(db_file).exists()
 
 
-def test_migrate_database_removes_old_sidecars_before_atomic_swap(tmp_path, monkeypatch, fast_kdf):
+def test_migrate_database_removes_old_sidecars_before_atomic_swap(
+    tmp_path, monkeypatch, fast_kdf
+):
     db_file = tmp_path / "redoubt.db"
     old_key, master = os.urandom(32), os.urandom(32)
     _seed_db_with_contact(db_file, old_key, FP, "Original Contact")
@@ -2199,14 +2747,25 @@ def test_migrate_database_removes_old_sidecars_before_atomic_swap(tmp_path, monk
     assert _db_has_contact(db_file, new_key, FP)
 
 
-def test_migrate_database_skips_corrupt_contact_entry(tmp_path, monkeypatch, fast_kdf, capsys):
+def test_migrate_database_skips_corrupt_contact_entry(
+    tmp_path, monkeypatch, fast_kdf, capsys
+):
     db_file = tmp_path / "redoubt.db"
     old_key, master = os.urandom(32), os.urandom(32)
-    good_contact = crypto.vault_encrypt(old_key, json.dumps(
-        {"name": "Old Contact", "ip": "10.0.0.1", "port": 60717, "public_key_b64": "cHVi"}
-    ).encode())
+    good_contact = crypto.vault_encrypt(
+        old_key,
+        json.dumps(
+            {
+                "name": "Old Contact",
+                "ip": "10.0.0.1",
+                "port": 60717,
+                "public_key_b64": "cHVi",
+            }
+        ).encode(),
+    )
     _seed_raw_db(
-        db_file, old_key,
+        db_file,
+        old_key,
         contacts=[
             (FP, "10.0.0.1", good_contact),
             ("b" * 64, "10.0.0.2", b"corrupt-contact-blob" * 4),
@@ -2229,7 +2788,9 @@ def test_migrate_database_skips_corrupt_contact_entry(tmp_path, monkeypatch, fas
         new_conn.close()
 
 
-def test_restore_legacy_backups_sidecar_replace_failure_returns_false(tmp_path, monkeypatch, fast_kdf):
+def test_restore_legacy_backups_sidecar_replace_failure_returns_false(
+    tmp_path, monkeypatch, fast_kdf
+):
     identity_file = tmp_path / "identity.enc"
     db_file = tmp_path / "redoubt.db"
     db_backup = tmp_path / "redoubt.bak"
@@ -2253,6 +2814,7 @@ def test_restore_legacy_backups_sidecar_replace_failure_returns_false(tmp_path, 
 
 
 ## ---------------------------------------------------------------- missing-DB recovery heuristics
+
 
 def test_recover_missing_db_restores_backup_sidecars_and_raises_on_replace_failure(
     tmp_path, monkeypatch, fast_kdf
@@ -2408,21 +2970,32 @@ def test_db_opens_expected_format_current_missing_tables_and_legacy_keys(
 
     legacy_old_db = tmp_path / "legacy-old.db"
     _seed_db_with_contact(legacy_old_db, legacy_master, FP, "Legacy Old")
-    assert migration._db_opens_expected_format(
-        str(legacy_old_db), master, journal, passphrase=passphrase, salt=salt
-    ) is True
+    assert (
+        migration._db_opens_expected_format(
+            str(legacy_old_db), master, journal, passphrase=passphrase, salt=salt
+        )
+        is True
+    )
 
     legacy_new_db = tmp_path / "legacy-new.db"
-    legacy_new_key = crypto.derive_subkey(legacy_master, crypto.VAULT_KEY_DATABASE_LABEL)
+    legacy_new_key = crypto.derive_subkey(
+        legacy_master, crypto.VAULT_KEY_DATABASE_LABEL
+    )
     _seed_db_with_contact(legacy_new_db, legacy_new_key, FP, "Legacy New")
-    assert migration._db_opens_expected_format(
-        str(legacy_new_db), master, journal, passphrase=passphrase, salt=salt
-    ) is True
+    assert (
+        migration._db_opens_expected_format(
+            str(legacy_new_db), master, journal, passphrase=passphrase, salt=salt
+        )
+        is True
+    )
 
 
 ## ---------------------------------------------------------------- journal recovery phases
 
-def test_recover_with_journal_unreadable_db_leaves_files_untouched(tmp_path, monkeypatch, fast_kdf):
+
+def test_recover_with_journal_unreadable_db_leaves_files_untouched(
+    tmp_path, monkeypatch, fast_kdf
+):
     _identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
     original = b"garbage database bytes" * 10
     db_file.write_bytes(original)
@@ -2449,7 +3022,9 @@ def test_recover_with_journal_migrating_built_restores_backup_with_sidecars(
     migrating = db_file.parent / (db_file.name + ".migrating")
     migrating.write_bytes(b"stale partial")
     (db_file.parent / (db_file.name + ".migrating-wal")).write_bytes(b"stale")
-    (db_file.parent / (db_file.name + ".pre-migration-backup.tmp")).write_bytes(b"stale tmp")
+    (db_file.parent / (db_file.name + ".pre-migration-backup.tmp")).write_bytes(
+        b"stale tmp"
+    )
     migration._journal_write(str(db_file), "migrating_built")
 
     migration._recover_with_journal(str(db_file), os.urandom(32))
@@ -2461,7 +3036,9 @@ def test_recover_with_journal_migrating_built_restores_backup_with_sidecars(
     assert not migrating.exists()
     for suffix in ("-wal", "-shm"):
         assert not (db_file.parent / (db_file.name + ".migrating" + suffix)).exists()
-        assert not (db_file.parent / (db_file.name + ".pre-migration-backup" + suffix)).exists()
+        assert not (
+            db_file.parent / (db_file.name + ".pre-migration-backup" + suffix)
+        ).exists()
     assert not (db_file.parent / (db_file.name + ".pre-migration-backup.tmp")).exists()
     assert not _journal_file(db_file).exists()
 
@@ -2555,12 +3132,15 @@ def test_recover_with_journal_db_swapped_no_artifacts_and_unknown_phase_delete_j
     second.mkdir()
     _id2, db2 = _point_vault_paths(second, monkeypatch)
     migration._journal_write(str(db2), "started")
-    monkeypatch.setattr(migration, "_journal_read", lambda db_path=None: {"phase": "unexpected"})
+    monkeypatch.setattr(
+        migration, "_journal_read", lambda db_path=None: {"phase": "unexpected"}
+    )
     migration._recover_with_journal(str(db2), os.urandom(32))
     assert not _journal_file(db2).exists()
 
 
 ## ---------------------------------------------------------------- backup-failure cleanup and remaining migration branches
+
 
 def test_migrate_identity_with_backups_log_message_and_backup_failure_cleans_journal(
     tmp_path, monkeypatch, fast_kdf
@@ -2583,7 +3163,8 @@ def test_migrate_identity_with_backups_log_message_and_backup_failure_cleans_jou
     master2 = crypto.derive_vault_key(passphrase2, salt2)
     _write_raw_identity(identity2, salt2, master2)
     monkeypatch.setattr(
-        migration, "_create_legacy_backups",
+        migration,
+        "_create_legacy_backups",
         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("backup boom")),
     )
     with pytest.raises(RuntimeError, match="backup boom"):
@@ -2597,10 +3178,13 @@ def test_migrate_database_with_backups_cleans_journal_on_backup_failure(
     tmp_path, monkeypatch, fast_kdf
 ):
     passphrase = "db-backup-failure-pass"
-    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, _salt, master, fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
     journal = _journal_file(db_file)
     monkeypatch.setattr(
-        migration, "_create_legacy_backups",
+        migration,
+        "_create_legacy_backups",
         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("backup boom")),
     )
     with pytest.raises(RuntimeError, match="backup boom"):
@@ -2626,8 +3210,8 @@ def test_new_format_legacy_tc_identity_only_migrates_and_second_launch_noop(
     tmp_path, monkeypatch, fast_kdf
 ):
     passphrase = "legacy-tc-identity-only"
-    identity_file, db_file, salt, master_legacy, fp = _seed_new_format_legacy_tc_identity(
-        tmp_path, monkeypatch, passphrase
+    _identity_file, db_file, salt, _master_legacy, _fp = (
+        _seed_new_format_legacy_tc_identity(tmp_path, monkeypatch, passphrase)
     )
     assert not db_file.exists()
 
@@ -2635,9 +3219,12 @@ def test_new_format_legacy_tc_identity_only_migrates_and_second_launch_noop(
     expected = crypto.derive_vault_key(passphrase, salt)
     assert migrated is True and key == expected
     assert migration._try_load_identity_new_format(passphrase) is not None
-    assert migration._try_load_identity_new_format(
-        passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST
-    ) is None
+    assert (
+        migration._try_load_identity_new_format(
+            passphrase, time_cost=migration.ARGON2ID_LEGACY_TIME_COST
+        )
+        is None
+    )
     assert any(n.startswith("identity.enc.") for n in _backup_names(db_file))
     assert migration.migrate_if_needed(passphrase) == (False, expected)
 
@@ -2646,7 +3233,9 @@ def test_load_identity_with_migration_migrates_legacy_vault_and_returns_identity
     tmp_path, monkeypatch, fast_kdf
 ):
     passphrase = "load-identity-migration-pass"
-    identity_file, db_file, salt, master, fp = _seed_legacy_vault(tmp_path, monkeypatch, passphrase)
+    _identity_file, db_file, _salt, master, fp = _seed_legacy_vault(
+        tmp_path, monkeypatch, passphrase
+    )
 
     loaded = migration.load_identity_with_migration(passphrase)
     try:
@@ -2665,9 +3254,7 @@ def test_recover_with_journal_identity_phase_without_db_or_artifacts_deletes_jou
     tmp_path, monkeypatch, fast_kdf
 ):
     _identity_file, db_file = _point_vault_paths(tmp_path, monkeypatch)
-    migration._journal_write(
-        str(db_file), "identity_migrated", identity_migrated=True
-    )
+    migration._journal_write(str(db_file), "identity_migrated", identity_migrated=True)
     migration._recover_with_journal(str(db_file), os.urandom(32))
     assert not _journal_file(db_file).exists()
     assert not db_file.exists()

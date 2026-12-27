@@ -16,7 +16,9 @@ ROOT = os.path.join(os.path.dirname(__file__), "..")
 INSTALL_SH = os.path.join(ROOT, "packaging", "install.sh")
 DEV_DIR = os.path.join(ROOT, "developers")
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32" or shutil.which("sh") is None, reason="POSIX sh needed")
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("sh") is None, reason="POSIX sh needed"
+)
 
 # Minimal curl: the "server" is a directory tree, MOCK_LATEST_TAG answers /releases/latest, MOCK_SUMS tunes the SHA256SUMS answer
 FAKE_CURL = r"""#!/bin/sh
@@ -76,20 +78,45 @@ def env(tmp_path):
 
     rel = f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}"
     _put(root, f"{rel}/{APP}", BINARY)
-    _put(root, f"{rel}/SHA256SUMS", f"{hashlib.sha256(BINARY).hexdigest()}  {APP}\n".encode())
-    _put(root, f"raw.githubusercontent.com/FreyFlyy/Redoubt/{TAG}/packaging/redoubt.png", b"png")
+    _put(
+        root,
+        f"{rel}/SHA256SUMS",
+        f"{hashlib.sha256(BINARY).hexdigest()}  {APP}\n".encode(),
+    )
+    _put(
+        root,
+        f"raw.githubusercontent.com/FreyFlyy/Redoubt/{TAG}/packaging/redoubt.png",
+        b"png",
+    )
     for font in ("Regular", "Bold", "Italic", "Bold Italic"):
-        _put(root, f"raw.githubusercontent.com/FreyFlyy/Redoubt/{TAG}/packaging/fonts/MesloLGS NF {font}.ttf", b"ttf")
+        _put(
+            root,
+            f"raw.githubusercontent.com/FreyFlyy/Redoubt/{TAG}/packaging/fonts/MesloLGS NF {font}.ttf",
+            b"ttf",
+        )
 
-    e = dict(os.environ, HOME=str(home), PATH=f"{bindir}:{os.environ['PATH']}", MOCK_ROOT=str(root),
-             MOCK_LOG=str(tmp_path / "curl.log"), MOCK_LATEST_TAG=TAG)
+    e = dict(
+        os.environ,
+        HOME=str(home),
+        PATH=f"{bindir}:{os.environ['PATH']}",
+        MOCK_ROOT=str(root),
+        MOCK_LOG=str(tmp_path / "curl.log"),
+        MOCK_LATEST_TAG=TAG,
+    )
     for k in ("REDOUBT_VERSION", "REDOUBT_REQUIRE_CHECKSUM", "MOCK_SUMS"):
         e.pop(k, None)
     return e, root, home, tmp_path / "curl.log"
 
 
 def _run(e):
-    return subprocess.run(["sh", INSTALL_SH], env=e, capture_output=True, text=True, timeout=60)
+    return subprocess.run(
+        ["sh", INSTALL_SH],
+        env=e,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
 
 
 def test_installs_latest_release_and_verifies_checksum(env):
@@ -102,13 +129,17 @@ def test_installs_latest_release_and_verifies_checksum(env):
     assert not (home / ".redoubt" / (APP + ".part")).exists()
     assert APP in (home / ".local/share/applications/Redoubt.desktop").read_text()
     urls = log.read_text().split()
-    assert not any("/main/" in u for u in urls), "auxiliary files must come from the release tag, not from main"
+    assert not any("/main/" in u for u in urls), (
+        "auxiliary files must come from the release tag, not from main"
+    )
     assert any(f"/{TAG}/packaging/redoubt.png" in u for u in urls)
 
 
 def test_checksum_mismatch_aborts_and_leaves_no_binary(env):
     e, root, home, _ = env
-    _put(root, f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}/{APP}", b"tampered")
+    _put(
+        root, f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}/{APP}", b"tampered"
+    )
     r = _run(e)
     assert r.returncode != 0 and "mismatch" in r.stderr
     assert not (home / ".redoubt" / APP).exists()
@@ -120,14 +151,20 @@ def test_failed_install_keeps_the_previous_binary(env):
     old = home / ".redoubt" / APP
     old.parent.mkdir(parents=True)
     old.write_bytes(b"previous working install")
-    _put(root, f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}/{APP}", b"tampered")
+    _put(
+        root, f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}/{APP}", b"tampered"
+    )
     assert _run(e).returncode != 0
     assert old.read_bytes() == b"previous working install"
 
 
 def test_sums_without_entry_for_the_asset_is_refused(env):
     e, root, home, _ = env
-    _put(root, f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}/SHA256SUMS", f"{'0' * 64}  other-file\n".encode())
+    _put(
+        root,
+        f"github.com/FreyFlyy/Redoubt/releases/download/{TAG}/SHA256SUMS",
+        f"{'0' * 64}  other-file\n".encode(),
+    )
     r = _run(e)
     assert r.returncode != 0 and "no entry" in r.stderr
     assert not (home / ".redoubt" / APP).exists()
@@ -151,7 +188,9 @@ def test_missing_sums_is_fatal_when_checksum_is_required(env):
 
 def test_sums_download_error_is_never_treated_as_missing(env):
     e, _root, home, _ = env
-    e["MOCK_SUMS"] = "error"     # e.g. an attacker blocking the checksum file: must NOT downgrade to "unverified"
+    e["MOCK_SUMS"] = (
+        "error"  # e.g. an attacker blocking the checksum file: must NOT downgrade to "unverified"
+    )
     r = _run(e)
     assert r.returncode != 0 and "refusing" in r.stderr
     assert not (home / ".redoubt" / APP).exists()
@@ -170,20 +209,39 @@ def test_hostile_or_malformed_tags_are_rejected(env, bad):
     e["MOCK_LATEST_TAG"] = bad
     r = _run(e)
     assert r.returncode != 0
-    assert not list((home / ".redoubt").glob("*")) if (home / ".redoubt").exists() else True
+    assert (
+        not list((home / ".redoubt").glob("*"))
+        if (home / ".redoubt").exists()
+        else True
+    )
 
 
 ## ---------------------------------------------------------------- developer scripts (DOC-1, VV-1, P6-1, P1-1)
 
+
 def test_verify_versions_accepts_v_prefix_and_validates_usage():
     import re
-    text = open(os.path.join(ROOT, "redoubt", "__init__.py"), encoding="utf-8").read()
+
+    with open(os.path.join(ROOT, "redoubt", "__init__.py"), encoding="utf-8") as f:
+        text = f.read()
     version = re.search(r'__version__\s*=\s*"([^"]+)"', text).group(1)
     script = os.path.join(DEV_DIR, "verify_versions.sh")
     for arg in (version, "v" + version):
-        r = subprocess.run(["bash", script, arg], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(
+            ["bash", script, arg],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
         assert r.returncode == 0, r.stderr
-    r = subprocess.run(["bash", script, version, version], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(
+        ["bash", script, version, version],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
     assert r.returncode == 2 and "Usage" in r.stderr
 
 
@@ -192,10 +250,19 @@ def test_p6_verify_tag_validates_usage_and_git_before_resolving_head(tmp_path):
     if bash is None:
         pytest.skip("bash needed")
     script = os.path.join(DEV_DIR, "p6_verify_tag.sh")
-    r = subprocess.run([bash, script], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(
+        [bash, script], capture_output=True, text=True, timeout=30, check=False
+    )
     assert r.returncode == 2 and "Usage" in r.stderr
-    env = dict(os.environ, PATH=str(tmp_path))      # no git on PATH
-    r = subprocess.run([bash, script, "v1.2.3"], env=env, capture_output=True, text=True, timeout=30)
+    env = dict(os.environ, PATH=str(tmp_path))  # no git on PATH
+    r = subprocess.run(
+        [bash, script, "v1.2.3"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
     assert r.returncode == 2 and "git not found" in r.stderr
 
 
@@ -208,10 +275,26 @@ def test_p1_checksums_self_entry_is_exact_not_substring(tmp_path):
     asset.write_bytes(b"asset data\n")
     digest = hashlib.sha256(asset.read_bytes()).hexdigest()
     manifest = tmp_path / "SHA256SUMS"
-    manifest.write_text(f"{digest}  SHA256SUMS.bak\n")     # contains SUMS basename but is NOT the manifest itself
-    r = subprocess.run([sh, script, "SHA256SUMS"], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    manifest.write_text(
+        f"{digest}  SHA256SUMS.bak\n"
+    )  # contains SUMS basename but is NOT the manifest itself
+    r = subprocess.run(
+        [sh, script, "SHA256SUMS"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
     assert r.returncode == 0, r.stderr
 
-    manifest.write_text(f"{digest}  SHA256SUMS\n")         # exact self entry
-    r = subprocess.run([sh, script, "SHA256SUMS"], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    manifest.write_text(f"{digest}  SHA256SUMS\n")  # exact self entry
+    r = subprocess.run(
+        [sh, script, "SHA256SUMS"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
     assert r.returncode == 1 and "lists itself" in r.stderr

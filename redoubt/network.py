@@ -4,61 +4,72 @@
 Network module for Redoubt
 """
 
-import os
-import sys
-import time
 import json
-import struct
+import os
 import socket
+import struct
+import sys
 import threading
+import time
 from dataclasses import dataclass
+
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 from . import contact_validation as cv
-from . import crypto
+from . import crypto, ratelimit
+from . import logger as logger_mod
 from . import onion as onion_mod
 from . import protocol as proto
 from . import ratchet as ratchet_mod
-from . import ratelimit
-from . import secure_memory
-from . import logger as logger_mod
+
 logger = logger_mod.get_logger(__name__)
 
 
 ## Variables
 
-DEFAULT_PORT = 60717    # generally considered ephemeral (to blend in), also leet speak for "GOT IT"
+DEFAULT_PORT = (
+    60717  # generally considered ephemeral (to blend in), also leet speak for "GOT IT"
+)
 
 # Timeouts
-CONNECT_TIMEOUT = 10     # socket timeout for TCP connection
-WIRE_KEY_EXCHANGE_TIMEOUT = 10   # socket timeout for key exchange
+CONNECT_TIMEOUT = 10  # socket timeout for TCP connection
+WIRE_KEY_EXCHANGE_TIMEOUT = 10  # socket timeout for key exchange
 HANDSHAKE_TIMEOUT = 10  # socket timeout for handshake completion
 
 # Onion (Tor) timeouts: building a circuit to an onion service and every round trip through 6 relays are much slower than a LAN/clearnet TCP
-ONION_CONNECT_TIMEOUT = 60      # CONNECT through the SOCKS proxy (circuit + introduction + rendezvous)
-ONION_HANDSHAKE_TIMEOUT = 30    # wire key exchange and HELLO/HELLO_ACK over an onion connection
-ONION_RETRY_INTERVAL = 15       # seconds between presence attempts to an onion contact with no live session (same cadence as PRESENCE_INTERVAL)
+ONION_CONNECT_TIMEOUT = (
+    60  # CONNECT through the SOCKS proxy (circuit + introduction + rendezvous)
+)
+ONION_HANDSHAKE_TIMEOUT = (
+    30  # wire key exchange and HELLO/HELLO_ACK over an onion connection
+)
+ONION_RETRY_INTERVAL = 15  # seconds between presence attempts to an onion contact with no live session (same cadence as PRESENCE_INTERVAL)
 ONION_CONN_MAX_PER_WINDOW = 20  # every inbound onion connection comes from Tor on 127.0.0.1: ONE shared bucket, so a higher cap than a single IP
 
 # Connection limiting
-CONN_MAX_PER_IP = 5     # max number of connections an IP can have on a sliding window
-CONN_WINDOW_SECONDS = 10    # sliding time window to calculate max IP connections
-MAX_GLOBAL_SESSIONS = 200   # max global sessions (aggregate, for all contacts)
+CONN_MAX_PER_IP = 5  # max number of connections an IP can have on a sliding window
+CONN_WINDOW_SECONDS = 10  # sliding time window to calculate max IP connections
+MAX_GLOBAL_SESSIONS = 200  # max global sessions (aggregate, for all contacts)
 
 # Traffic size limiting
-SESSION_MAX_BYTES_PER_WINDOW = 1_000_000    # max bytes received from an IP on a sliding window (1MB)
-SESSION_WINDOW_SECONDS = 10     # sliding time window to calculate max bytes received (10s)
+SESSION_MAX_BYTES_PER_WINDOW = (
+    1_000_000  # max bytes received from an IP on a sliding window (1MB)
+)
+SESSION_WINDOW_SECONDS = 10  # sliding time window to calculate max bytes received (10s)
 # = average of 100KB/s, plenty for 10+ msg/s and prevents DoS
 
 # Intervals
-PRESENCE_INTERVAL = 15      # seconds between PRESENCE packets to all peers
-ACK_WATCHDOG_INTERVAL = 1   # seconds between scans for new online peers to send "pending" messages (i.e. sent but not received)
+PRESENCE_INTERVAL = 15  # seconds between PRESENCE packets to all peers
+ACK_WATCHDOG_INTERVAL = 1  # seconds between scans for new online peers to send "pending" messages (i.e. sent but not received)
 OUTBOX_RETRY_INTERVAL = 30  # seconds between outbox re-flushes for contacts with a live session (safety net: a flush can be skipped, see _flush_outbox_for)
 
 # Adaptive RTO - keeps both ultrafast LAN environments and cross-ocean correctly tuned
-RTO_MIN = 1.0       # floor: avoids pointless retries even on sub-ms LAN RTT
-RTO_MAX = 60.0      # ceiling: avoids indefinite stalls on extreme links
-INITIAL_RTO = 5.0   # fallback used until the first real RTT sample is collected
-RTO_BACKOFF_CAP = 6 # max doubling exponent per pending message (2^6 = 64x RTO ceiling on retries)
+RTO_MIN = 1.0  # floor: avoids pointless retries even on sub-ms LAN RTT
+RTO_MAX = 60.0  # ceiling: avoids indefinite stalls on extreme links
+INITIAL_RTO = 5.0  # fallback used until the first real RTT sample is collected
+RTO_BACKOFF_CAP = (
+    6  # max doubling exponent per pending message (2^6 = 64x RTO ceiling on retries)
+)
 
 # Lock wait budgets are derived from the worst-case outbound dial + handshake duration
 LOCK_WAIT_MARGIN = 10
@@ -69,13 +80,14 @@ def _connect_budget(onion: bool) -> float:
     Does not change the actual socket timeouts themselves."""
     connect, wire, handshake = (
         (ONION_CONNECT_TIMEOUT, ONION_HANDSHAKE_TIMEOUT, ONION_HANDSHAKE_TIMEOUT)
-        if onion else
-        (CONNECT_TIMEOUT, WIRE_KEY_EXCHANGE_TIMEOUT, HANDSHAKE_TIMEOUT)
+        if onion
+        else (CONNECT_TIMEOUT, WIRE_KEY_EXCHANGE_TIMEOUT, HANDSHAKE_TIMEOUT)
     )
     return connect + wire + 2 * handshake + LOCK_WAIT_MARGIN
 
 
 ## Exceptions
+
 
 class PeerMismatch(Exception):
     """Recieved fingerprint does not match expected one"""
@@ -87,26 +99,35 @@ class OnionUnavailable(ConnectionError):
 
 ## Key exchange result
 
+
 @dataclass
 class KeyExchange:
     """Secrets of one wire-key establishment, reused to seed the Double Ratchet"""
+
     wire_key: bytes
-    eph_priv: object        # my ephemeral X25519 private key (becomes the initial ratchet key)
-    their_eph_raw: bytes    # peer ephemeral public key (raw)
-    ikm: bytes              # dh_ee || term1 || term2: depends on ephemeral secrets, NOT derivable from static keys alone
+    eph_priv: (
+        object  # my ephemeral X25519 private key (becomes the initial ratchet key)
+    )
+    their_eph_raw: bytes  # peer ephemeral public key (raw)
+    ikm: bytes  # dh_ee || term1 || term2: depends on ephemeral secrets, NOT derivable from static keys alone
 
 
 ## Session class
 
+
 class Session:
     def __init__(self, sock, peer_fingerprint, ratchet, wire_key, contact_id=None):
         self.sock = sock
-        self.peer_fingerprint = peer_fingerprint    # the REAL fingerprint of the peer (what its packets claim and its key proves)
-        self.contact_id = contact_id or peer_fingerprint    # the contact this session belongs to (differs from the fingerprint for onion contacts)
-        self.ratchet = ratchet    # Double Ratchet state (ALWAYS access it while holding self.lock)
-        self.wire_key = wire_key    # ciphers entre binary frame
-        self.seen_msg_ids = set()   # set of seen message ids, to avoid double ratchet when clearing the chat with an already seen message without the other peer getting ACK (this makes them re-transmit and waste a second step, misaligning the entire chain)
-        self.sent_msg_ids = set()   # messages already encrypted/sent on this session: a concurrent flush must not waste another ratchet step on them
+        self.peer_fingerprint = peer_fingerprint  # the REAL fingerprint of the peer (what its packets claim and its key proves)
+        self.contact_id = (
+            contact_id or peer_fingerprint
+        )  # the contact this session belongs to (differs from the fingerprint for onion contacts)
+        self.ratchet = (
+            ratchet  # Double Ratchet state (ALWAYS access it while holding self.lock)
+        )
+        self.wire_key = wire_key  # ciphers entre binary frame
+        self.seen_msg_ids = set()  # set of seen message ids, to avoid double ratchet when clearing the chat with an already seen message without the other peer getting ACK (this makes them re-transmit and waste a second step, misaligning the entire chain)
+        self.sent_msg_ids = set()  # messages already encrypted/sent on this session: a concurrent flush must not waste another ratchet step on them
         self.lock = threading.Lock()
         self.send_lock = threading.Lock()  # serializes EVERY write on the socket
         self.alive = True
@@ -118,11 +139,13 @@ class Session:
         self.rto = INITIAL_RTO
 
         # Size limiter
-        self.rate_limiter = ratelimit.ByteRateLimiter(SESSION_MAX_BYTES_PER_WINDOW, SESSION_WINDOW_SECONDS)
+        self.rate_limiter = ratelimit.ByteRateLimiter(
+            SESSION_MAX_BYTES_PER_WINDOW, SESSION_WINDOW_SECONDS
+        )
 
     def destroy(self):
         """To call every time a session is discarded / not used"""
-        with self.lock:     # zero every important key in RAM (best-effort)
+        with self.lock:  # zero every important key in RAM (best-effort)
             self.ratchet.destroy()
 
     def next_send_key(self):
@@ -160,8 +183,17 @@ class Session:
 
 ## NetworkManager class
 
+
 class NetworkManager:
-    def __init__(self, identity, storage, on_message=None, on_status=None, on_statusbar_message=None, on_ack=None):
+    def __init__(
+        self,
+        identity,
+        storage,
+        on_message=None,
+        on_status=None,
+        on_statusbar_message=None,
+        on_ack=None,
+    ):
         self.identity = identity
         self.storage = storage
         self.on_message = on_message or (lambda *a, **k: None)
@@ -178,8 +210,8 @@ class NetworkManager:
 
         # Onion (Tor): all None/empty while the "Use Tor/Onion network" setting is off
         self._onion_listener_sock = None
-        self.onion_local_port = None    # loopback port the onion service forwards to (set by start_onion_listener())
-        self._onion_socks = None        # (host, port) of Tor's SocksPort: set <=> onion contacts can be dialed
+        self.onion_local_port = None  # loopback port the onion service forwards to (set by start_onion_listener())
+        self._onion_socks = None  # (host, port) of Tor's SocksPort: set <=> onion contacts can be dialed
         self._onion_last_attempt: dict = {}
 
         self.peer_presence = {}
@@ -192,7 +224,7 @@ class NetworkManager:
         # Outbox flushing
         self._flush_locks: dict = {}
         self._flush_locks_guard = threading.Lock()
-        self._outbox_state_lock = threading.RLock()     # serializes clear_chat() with the check+store+encrypt+register step of a flush (never held during network I/O)
+        self._outbox_state_lock = threading.RLock()  # serializes clear_chat() with the check+store+encrypt+register step of a flush (never held during network I/O)
 
         # Outbound connect serialization per contact (two simultaneous dials could otherwise leave each side keeping a different connection)
         self._connect_locks: dict = {}
@@ -203,11 +235,14 @@ class NetworkManager:
         self.pending_acks_lock = threading.Lock()
 
         # Limiting guards
-        self._conn_flood_guard = ratelimit.ConnectionFloodGuard(CONN_MAX_PER_IP, CONN_WINDOW_SECONDS)
-        self._onion_flood_guard = ratelimit.ConnectionFloodGuard(ONION_CONN_MAX_PER_WINDOW, CONN_WINDOW_SECONDS)
+        self._conn_flood_guard = ratelimit.ConnectionFloodGuard(
+            CONN_MAX_PER_IP, CONN_WINDOW_SECONDS
+        )
+        self._onion_flood_guard = ratelimit.ConnectionFloodGuard(
+            ONION_CONN_MAX_PER_WINDOW, CONN_WINDOW_SECONDS
+        )
         self._session_cap = ratelimit.GlobalSessionCap(MAX_GLOBAL_SESSIONS)
-        self._pending_handshakes = 0    # inbound connections admitted by _listen_loop whose handshake has not finished yet (guarded by sessions_lock)
-
+        self._pending_handshakes = 0  # inbound connections admitted by _listen_loop whose handshake has not finished yet (guarded by sessions_lock)
 
     ## Get & connect
 
@@ -224,7 +259,9 @@ class NetworkManager:
         connect_lock = self._get_connect_lock(fp)
         wait = _connect_budget(onion)
         if not connect_lock.acquire(timeout=wait):
-            raise RuntimeError(f"Timed out connecting to {fp[:16]}...: another connect attempt is still running")
+            raise RuntimeError(
+                f"Timed out connecting to {fp[:16]}...: another connect attempt is still running"
+            )
         try:
             # Get session if already existing (re-checked inside the connect lock)
             with self.sessions_lock:
@@ -236,36 +273,50 @@ class NetworkManager:
             candidate_static_pub_raw = None
             try:
                 candidate_static_pub_raw = proto.unb64(pubkey_b64)
-            except Exception:
+            except (TypeError, ValueError):
                 candidate_static_pub_raw = None
                 logger.warning(f"Contact PubKey not valid base64 ({fp[:16]}...)")
 
             # Try connecting to the contact: straight TCP to its IP, or through Tor's SOCKS proxy to its .onion address
-            sock = self._connect_onion(fp, ip, port) if onion else self._connect_ip(fp, ip, port)
+            sock = (
+                self._connect_onion(fp, ip, port)
+                if onion
+                else self._connect_ip(fp, ip, port)
+            )
 
             # Try handshake
             try:
-                their_fp, _their_name, ratchet, _their_listen_port, wire_key = self._do_handshake_outbound(sock, candidate_static_pub_raw, contact_id=fp, onion=onion)
+                their_fp, _their_name, ratchet, _their_listen_port, wire_key = (
+                    self._do_handshake_outbound(
+                        sock, candidate_static_pub_raw, contact_id=fp, onion=onion
+                    )
+                )
             except Exception:
                 sock.close()
                 raise
             if their_fp != expected_fp:  # Fingerprint mismatch
                 sock.close()
-                raise PeerMismatch(f"Expected {expected_fp[:16]}..., got {their_fp[:16]}...")
+                raise PeerMismatch(
+                    f"Expected {expected_fp[:16]}..., got {their_fp[:16]}..."
+                )
 
             # Define and install session
             session = Session(sock, their_fp, ratchet, wire_key, contact_id=fp)
             discarded = self._install_session(fp, session, is_inbound=False)
-            if discarded:   # new session was discarded (old still alive)
-                with self.sessions_lock:    # get old session
+            if discarded:  # new session was discarded (old still alive)
+                with self.sessions_lock:  # get old session
                     existing = self.sessions.get(fp)
                 if existing is not None and existing.alive:
                     return existing
                 # if no other session is alive, raise exception
-                raise RuntimeError(f"Session for {fp[:16]}... discarded (tie-break or contact revoked), and no other session can be found")
+                raise RuntimeError(
+                    f"Session for {fp[:16]}... discarded (tie-break or contact revoked), and no other session can be found"
+                )
 
-            self._flush_if_online(fp)   # flush outbox if online
-            threading.Thread(target=self._read_loop, args=(session, ip), daemon=True).start()
+            self._flush_if_online(fp)  # flush outbox if online
+            threading.Thread(
+                target=self._read_loop, args=(session, ip), daemon=True
+            ).start()
 
             return session
         finally:
@@ -280,7 +331,6 @@ class NetworkManager:
                 self._connect_locks[contact_id] = lock
             return lock
 
-
     ## Connect (outbound transports)
 
     def _connect_ip(self, cid, ip, port):
@@ -291,10 +341,16 @@ class NetworkManager:
             sock.connect((ip, port))
         except Exception as e:
             sock.close()
-            if isinstance(e, ConnectionRefusedError):   # refused = peer offline (normal); type check, not str(): Windows messages are localized
-                pass    # do nothing
+            if isinstance(
+                e, ConnectionRefusedError
+            ):  # refused = peer offline (normal); type check, not str(): Windows messages are localized
+                pass  # do nothing
             else:
-                self._safe_callback(self.on_statusbar_message, cid, f"Connection to {ip}:{port} failed: {e}")
+                self._safe_callback(
+                    self.on_statusbar_message,
+                    cid,
+                    f"Connection to {ip}:{port} failed: {e}",
+                )
             raise
         sock.settimeout(None)
         return sock
@@ -303,17 +359,28 @@ class NetworkManager:
         """Connection to a contact's .onion address through Tor's SOCKS proxy (Tor resolves the name, this machine never does)"""
         socks = self._onion_socks
         if socks is None:
-            raise OnionUnavailable("Tor is off: enable \"Use Tor/Onion network\" in Settings to reach onion contacts")
+            raise OnionUnavailable(
+                'Tor is off: enable "Use Tor/Onion network" in Settings to reach onion contacts'
+            )
         try:
-            return onion_mod.socks5_connect(socks, address, port, ONION_CONNECT_TIMEOUT, ONION_HANDSHAKE_TIMEOUT)
+            return onion_mod.socks5_connect(
+                socks, address, port, ONION_CONNECT_TIMEOUT, ONION_HANDSHAKE_TIMEOUT
+            )
         except onion_mod.SocksError as e:
-            if not e.peer_offline:  # an offline onion service is normal, anything else is worth telling
-                self._safe_callback(self.on_statusbar_message, cid, f"Onion connection to {address[:12]}... failed: {e}")
+            if (
+                not e.peer_offline
+            ):  # an offline onion service is normal, anything else is worth telling
+                self._safe_callback(
+                    self.on_statusbar_message,
+                    cid,
+                    f"Onion connection to {address[:12]}... failed: {e}",
+                )
             raise
         except OSError as e:
-            self._safe_callback(self.on_statusbar_message, cid, f"Cannot reach the Tor SOCKS proxy: {e}")
+            self._safe_callback(
+                self.on_statusbar_message, cid, f"Cannot reach the Tor SOCKS proxy: {e}"
+            )
             raise
-
 
     ## Listen
 
@@ -352,7 +419,9 @@ class NetworkManager:
         sock = self._bind_listener("127.0.0.1", port)
         self._onion_listener_sock = sock
         self.onion_local_port = sock.getsockname()[1]
-        threading.Thread(target=self._listen_loop, args=(sock, True), daemon=True).start()
+        threading.Thread(
+            target=self._listen_loop, args=(sock, True), daemon=True
+        ).start()
         return self.onion_local_port
 
     def enable_onion_dialing(self, socks_addr):
@@ -370,20 +439,28 @@ class NetworkManager:
         self.onion_local_port = None
         if sock is not None:
             try:
-                sock.shutdown(socket.SHUT_RDWR)     # close() alone leaves the kernel socket accepting while another thread sits in accept()
+                sock.shutdown(
+                    socket.SHUT_RDWR
+                )  # close() alone leaves the kernel socket accepting while another thread sits in accept()
             except OSError:
-                pass    # not supported / already down on some platforms: close() below still ends it, at worst after the accept timeout
+                pass  # not supported / already down on some platforms: close() below still ends it, at worst after the accept timeout
             try:
                 sock.close()
             except OSError:
                 logger.exception("OS Error: onion listener close()")
         with self.sessions_lock:
-            doomed = [s for cid, s in self.sessions.items() if cv.is_onion_contact_id(cid)]
-        for s in doomed:    # their _read_loop notices, cleans up and reports the contact offline
+            doomed = [
+                s for cid, s in self.sessions.items() if cv.is_onion_contact_id(cid)
+            ]
+        for s in (
+            doomed
+        ):  # their _read_loop notices, cleans up and reports the contact offline
             s.alive = False
             s.destroy()
             try:
-                s.sock.shutdown(socket.SHUT_RDWR)   # close() alone would not wake a thread blocked in recv()
+                s.sock.shutdown(
+                    socket.SHUT_RDWR
+                )  # close() alone would not wake a thread blocked in recv()
             except OSError:
                 pass
             try:
@@ -400,10 +477,10 @@ class NetworkManager:
         with self.sessions_lock:
             live = self.sessions.get(cid)
         if live is not None and live.alive:
-            return True     # a live session: presence is just a write
+            return True  # a live session: presence is just a write
         now = time.monotonic()
         last = self._onion_last_attempt.get(cid)
-        if last is not None and now - last < ONION_RETRY_INTERVAL:
+        if last is not None and now - last < ONION_RETRY_INTERVAL:  # noqa: SIM103 - early return is clearer
             return False
         return True
 
@@ -419,24 +496,37 @@ class NetworkManager:
         """Loop for socket connection listening (the classic IP listener, or the loopback one behind the onion service)"""
         listener = listener or self._listener_sock
         guard = self._onion_flood_guard if onion else self._conn_flood_guard
-        origin = "onion service" if onion else None     # an onion peer has no address of its own: Tor connects from 127.0.0.1
-        while not self._stop.is_set():   # not stopped
-            if listener is None or (onion and self._onion_listener_sock is not listener):
+        origin = (
+            "onion service" if onion else None
+        )  # an onion peer has no address of its own: Tor connects from 127.0.0.1
+        while not self._stop.is_set():  # not stopped
+            if listener is None or (
+                onion and self._onion_listener_sock is not listener
+            ):
                 break
-            try:    # try accepting any connection
+            try:  # try accepting any connection
                 conn, addr = listener.accept()
             except TimeoutError:  # no connection tried. Not a problem, restart
                 continue
-            except (ConnectionAbortedError, ConnectionResetError):  # peer gone before accept(): not fatal (common on Windows, ECONNABORTED on Linux)
+            except (
+                ConnectionAbortedError,
+                ConnectionResetError,
+            ):  # peer gone before accept(): not fatal (common on Windows, ECONNABORTED on Linux)
                 continue
             except OSError:
-                if onion and self._onion_listener_sock is not listener:     # closed by stop_onion(): expected
+                if (
+                    onion and self._onion_listener_sock is not listener
+                ):  # closed by stop_onion(): expected
                     break
-                logger.exception("OS error in _listen_loop: conn, addr = listener.accept()")
+                logger.exception(
+                    "OS error in _listen_loop: conn, addr = listener.accept()"
+                )
                 break
 
             # Re-check after accept(): stop()/stop_onion() may have raced with the accepted connection
-            if self._stop.is_set() or (onion and self._onion_listener_sock is not listener):
+            if self._stop.is_set() or (
+                onion and self._onion_listener_sock is not listener
+            ):
                 try:
                     conn.close()
                 except OSError:
@@ -447,8 +537,10 @@ class NetworkManager:
 
             # Per-IP connection flood protection
             if not guard.allow(addr[0]):
-                logger.warning(f"Connection flood protection: too many tried connections from {origin or addr[0]}, new connection dropped")
-                try:    # close connection
+                logger.warning(
+                    f"Connection flood protection: too many tried connections from {origin or addr[0]}, new connection dropped"
+                )
+                try:  # close connection
                     conn.close()
                 except OSError:
                     pass
@@ -457,23 +549,33 @@ class NetworkManager:
             # Global session flood protection: handshakes still running count too, otherwise a burst of connections
             # all pass the check before any of them reaches _install_session()
             with self.sessions_lock:
-                admitted = self._session_cap.allow(len(self.sessions) + self._pending_handshakes)
+                admitted = self._session_cap.allow(
+                    len(self.sessions) + self._pending_handshakes
+                )
                 if admitted:
                     self._pending_handshakes += 1
             if not admitted:
-                logger.warning(f"Global session cap ({MAX_GLOBAL_SESSIONS}) reached, inbound from {origin or addr[0]} dropped pre-handshake")
+                logger.warning(
+                    f"Global session cap ({MAX_GLOBAL_SESSIONS}) reached, inbound from {origin or addr[0]} dropped pre-handshake"
+                )
                 try:
                     conn.close()
                 except OSError:
                     pass
                 continue
 
-            threading.Thread(target=self._handle_inbound, args=(conn, addr, onion, True), daemon=True).start()
-
+            threading.Thread(
+                target=self._handle_inbound, args=(conn, addr, onion, True), daemon=True
+            ).start()
 
     ## Wire key
 
-    def _establish_wire_key_candidates(self, sock, candidate_pubkeys_raw: list[bytes], timeout=WIRE_KEY_EXCHANGE_TIMEOUT):
+    def _establish_wire_key_candidates(
+        self,
+        sock,
+        candidate_pubkeys_raw: list[bytes],
+        timeout=WIRE_KEY_EXCHANGE_TIMEOUT,
+    ):
         """
         Like _establish_wire_key, but it calculates a KeyExchange for all possible contacts
         (e.g. in the case of duplicated IPs with LANs). Returns (fingerprint, KeyExchange)
@@ -482,7 +584,9 @@ class NetworkManager:
         actually wins to whatever identity the HELLO payload later claims.
         """
         if not candidate_pubkeys_raw:
-            raise PeerMismatch("Cannot establish authenticated wire key: no peer PubKey available")
+            raise PeerMismatch(
+                "Cannot establish authenticated wire key: no peer PubKey available"
+            )
 
         # Generate and send ephemeral PubKey
         eph_priv = crypto.generate_x25519_keypair()
@@ -510,13 +614,24 @@ class NetworkManager:
                 continue
 
             wire_key = crypto.derive_wire_key(dh_ee, dh_es, dh_se)
-            candidates.append((crypto.fingerprint_of(cand_raw), KeyExchange(wire_key, eph_priv, their_eph_raw, dh_ee + dh_es + dh_se)))
+            candidates.append(
+                (
+                    crypto.fingerprint_of(cand_raw),
+                    KeyExchange(
+                        wire_key, eph_priv, their_eph_raw, dh_ee + dh_es + dh_se
+                    ),
+                )
+            )
 
         if not candidates:
-            raise PeerMismatch("Cannot establish authenticated wire key: no valid peer PubKey available")
+            raise PeerMismatch(
+                "Cannot establish authenticated wire key: no valid peer PubKey available"
+            )
         return candidates
 
-    def _read_packet_multi_key(self, sock, candidates: list[tuple[str, KeyExchange]], timeout=HANDSHAKE_TIMEOUT):
+    def _read_packet_multi_key(
+        self, sock, candidates: list[tuple[str, KeyExchange]], timeout=HANDSHAKE_TIMEOUT
+    ):
         """
         Like proto.read_packet but tries more (fingerprint, wire_key) candidates on the
         same frame. Returns (packet, KeyExchange, authenticated_fp): authenticated_fp is the
@@ -526,7 +641,7 @@ class NetworkManager:
         trust the packet's own fields alone.
         """
         raw_len = proto.recv_exact(sock, 4)
-        if raw_len is None: # no lenght
+        if raw_len is None:  # no lenght
             return None
 
         length = struct.unpack(">I", raw_len)[0]
@@ -539,29 +654,39 @@ class NetworkManager:
         if len(raw) < proto.WIRE_NONCE_SIZE:
             raise proto.InvalidPacket("Frame is too short")
 
-        nonce, ciphertext = raw[:proto.WIRE_NONCE_SIZE], raw[proto.WIRE_NONCE_SIZE:]
+        nonce, ciphertext = raw[: proto.WIRE_NONCE_SIZE], raw[proto.WIRE_NONCE_SIZE :]
 
         for fp, kx in candidates:
             wk = kx.wire_key
-            try:    # try decrypting with a candidate wire key
+            try:  # try decrypting with a candidate wire key
                 data = AESGCM(wk).decrypt(nonce, ciphertext, None)
                 packet = json.loads(data.decode("utf-8"))
                 proto.validate_packet(packet)
-            except Exception:
-                continue  # wrong candidate, not an error, no logging
-            return packet, kx, fp   # found
+            except Exception:  # noqa: BLE001, S112 - wrong candidate, not an error, no logging
+                continue
+            return packet, kx, fp  # found
 
-        raise proto.InvalidPacket("No candidate key could decrypt HELLO (unknown sender or IP not recognized)")
+        raise proto.InvalidPacket(
+            "No candidate key could decrypt HELLO (unknown sender or IP not recognized)"
+        )
 
-    def _establish_wire_key(self, sock, candidate_static_pub_raw: bytes, is_initiator: bool, timeout=WIRE_KEY_EXCHANGE_TIMEOUT):
+    def _establish_wire_key(
+        self,
+        sock,
+        candidate_static_pub_raw: bytes,
+        is_initiator: bool,
+        timeout=WIRE_KEY_EXCHANGE_TIMEOUT,
+    ):
         """
         Establishes an authenticated wire key and returns a KeyExchange (wire key + ephemeral secrets for the ratchet).
         Requires both peers have eachother's Public Keys.
         Otherwise will raise PeerMismatch
         """
 
-        if candidate_static_pub_raw is None:    # no key passed
-            raise PeerMismatch("Cannot establish authenticated wire key: no peer PubKey available")
+        if candidate_static_pub_raw is None:  # no key passed
+            raise PeerMismatch(
+                "Cannot establish authenticated wire key: no peer PubKey available"
+            )
 
         # Generate ephemeral X25519 keypair
         eph_priv = crypto.generate_x25519_keypair()
@@ -573,7 +698,7 @@ class NetworkManager:
         # Receive peer ephemeral key
         their_eph_raw = proto.recv_exact(sock, 32, timeout=timeout)
 
-        if their_eph_raw is None:   # timeout, 32 bytes not received
+        if their_eph_raw is None:  # timeout, 32 bytes not received
             raise proto.InvalidPacket("wire key exchange timeout")
 
         their_eph_pub = crypto.public_key_from_raw(their_eph_raw)
@@ -603,16 +728,19 @@ class NetworkManager:
 
         return KeyExchange(wire_key, eph_priv, their_eph_raw, dh_ee + term1 + term2)
 
-
     ## Handshake
 
-    def _do_handshake_outbound(self, sock, candidate_static_pub_raw: bytes, contact_id=None, onion=False):
+    def _do_handshake_outbound(
+        self, sock, candidate_static_pub_raw: bytes, contact_id=None, onion=False
+    ):
         """Prepare and initiate handshake (contact_id: the contact we dialed, defaults to the fingerprint the peer announces)"""
         wire_timeout = ONION_HANDSHAKE_TIMEOUT if onion else WIRE_KEY_EXCHANGE_TIMEOUT
         hello_timeout = ONION_HANDSHAKE_TIMEOUT if onion else HANDSHAKE_TIMEOUT
 
         # Establish wire key
-        kx = self._establish_wire_key(sock, candidate_static_pub_raw, is_initiator=True, timeout=wire_timeout)
+        kx = self._establish_wire_key(
+            sock, candidate_static_pub_raw, is_initiator=True, timeout=wire_timeout
+        )
         wire_key = kx.wire_key
 
         nonce_mine = os.urandom(16)
@@ -637,21 +765,19 @@ class NetworkManager:
             sock.settimeout(None)
 
         if ack is None:
-            raise proto.InvalidPacket(
-                "Failed Handshake: HELLO_ACK missing"
-            )
+            raise proto.InvalidPacket("Failed Handshake: HELLO_ACK missing")
         elif ack["type"] != "HELLO_ACK":
-            raise proto.InvalidPacket(
-                "Failed Handshake: peer did not HELLO_ACK"
-            )
+            raise proto.InvalidPacket("Failed Handshake: peer did not HELLO_ACK")
 
         # Check contact exists
         if self.storage.get_contact(contact_id or ack["fingerprint"]) is None:
             raise PeerMismatch(
-                f"Peer is not in the contact list: {ack["fingerprint"][:16]}..."
+                f"Peer is not in the contact list: {ack['fingerprint'][:16]}..."
             )
 
-        return self._finalize_handshake(ack, nonce_mine, kx, is_initiator=True, contact_id=contact_id) + (wire_key,)
+        return self._finalize_handshake(
+            ack, nonce_mine, kx, is_initiator=True, contact_id=contact_id
+        ) + (wire_key,)
 
     def _do_handshake_inbound(self, sock, addr, onion=False):
         """Prepare to receive handshake. From an IP the candidates are the contacts saved with that IP; from the onion service
@@ -660,7 +786,11 @@ class NetworkManager:
             candidates = self.storage.get_onion_contacts()
             origin = "the onion service"
         else:
-            candidates = [row for row in self.storage.get_contact_by_ip(addr[0]) if not cv.is_onion_contact_id(row[0])]
+            candidates = [
+                row
+                for row in self.storage.get_contact_by_ip(addr[0])
+                if not cv.is_onion_contact_id(row[0])
+            ]
             origin = addr[0]
         wire_timeout = ONION_HANDSHAKE_TIMEOUT if onion else WIRE_KEY_EXCHANGE_TIMEOUT
         hello_timeout = ONION_HANDSHAKE_TIMEOUT if onion else HANDSHAKE_TIMEOUT
@@ -673,11 +803,15 @@ class NetworkManager:
                 logger.exception(f"Stored public key for {origin} is invalid")
 
         # Establish every possible candidate wire key
-        candidates = self._establish_wire_key_candidates(sock, candidate_pubkeys, timeout=wire_timeout)
+        candidates = self._establish_wire_key_candidates(
+            sock, candidate_pubkeys, timeout=wire_timeout
+        )
 
         sock.settimeout(hello_timeout)
         try:
-            result = self._read_packet_multi_key(sock, candidates, timeout=hello_timeout)
+            result = self._read_packet_multi_key(
+                sock, candidates, timeout=hello_timeout
+            )
         finally:
             sock.settimeout(None)
 
@@ -696,21 +830,38 @@ class NetworkManager:
                 f"key was authenticated by {authenticated_fp[:16]}..., refusing"
             )
 
-        contact_id = cv.make_contact_id(hello["fingerprint"], onion)    # the contact of THIS transport (the same key may be saved as IP and as onion contact)
+        contact_id = cv.make_contact_id(
+            hello["fingerprint"], onion
+        )  # the contact of THIS transport (the same key may be saved as IP and as onion contact)
         if self.storage.get_contact(contact_id) is None:
-            raise PeerMismatch(f"Peer is not in the contact list: {hello['fingerprint'][:16]}...")
+            raise PeerMismatch(
+                f"Peer is not in the contact list: {hello['fingerprint'][:16]}..."
+            )
 
         # Build and send HELLO_ACK
         nonce_mine = os.urandom(16)
         ack = proto.build_hello(
-            "HELLO_ACK", self.identity.public_key_raw, self.identity.fingerprint,
-            nonce_mine, self.identity.name_short_fp, self.listen_port,
+            "HELLO_ACK",
+            self.identity.public_key_raw,
+            self.identity.fingerprint,
+            nonce_mine,
+            self.identity.name_short_fp,
+            self.listen_port,
         )
         sock.sendall(proto.frame(proto.add_padding(ack), wire_key))
 
-        return self._finalize_handshake(hello, nonce_mine, kx, is_initiator=False, contact_id=contact_id) + (wire_key,)
+        return self._finalize_handshake(
+            hello, nonce_mine, kx, is_initiator=False, contact_id=contact_id
+        ) + (wire_key,)
 
-    def _finalize_handshake(self, their_packet, my_nonce, kx: KeyExchange, is_initiator: bool, contact_id=None):
+    def _finalize_handshake(
+        self,
+        their_packet,
+        my_nonce,
+        kx: KeyExchange,
+        is_initiator: bool,
+        contact_id=None,
+    ):
         """Finalize handshake: derive the root key and build the Double Ratchet"""
 
         their_pub_raw = proto.unb64(their_packet["identity_pub"])
@@ -728,26 +879,34 @@ class NetworkManager:
 
         # Order nonces deterministically
         their_nonce = proto.unb64(their_packet["session_nonce"])
-        nonce_a, nonce_b = sorted(
-            [my_nonce, their_nonce]
-        )
+        nonce_a, nonce_b = sorted([my_nonce, their_nonce])
 
         # Root key from the SAME secrets as the wire key (ephemeral-ephemeral + both static-ephemeral DHs):
         # a stolen static identity key alone is NOT enough to recompute it (the ephemeral private keys are not stored)
         root = crypto.derive_root_key(kx.ikm, nonce_a, nonce_b)
 
         if is_initiator:
-            ratchet = ratchet_mod.DoubleRatchet.initiator(root, kx.eph_priv, kx.their_eph_raw)
+            ratchet = ratchet_mod.DoubleRatchet.initiator(
+                root, kx.eph_priv, kx.their_eph_raw
+            )
         else:
-            ratchet = ratchet_mod.DoubleRatchet.responder(root, kx.eph_priv, kx.their_eph_raw)
+            ratchet = ratchet_mod.DoubleRatchet.responder(
+                root, kx.eph_priv, kx.their_eph_raw
+            )
 
-        return (their_fp, their_packet.get("name", their_fp[:16]), ratchet, their_packet["listen_port"])
+        return (
+            their_fp,
+            their_packet.get("name", their_fp[:16]),
+            ratchet,
+            their_packet["listen_port"],
+        )
 
     def _flush_if_online(self, contact_id: str):
         """To only use when we know a peer is online (flushes "pending messages" outbox)"""
         if self.storage.has_pending(contact_id):
-            threading.Thread(target=self._flush_outbox_for, args=(contact_id,), daemon=True).start()
-
+            threading.Thread(
+                target=self._flush_outbox_for, args=(contact_id,), daemon=True
+            ).start()
 
     ## Presence
 
@@ -766,15 +925,11 @@ class NetworkManager:
                     return
 
             # Create packet and send
-            packet = proto.build_presence(
-                "PRESENCE",
-                self.identity.fingerprint,
-                status
-            )
+            packet = proto.build_presence("PRESENCE", self.identity.fingerprint, status)
 
             session.send(proto.add_padding(packet))
 
-        except Exception:   # if can't connect, mark offline
+        except Exception:  # noqa: BLE001 - best-effort presence: mark offline
             if connect:
                 self._safe_callback(self.on_status, contact[0], "offline")
 
@@ -785,7 +940,9 @@ class NetworkManager:
                 return  # never announce "online" after shutdown began
             self.send_presence(contact, status, connect=connect)
         finally:
-            if owns_inflight:   # an offline send may run alongside an already in-flight online attempt
+            if (
+                owns_inflight
+            ):  # an offline send may run alongside an already in-flight online attempt
                 with self._presence_inflight_lock:
                     self._presence_inflight.discard(contact[0])
 
@@ -797,7 +954,7 @@ class NetworkManager:
         - "offline": only uses already-live sessions (a new handshake just to say goodbye is useless)
         wait=None returns immediately; wait=<seconds> joins workers up to that GLOBAL deadline (shutdown use)
         """
-        connect = (status != "offline")
+        connect = status != "offline"
         if not connect:
             self._closing.set()
 
@@ -807,17 +964,22 @@ class NetworkManager:
             with self._presence_inflight_lock:
                 already_inflight = fp in self._presence_inflight
                 if already_inflight and connect:
-                    continue    # only "online" dials: never pile up a second attempt
+                    continue  # only "online" dials: never pile up a second attempt
                 onion_dial = connect and cv.is_onion_contact_id(fp)
                 if onion_dial and not self._onion_due(fp):
-                    continue    # Tor is off, or this onion contact was tried too recently
+                    continue  # Tor is off, or this onion contact was tried too recently
                 if not already_inflight:
                     self._presence_inflight.add(fp)
             if onion_dial:
-                self._mark_onion_attempt(fp)    # only a real launched dial counts, never a skipped/superseded tick
+                self._mark_onion_attempt(
+                    fp
+                )  # only a real launched dial counts, never a skipped/superseded tick
             # "offline" must still reach live peers even if an "online" broadcast is in flight for them
-            t = threading.Thread(target=self._presence_task,
-                                 args=(contact, status, connect, not already_inflight), daemon=True)
+            t = threading.Thread(
+                target=self._presence_task,
+                args=(contact, status, connect, not already_inflight),
+                daemon=True,
+            )
             t.start()
             workers.append(t)
 
@@ -831,28 +993,27 @@ class NetworkManager:
         if self._stop.wait(1):  # wait for listener at first broadcast
             return
 
-        try:    # send inital presence to all contacts
+        try:  # send inital presence to all contacts
             if not (self._stop.is_set() or self._closing.is_set()):
                 self.broadcast_presence("online")
         except Exception:
             logger.exception("Initial broadcast_presence failed")
 
         while not self._stop.is_set():  # if network is still up
-            if self._stop.wait(PRESENCE_INTERVAL):   # wait some time before another presence
+            if self._stop.wait(
+                PRESENCE_INTERVAL
+            ):  # wait some time before another presence
                 break
             if self._stop.is_set() or self._closing.is_set():
                 break
-            try:    # send periodical preence to all contacts
+            try:  # send periodical preence to all contacts
                 self.broadcast_presence("online")
             except Exception:
                 logger.exception("Periodical broadcast_presence failed")
 
     def start_presence_worker(self):
         """Start worker to regularly send presence packets to all peers"""
-        t = threading.Thread(
-            target=self._presence_loop,
-            daemon=True
-        )
+        t = threading.Thread(target=self._presence_loop, daemon=True)
         t.start()
         return t
 
@@ -863,13 +1024,21 @@ class NetworkManager:
         try:
             callback(*args)
         except Exception:
-            logger.exception(f"UI callback {getattr(callback, '__name__', callback)!r} raised, ignored")
+            logger.exception(
+                f"UI callback {getattr(callback, '__name__', callback)!r} raised, ignored"
+            )
 
     def _handle_presence(self, session, packet, reply=True):
         """Handle presence response to inform the peer of our presence by acknowledging its PRESENCE packet"""
 
-        if packet["sender"] != session.peer_fingerprint:    # session fingerprint doesn't match sender's fingerprint
-            self._safe_callback(self.on_statusbar_message, packet["sender"], f"Presence mismatch: expected {session.peer_fingerprint[:16]}")
+        if (
+            packet["sender"] != session.peer_fingerprint
+        ):  # session fingerprint doesn't match sender's fingerprint
+            self._safe_callback(
+                self.on_statusbar_message,
+                packet["sender"],
+                f"Presence mismatch: expected {session.peer_fingerprint[:16]}",
+            )
             return
 
         fp = session.contact_id
@@ -878,20 +1047,25 @@ class NetworkManager:
         self.peer_presence[fp] = time.time()
         self._safe_callback(self.on_status, fp, packet["status"])
 
-        if packet["status"] == "online":    # if online, send all pending messages
+        if packet["status"] == "online":  # if online, send all pending messages
             self._flush_if_online(fp)
 
-            if reply:   # if reply=True (i.e a PRESENCE packet), send back a PRESENCE_ACK
+            if reply:  # if reply=True (i.e a PRESENCE packet), send back a PRESENCE_ACK
                 try:
-                    ack = proto.build_presence("PRESENCE_ACK", self.identity.fingerprint, "online")
+                    ack = proto.build_presence(
+                        "PRESENCE_ACK", self.identity.fingerprint, "online"
+                    )
                     session.send(proto.add_padding(ack))
                 except OSError:
-                    logger.exception("OS error in _handle_presence: session.send(proto.add_padding(ack))")
-
+                    logger.exception(
+                        "OS error in _handle_presence: session.send(proto.add_padding(ack))"
+                    )
 
     ## Session management
 
-    def _install_session(self, fp: str, new_session: "Session", is_inbound: bool) -> bool:
+    def _install_session(
+        self, fp: str, new_session: "Session", is_inbound: bool
+    ) -> bool:
         """
         Register new_session as the current session for fp.
         If a live session already exists for fp, a deterministic tie-break is required:
@@ -903,7 +1077,7 @@ class NetworkManager:
         """
         # Calculate my preference (from the real fingerprints: both ends must reach the same decision whatever the transport)
         i_prefer_inbound = self.identity.fingerprint < cv.contact_fingerprint(fp)
-        new_is_preferred = (is_inbound == i_prefer_inbound)
+        new_is_preferred = is_inbound == i_prefer_inbound
 
         with self.sessions_lock:
             # Get old session
@@ -913,44 +1087,57 @@ class NetworkManager:
             if cv.is_onion_contact_id(fp) and self._onion_socks is None:
                 to_close = new_session
                 new_was_discarded = True
-                logger.warning(f"Onion disabled, discarding new session for {fp[:16]}...")
+                logger.warning(
+                    f"Onion disabled, discarding new session for {fp[:16]}..."
+                )
             # If the contact was revoked while the handshake was running: never install (pairs with drop_contact())
             elif self.storage.get_contact(fp) is None:
                 to_close = new_session
                 new_was_discarded = True
-                logger.warning(f"Contact {fp[:16]}... no longer in contacts (revoked?), discarding new session")
+                logger.warning(
+                    f"Contact {fp[:16]}... no longer in contacts (revoked?), discarding new session"
+                )
             # If alive and don't need another session
             elif old_is_alive and not new_is_preferred:
                 to_close = new_session
                 new_was_discarded = True
             # If not alive and doesn't allow anymore sessions (cap)
-            elif not old_is_alive and fp not in self.sessions and not self._session_cap.allow(len(self.sessions)):
+            elif (
+                not old_is_alive
+                and fp not in self.sessions
+                and not self._session_cap.allow(len(self.sessions))
+            ):
                 to_close = new_session
                 new_was_discarded = True
-                logger.warning(f"Global session cap ({MAX_GLOBAL_SESSIONS}) reached, discarding session for {fp[:16]}...")
+                logger.warning(
+                    f"Global session cap ({MAX_GLOBAL_SESSIONS}) reached, discarding session for {fp[:16]}..."
+                )
             else:
                 self.sessions[fp] = new_session
                 to_close = old if old_is_alive else None
                 new_was_discarded = False
 
-        if to_close is not None:    # if we need to close some session
+        if to_close is not None:  # if we need to close some session
             to_close.alive = False
             to_close.destroy()
-            try:    # send close-old-session request packet
-                to_close.send(proto.add_padding(proto.build_close(self.identity.fingerprint)))
+            try:  # send close-old-session request packet
+                to_close.send(
+                    proto.add_padding(proto.build_close(self.identity.fingerprint))
+                )
             except OSError:
-                logger.exception("OS error in _install_session: to_close.send(proto.add_padding(proto.build_close(self.identity.fingerprint)))")
-            try:    # shutdown() first: close() alone does not wake a thread blocked in recv()
+                logger.exception(
+                    "OS error in _install_session: to_close.send(proto.add_padding(proto.build_close(self.identity.fingerprint)))"
+                )
+            try:  # shutdown() first: close() alone does not wake a thread blocked in recv()
                 to_close.sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-            try:    # close session
+            try:  # close session
                 to_close.sock.close()
             except OSError:
                 logger.exception("OS error in _install_session: to_close.sock.close()")
 
         return new_was_discarded
-
 
     ## Contact revocation
 
@@ -962,9 +1149,15 @@ class NetworkManager:
         network I/O.
         """
         with self._outbox_state_lock:
-            self.storage.clear_history(contact_id)    # messages + outbox in one transaction
-            with self.pending_acks_lock:    # no more retransmissions for this contact
-                for mid in [m for m, e in self.pending_acks.items() if e["contact_id"] == contact_id]:
+            self.storage.clear_history(
+                contact_id
+            )  # messages + outbox in one transaction
+            with self.pending_acks_lock:  # no more retransmissions for this contact
+                for mid in [
+                    m
+                    for m, e in self.pending_acks.items()
+                    if e["contact_id"] == contact_id
+                ]:
                     del self.pending_acks[mid]
 
     def drop_contact(self, contact_id: str):
@@ -982,30 +1175,35 @@ class NetworkManager:
 
         if session is not None:
             session.alive = False
-            session.destroy()   # zero ratchet key material (best-effort)
-            try:    # best-effort goodbye, short timeout: we may be on the UI thread
+            session.destroy()  # zero ratchet key material (best-effort)
+            try:  # best-effort goodbye, short timeout: we may be on the UI thread
                 session.sock.settimeout(1.0)
-                session.send(proto.add_padding(proto.build_close(self.identity.fingerprint)))
+                session.send(
+                    proto.add_padding(proto.build_close(self.identity.fingerprint))
+                )
             except OSError:
                 logger.warning(f"Could not send CLOSE to revoked contact {fp[:16]}...")
-            try:    # close() alone does NOT wake a thread blocked in recv() on Linux; shutdown() does (the _read_loop then exits by itself)
+            try:  # close() alone does NOT wake a thread blocked in recv() on Linux; shutdown() does (the _read_loop then exits by itself)
                 session.sock.shutdown(socket.SHUT_RDWR)
             except OSError:
-                pass    # already disconnected / not connected: nothing to wake up
+                pass  # already disconnected / not connected: nothing to wake up
             try:
                 session.sock.close()
             except OSError:
-                logger.warning(f"OS error closing socket of revoked contact {fp[:16]}...")
+                logger.warning(
+                    f"OS error closing socket of revoked contact {fp[:16]}..."
+                )
 
-        with self.pending_acks_lock:    # no more retransmissions for this contact
-            for mid in [m for m, e in self.pending_acks.items() if e["contact_id"] == fp]:
+        with self.pending_acks_lock:  # no more retransmissions for this contact
+            for mid in [
+                m for m, e in self.pending_acks.items() if e["contact_id"] == fp
+            ]:
                 del self.pending_acks[mid]
 
         with self._flush_locks_guard:
             self._flush_locks.pop(fp, None)
 
         self.peer_presence.pop(fp, None)
-
 
     ## Read & inbound
 
@@ -1014,7 +1212,7 @@ class NetworkManager:
         try:
             session = self._accept_inbound(sock, addr, onion)
         finally:
-            if reserved:    # handshake over (installed, discarded or failed): it is a session now, or nothing
+            if reserved:  # handshake over (installed, discarded or failed): it is a session now, or nothing
                 with self.sessions_lock:
                     self._pending_handshakes = max(0, self._pending_handshakes - 1)
         if session is None:
@@ -1024,35 +1222,53 @@ class NetworkManager:
         cid = session.contact_id
         self._safe_callback(self.on_status, cid, "online")
         self._flush_if_online(cid)
-        self._read_loop(session, None if onion else addr[0])    # no meaningful peer address behind an onion connection
+        self._read_loop(
+            session, None if onion else addr[0]
+        )  # no meaningful peer address behind an onion connection
 
     def _accept_inbound(self, sock, addr, onion=False):
         """Inbound handshake + session installation. Returns the installed Session, or None if the connection was refused/discarded"""
         origin = "onion service" if onion else addr[0]
         keep_sock = False
         try:
-            try:    # try getting inbound handshake
-                their_fp, _their_name, ratchet, _their_listen_port, wire_key = self._do_handshake_inbound(sock, addr, onion=onion)
+            try:  # try getting inbound handshake
+                their_fp, _their_name, ratchet, _their_listen_port, wire_key = (
+                    self._do_handshake_inbound(sock, addr, onion=onion)
+                )
             except (proto.InvalidPacket, PeerMismatch, OSError) as e:
-                self._safe_callback(self.on_statusbar_message, "?", f"Failed handshake from {origin}: {e}")
+                self._safe_callback(
+                    self.on_statusbar_message,
+                    "?",
+                    f"Failed handshake from {origin}: {e}",
+                )
                 return None
             except Exception as e:
-                logger.exception(f"Unexpected error during inbound handshake from {origin}: {e}")
-                self._safe_callback(self.on_statusbar_message, "?", f"Unexpected error handling {origin}: {e}")
+                logger.exception(
+                    f"Unexpected error during inbound handshake from {origin}"
+                )
+                self._safe_callback(
+                    self.on_statusbar_message,
+                    "?",
+                    f"Unexpected error handling {origin}: {e}",
+                )
                 return None
 
             # Get contact from fingerprint (and transport)
             cid = cv.make_contact_id(their_fp, onion)
             contact = self.storage.get_contact(cid)
             if contact is None:
-                self._safe_callback(self.on_statusbar_message, cid, "Tried handshake but not in contact list")
+                self._safe_callback(
+                    self.on_statusbar_message,
+                    cid,
+                    "Tried handshake but not in contact list",
+                )
 
             # Install session (new if neeeded)
             session = Session(sock, their_fp, ratchet, wire_key, contact_id=cid)
             discarded = self._install_session(cid, session, is_inbound=True)
-            if discarded:   # old session is mantained
+            if discarded:  # old session is mantained
                 return None
-            keep_sock = True    # the installed session owns the socket now
+            keep_sock = True  # the installed session owns the socket now
             return session
         finally:
             if not keep_sock:
@@ -1064,19 +1280,33 @@ class NetworkManager:
     def _handle_incoming_message(self, session: Session, packet: dict, peer_ip: str):
         """Handle incoming packets, specifically messages"""
         if packet["sender"] != session.peer_fingerprint:
-            self._safe_callback(self.on_statusbar_message, packet["sender"], f"Sender mismatch: expected {session.peer_fingerprint[:16]}")
+            self._safe_callback(
+                self.on_statusbar_message,
+                packet["sender"],
+                f"Sender mismatch: expected {session.peer_fingerprint[:16]}",
+            )
             return
 
         msg_id = packet["id"]
 
-        if self.storage.message_exists(msg_id) or msg_id in session.seen_msg_ids:   # if already seen but retransmitted (e.g. lost MESSAGE_ACK)
-            try:    # ack but don't re-read
-                session.send(proto.add_padding(proto.build_message_ack(msg_id, self.identity.fingerprint)))
+        if (
+            self.storage.message_exists(msg_id) or msg_id in session.seen_msg_ids
+        ):  # if already seen but retransmitted (e.g. lost MESSAGE_ACK)
+            try:  # ack but don't re-read
+                session.send(
+                    proto.add_padding(
+                        proto.build_message_ack(msg_id, self.identity.fingerprint)
+                    )
+                )
             except OSError:
-                logger.exception("OS error in _handle_incoming_message: session.send(proto.add_padding(proto.build_message_ack(msg_id, self.identity.fingerprint)))")
+                logger.exception(
+                    "OS error in _handle_incoming_message: session.send(proto.add_padding(proto.build_message_ack(msg_id, self.identity.fingerprint)))"
+                )
             return
 
-        header = ratchet_mod.Header(proto.unb64(packet["dh"]), packet["pn"], packet["chain_index"])
+        header = ratchet_mod.Header(
+            proto.unb64(packet["dh"]), packet["pn"], packet["chain_index"]
+        )
         aad = proto.message_aad(packet)
 
         # prepare -> decrypt -> commit under the session lock: the receive step can also change the SENDING chain
@@ -1084,72 +1314,125 @@ class NetworkManager:
         with session.lock:
             if not session.alive:
                 return
-            try:    # candidate step(s), not yet committed
+            try:  # candidate step(s), not yet committed
                 mk, commit = session.ratchet.prepare_receive(header)
             except ratchet_mod.RatchetError as e:
-                self._safe_callback(self.on_statusbar_message, session.contact_id, "chain desync beyond recovery, session closed")
-                logger.warning(f"Ratchet error from {session.contact_id[:16]}...: {e} (chain_index {packet['chain_index']}), killing session")
-                session.alive = False   # force a clean reconnect/re-handshake instead of stalling forever
+                self._safe_callback(
+                    self.on_statusbar_message,
+                    session.contact_id,
+                    "chain desync beyond recovery, session closed",
+                )
+                logger.warning(
+                    f"Ratchet error from {session.contact_id[:16]}...: {e} (chain_index {packet['chain_index']}), killing session"
+                )
+                session.alive = False  # force a clean reconnect/re-handshake instead of stalling forever
                 return
 
-            try:    # try decrypting
-                plaintext = crypto.decrypt_message(mk, proto.unb64(packet["nonce"]), proto.unb64(packet["ciphertext"]), aad)
-            except Exception:   # unable, could be corrupted or modified: ratchet state is untouched
-                self._safe_callback(self.on_statusbar_message, session.contact_id, "cannot decipher message, dropped")
-                logger.exception(f"Cannot decipher message from {session.contact_id[:16]}..., dropped")
+            try:  # try decrypting
+                plaintext = crypto.decrypt_message(
+                    mk,
+                    proto.unb64(packet["nonce"]),
+                    proto.unb64(packet["ciphertext"]),
+                    aad,
+                )
+            except (
+                Exception
+            ):  # unable, could be corrupted or modified: ratchet state is untouched
+                self._safe_callback(
+                    self.on_statusbar_message,
+                    session.contact_id,
+                    "cannot decipher message, dropped",
+                )
+                logger.exception(
+                    f"Cannot decipher message from {session.contact_id[:16]}..., dropped"
+                )
                 return
 
-            try:    # persist BEFORE advancing the ratchet: if the DB write fails nothing is consumed and no ACK is sent,
-                    # so the sender's retransmission (same chain_index) can be decrypted and stored again
-                self.storage.store_message(msg_id, session.contact_id, "in", packet["timestamp"], plaintext, peer_ip, unreceived=1)
+            try:  # persist BEFORE advancing the ratchet: if the DB write fails nothing is consumed and no ACK is sent,
+                # so the sender's retransmission (same chain_index) can be decrypted and stored again
+                self.storage.store_message(
+                    msg_id,
+                    session.contact_id,
+                    "in",
+                    packet["timestamp"],
+                    plaintext,
+                    peer_ip,
+                    unreceived=1,
+                )
             except Exception as e:
-                logger.exception(f"Cannot store message {msg_id} from {session.contact_id[:16]}...: {e}")
-                self._safe_callback(self.on_statusbar_message, session.contact_id, f"cannot store message, not acknowledged: {e}")
+                logger.exception(
+                    f"Cannot store message {msg_id} from {session.contact_id[:16]}..."
+                )
+                self._safe_callback(
+                    self.on_statusbar_message,
+                    session.contact_id,
+                    f"cannot store message, not acknowledged: {e}",
+                )
                 return
 
             try:
-                commit()    # decrypted AND stored: NOW advance the ratchet for real
-            except ratchet_mod.RatchetError as e:   # cannot happen while the session lock is held; fail closed anyway
-                logger.error(f"Ratchet commit refused for {session.contact_id[:16]}...: {e}, killing session")
+                commit()  # decrypted AND stored: NOW advance the ratchet for real
+            except (
+                ratchet_mod.RatchetError
+            ) as e:  # cannot happen while the session lock is held; fail closed anyway
+                logger.error(
+                    f"Ratchet commit refused for {session.contact_id[:16]}...: {e}, killing session"
+                )
                 session.alive = False
                 return
 
-        session.seen_msg_ids.add(msg_id)    # only mark seen once actually decrypted, so a failed attempt can be retried
+        session.seen_msg_ids.add(
+            msg_id
+        )  # only mark seen once actually decrypted, so a failed attempt can be retried
 
         # Put in UI the recieval
-        self._safe_callback(self.on_message, session.contact_id, plaintext, packet["timestamp"])  # already stored+committed: the ACK below must go out anyway
+        self._safe_callback(
+            self.on_message, session.contact_id, plaintext, packet["timestamp"]
+        )  # already stored+committed: the ACK below must go out anyway
 
-        try:    # send message ACK
-            session.send(proto.add_padding(proto.build_message_ack(msg_id, self.identity.fingerprint)))
+        try:  # send message ACK
+            session.send(
+                proto.add_padding(
+                    proto.build_message_ack(msg_id, self.identity.fingerprint)
+                )
+            )
         except OSError:
-            logger.exception("OS error in _handle_incoming_message: session.send(proto.add_padding(proto.build_message_ack(msg_id, self.identity.fingerprint)))")
+            logger.exception(
+                "OS error in _handle_incoming_message: session.send(proto.add_padding(proto.build_message_ack(msg_id, self.identity.fingerprint)))"
+            )
 
     def _dispatch_packet(self, session: Session, packet: dict, peer_ip: str) -> bool:
         """Handle one packet of a session. Returns False when the session must be closed"""
-        if packet["type"] == "MESSAGE": # message, handle with function
+        if packet["type"] == "MESSAGE":  # message, handle with function
             self._handle_incoming_message(session, packet, peer_ip)
-        elif packet["type"] == "MESSAGE_ACK":   # ack to message, pop from pending and delete from outbox
-            if packet["sender"] != session.peer_fingerprint:    # corrupted or MITM
+        elif (
+            packet["type"] == "MESSAGE_ACK"
+        ):  # ack to message, pop from pending and delete from outbox
+            if packet["sender"] != session.peer_fingerprint:  # corrupted or MITM
                 return True
             with self.pending_acks_lock:
                 entry = self.pending_acks.get(packet["id"])
                 if entry is not None and entry["contact_id"] != session.contact_id:
-                    return True     # ACK for ANOTHER contact's message: ignore
+                    return True  # ACK for ANOTHER contact's message: ignore
                 if entry is not None:
                     self.pending_acks.pop(packet["id"])
-            if entry is None:    # duplicate ACK: still never delete an outbox row that belongs to another contact
+            if (
+                entry is None
+            ):  # duplicate ACK: still never delete an outbox row that belongs to another contact
                 owner = self.storage.outbox_contact(packet["id"])
                 if owner is not None and owner != session.contact_id:
                     return True
-            self._safe_callback(self.on_statusbar_message, session.contact_id, f"ack:{packet['id']}")
-            if entry is not None and entry["retries"] == 0:    # Karn: only sample RTT from sends that were never retransmitted (unambiguous timing)
+            self._safe_callback(
+                self.on_statusbar_message, session.contact_id, f"ack:{packet['id']}"
+            )
+            if (
+                entry is not None and entry["retries"] == 0
+            ):  # Karn: only sample RTT from sends that were never retransmitted (unambiguous timing)
                 session.update_rtt(time.time() - entry["sent_at"])
             self.storage.delete_outbox(packet["id"])
             self._safe_callback(self.on_ack, session.contact_id, packet["id"])
-        elif packet["type"] == "CLOSE": # close session
-            if packet["sender"] != session.peer_fingerprint:    # corrupted or MITM
-                return True
-            return False
+        elif packet["type"] == "CLOSE":  # close session
+            return packet["sender"] != session.peer_fingerprint  # corrupted or MITM
         elif packet["type"] == "PRESENCE":  # presence, reply with PRESENCE_ACK
             self._handle_presence(session, packet, reply=True)
         elif packet["type"] == "PRESENCE_ACK":  # presence ack, set online
@@ -1158,13 +1441,15 @@ class NetworkManager:
 
     def _read_loop(self, session: Session, peer_ip: str):
         """Reading loop for a session"""
-        while session.alive and not self._stop.is_set():    # alive session
-            try:    # read any packet
+        while session.alive and not self._stop.is_set():  # alive session
+            try:  # read any packet
                 packet, frame_len = proto.read_packet(session.sock, session.wire_key)
             except proto.InvalidPacket:
                 break  # drop invalid packet, break reading loop
             except OSError:
-                logger.exception("OS error in _read_loop: packet = proto.read_packet(session.sock)")
+                logger.exception(
+                    "OS error in _read_loop: packet = proto.read_packet(session.sock)"
+                )
                 break
 
             if packet is None:  # no packet even without timeout, break loop
@@ -1172,14 +1457,18 @@ class NetworkManager:
 
             # Rate limit exceeded (bytes/timeframe)
             if not session.rate_limiter.allow(frame_len):
-                logger.warning(f"Rate limit exceeded by {session.contact_id[:16]}..., packet type {packet['type']} dropped")
+                logger.warning(
+                    f"Rate limit exceeded by {session.contact_id[:16]}..., packet type {packet['type']} dropped"
+                )
                 continue
 
             try:
                 if not self._dispatch_packet(session, packet, peer_ip):
                     break
-            except Exception:   # never let the reader thread die silently: leave the loop so the cleanup below always runs
-                logger.exception(f"Unexpected error handling a {packet.get('type')} packet from {session.contact_id[:16]}..., closing session")
+            except Exception:  # never let the reader thread die silently: leave the loop so the cleanup below always runs
+                logger.exception(
+                    f"Unexpected error handling a {packet.get('type')} packet from {session.contact_id[:16]}..., closing session"
+                )
                 break
 
         # If session isn't alive, end all sessions with peer and set peer as offline
@@ -1190,15 +1479,18 @@ class NetworkManager:
             if removed_current:
                 del self.sessions[session.contact_id]
             replacement = self.sessions.get(session.contact_id)
-            superseded = replacement is not None and replacement.alive    # a live newer session replaced this one
-        if removed_current or not superseded:   # do not report offline if a live replacement session owns the contact
+            superseded = (
+                replacement is not None and replacement.alive
+            )  # a live newer session replaced this one
+        if (
+            removed_current or not superseded
+        ):  # do not report offline if a live replacement session owns the contact
             self._safe_callback(self.on_status, session.contact_id, "offline")
 
         try:
             session.sock.close()
         except OSError:
             logger.exception("OS error in _read_loop: session.sock.close()")
-
 
     # Send & outbound
 
@@ -1210,7 +1502,9 @@ class NetworkManager:
         if msg_id is None:  # generate new message id if not present
             msg_id = proto.new_message_id()
         self.storage.enqueue_outgoing_message(msg_id, contact_id, proto.now_ms(), text)
-        threading.Thread(target=self._flush_outbox_for, args=(contact_id,), daemon=True).start()
+        threading.Thread(
+            target=self._flush_outbox_for, args=(contact_id,), daemon=True
+        ).start()
         return msg_id
 
     def _get_flush_lock(self, contact_id: str) -> threading.Lock:
@@ -1225,15 +1519,25 @@ class NetworkManager:
     def _flush_outbox_for(self, contact_id: str):
         """Flush outbox with an acquired lock"""
         lock = self._get_flush_lock(contact_id)
-        acquired = lock.acquire(timeout=_connect_budget(cv.is_onion_contact_id(contact_id)))
+        acquired = lock.acquire(
+            timeout=_connect_budget(cv.is_onion_contact_id(contact_id))
+        )
         if not acquired:
-            logger.warning(f"Flush lock timeout for {contact_id[:16]}...: another flush is still running, the outbox is retried automatically")
-            self._safe_callback(self.on_statusbar_message, contact_id, "Failed to flush outbox, lock is too busy: messages stay queued and are retried automatically")
+            logger.warning(
+                f"Flush lock timeout for {contact_id[:16]}...: another flush is still running, the outbox is retried automatically"
+            )
+            self._safe_callback(
+                self.on_statusbar_message,
+                contact_id,
+                "Failed to flush outbox, lock is too busy: messages stay queued and are retried automatically",
+            )
             return
         try:
             self._flush_outbox_for_locked(contact_id)
         except Exception:
-            logger.exception(f"Unexpected error flushing outbox for {contact_id[:16]}...")
+            logger.exception(
+                f"Unexpected error flushing outbox for {contact_id[:16]}..."
+            )
         finally:
             lock.release()
 
@@ -1241,26 +1545,40 @@ class NetworkManager:
         """Flush outbox for a specific contact"""
         contact = self.storage.get_contact(contact_id)
         if contact is None:
-            self._safe_callback(self.on_statusbar_message, contact_id, "Flushing failed: unknown contact")
+            self._safe_callback(
+                self.on_statusbar_message,
+                contact_id,
+                "Flushing failed: unknown contact",
+            )
             logger.warning(f"Flushing for unknown contact: {contact_id[:16]}...")
             return
-        if not self.storage.has_pending(contact_id):    # stale flush spawned before clear_chat: do not dial just to send nothing
+        if not self.storage.has_pending(
+            contact_id
+        ):  # stale flush spawned before clear_chat: do not dial just to send nothing
             return
 
-        try:    # connect first
+        try:  # connect first
             session = self._get_or_connect(contact)
-        except Exception as e:
-            self._safe_callback(self.on_statusbar_message, contact[0], f"Failed connection: {e}")
+        except Exception as e:  # noqa: BLE001 - report any connection failure in the status bar
+            self._safe_callback(
+                self.on_statusbar_message, contact[0], f"Failed connection: {e}"
+            )
             return
 
         try:
             pending = self.storage.pending_for(contact_id)
-        except Exception as e:
-            logger.exception(f"Failed to read pending messages for {contact_id[:16]}...: {e}")
-            self._safe_callback(self.on_statusbar_message, contact_id, "Failed to read outbox, messages stay queued and are retried automatically")
+        except Exception:
+            logger.exception(
+                f"Failed to read pending messages for {contact_id[:16]}..."
+            )
+            self._safe_callback(
+                self.on_statusbar_message,
+                contact_id,
+                "Failed to read outbox, messages stay queued and are retried automatically",
+            )
             return
 
-        for msg_id, text in pending:   # for every pending message
+        for msg_id, text in pending:  # for every pending message
             # Already sent on this live session: leave any retry to the ACK watchdog, which reuses the original
             # key/chain_index. Checking this also closes the race with a fast ACK that clears pending_acks
             # while the outbox row is not deleted yet (without it the message would be re-encrypted).
@@ -1268,45 +1586,87 @@ class NetworkManager:
                 continue
             with self.pending_acks_lock:
                 existing = self.pending_acks.get(msg_id)
-            if existing is not None and existing["session"] is session and existing["session"].alive:
+            if (
+                existing is not None
+                and existing["session"] is session
+                and existing["session"].alive
+            ):
                 continue
 
-            if len(text.encode("utf-8")) > proto.MAX_MESSAGE_BYTES:     # would not fit one padded packet: refuse BEFORE consuming a ratchet step
-                logger.error(f"Outbox message {msg_id} for {contact_id[:16]}... exceeds MAX_MESSAGE_BYTES, dropped")
-                self._safe_callback(self.on_statusbar_message, contact_id, "message too long, removed from outbox")
+            if (
+                len(text.encode("utf-8")) > proto.MAX_MESSAGE_BYTES
+            ):  # would not fit one padded packet: refuse BEFORE consuming a ratchet step
+                logger.error(
+                    f"Outbox message {msg_id} for {contact_id[:16]}... exceeds MAX_MESSAGE_BYTES, dropped"
+                )
+                self._safe_callback(
+                    self.on_statusbar_message,
+                    contact_id,
+                    "message too long, removed from outbox",
+                )
                 self.storage.delete_outbox(msg_id)
                 continue
 
-            with self._outbox_state_lock:   # atomic w.r.t. clear_chat(): either it ran before (message gone, skipped) or it runs after (and discards what is registered here)
-                if not self.storage.outbox_has(msg_id):     # cleared (or acknowledged) after the outbox was listed: never store/send it
+            with self._outbox_state_lock:  # atomic w.r.t. clear_chat(): either it ran before (message gone, skipped) or it runs after (and discards what is registered here)
+                if not self.storage.outbox_has(
+                    msg_id
+                ):  # cleared (or acknowledged) after the outbox was listed: never store/send it
                     continue
-                if self.storage.get_contact(contact_id) is None:    # contact revoked while this flush was running: never resurrect a history row
+                if (
+                    self.storage.get_contact(contact_id) is None
+                ):  # contact revoked while this flush was running: never resurrect a history row
                     continue
 
                 stored_timestamp = self.storage.get_message_timestamp(msg_id)
-                timestamp = stored_timestamp if stored_timestamp is not None else proto.now_ms()
-                try:    # persist BEFORE the irreversible steps (ratchet advance + socket write): a DB error leaves everything untouched and retryable
-                    self.storage.store_message(msg_id, contact_id, "out", timestamp, text)
+                timestamp = (
+                    stored_timestamp if stored_timestamp is not None else proto.now_ms()
+                )
+                try:  # persist BEFORE the irreversible steps (ratchet advance + socket write): a DB error leaves everything untouched and retryable
+                    self.storage.store_message(
+                        msg_id, contact_id, "out", timestamp, text
+                    )
                 except Exception as e:
-                    logger.exception(f"Cannot store outgoing message {msg_id}: {e}")
-                    self._safe_callback(self.on_statusbar_message, contact_id, f"Cannot store message, will retry: {e}")
+                    logger.exception(f"Cannot store outgoing message {msg_id}")
+                    self._safe_callback(
+                        self.on_statusbar_message,
+                        contact_id,
+                        f"Cannot store message, will retry: {e}",
+                    )
                     break
 
                 # Get send key
                 try:
                     mk, header = session.next_send_key()
-                except ratchet_mod.RatchetError:    # session destroyed under us (peer closed / shutdown): message stays in the outbox
+                except ratchet_mod.RatchetError:  # session destroyed under us (peer closed / shutdown): message stays in the outbox
                     session.alive = False
                     break
                 # Construct packet
-                partial = {"type": "MESSAGE", "id": msg_id, "sender": self.identity.fingerprint, "timestamp": timestamp,
-                           "chain_index": header.n, "dh": proto.b64(header.dh), "pn": header.pn}
+                partial = {
+                    "type": "MESSAGE",
+                    "id": msg_id,
+                    "sender": self.identity.fingerprint,
+                    "timestamp": timestamp,
+                    "chain_index": header.n,
+                    "dh": proto.b64(header.dh),
+                    "pn": header.pn,
+                }
                 aad = proto.message_aad(partial)
                 nonce, ct = crypto.encrypt_message(mk, text, aad)
-                packet = proto.build_message(msg_id, self.identity.fingerprint, timestamp, nonce, ct, header.n, header.dh, header.pn)
+                packet = proto.build_message(
+                    msg_id,
+                    self.identity.fingerprint,
+                    timestamp,
+                    nonce,
+                    ct,
+                    header.n,
+                    header.dh,
+                    header.pn,
+                )
                 packet = proto.add_padding(packet)
-                session.sent_msg_ids.add(msg_id)    # set before send so no concurrent flush can encrypt it again
-                with self.pending_acks_lock:    # register BEFORE send(): an ACK that wins the race must find its entry (no orphan, no needless retransmission)
+                session.sent_msg_ids.add(
+                    msg_id
+                )  # set before send so no concurrent flush can encrypt it again
+                with self.pending_acks_lock:  # register BEFORE send(): an ACK that wins the race must find its entry (no orphan, no needless retransmission)
                     self.pending_acks[msg_id] = {
                         "contact_id": contact_id,
                         "packet": packet,
@@ -1314,72 +1674,109 @@ class NetworkManager:
                         "session": session,
                         "retries": 0,
                     }
-            if not self.storage.outbox_has(msg_id):     # cleared between our check and the socket write: do not transmit it
+            if not self.storage.outbox_has(
+                msg_id
+            ):  # cleared between our check and the socket write: do not transmit it
                 continue
-            try:    # try to send packet (outside the lock: socket I/O can block)
+            try:  # try to send packet (outside the lock: socket I/O can block)
                 session.send(packet)
             except OSError as e:
-                with self.pending_acks_lock:    # not sent after all: nothing to wait an ACK for
+                with (
+                    self.pending_acks_lock
+                ):  # not sent after all: nothing to wait an ACK for
                     self.pending_acks.pop(msg_id, None)
-                session.sent_msg_ids.discard(msg_id)    # a future session may retry it
-                self._safe_callback(self.on_statusbar_message, contact_id, f"OS Error: sending message failed: {e}")
-                logger.warning(f"OS Error: sending message to {contact_id[:16]}... failed: {e}")
+                session.sent_msg_ids.discard(msg_id)  # a future session may retry it
+                self._safe_callback(
+                    self.on_statusbar_message,
+                    contact_id,
+                    f"OS Error: sending message failed: {e}",
+                )
+                logger.warning(
+                    f"OS Error: sending message to {contact_id[:16]}... failed: {e}"
+                )
                 self.storage.bump_attempts(msg_id)
                 session.alive = False
                 break
 
-
     ## ACK watchdog
 
-    def _requeue_unacked(self, msg_id: str, contact_id: str, expected_entry: dict = None):
+    def _requeue_unacked(
+        self, msg_id: str, contact_id: str, expected_entry: dict | None = None
+    ):
         """To use when the session dies while waiting for an ACK: remove the dead pending_acks entry; the message
         remains in the outbox and will be retried on a new session.
 
         When expected_entry is given, only remove it if it is still the current pending entry: a newer
         session may already have re-registered the same message id."""
         with self.pending_acks_lock:
-            if expected_entry is not None and self.pending_acks.get(msg_id) is not expected_entry:
+            if (
+                expected_entry is not None
+                and self.pending_acks.get(msg_id) is not expected_entry
+            ):
                 return
             self.pending_acks.pop(msg_id, None)
-        self._safe_callback(self.on_statusbar_message, contact_id, "connection lost waiting for message ack: message remains in outbox, will be retried on reconnect")
+        self._safe_callback(
+            self.on_statusbar_message,
+            contact_id,
+            "connection lost waiting for message ack: message remains in outbox, will be retried on reconnect",
+        )
 
     def _ack_watchdog_tick(self):
         """One scan of pending_acks: resend every message whose ACK is overdue"""
         now = time.time()
-        with self.pending_acks_lock:    # define "due" packets as ones without acks sent more than this session's backed-off RTO ago
+        with self.pending_acks_lock:  # define "due" packets as ones without acks sent more than this session's backed-off RTO ago
             due = [
-                (mid, entry) for mid, entry in self.pending_acks.items()
-                if now - entry["sent_at"] >= entry["session"].current_rto() * (2 ** min(entry["retries"], RTO_BACKOFF_CAP))
+                (mid, entry)
+                for mid, entry in self.pending_acks.items()
+                if now - entry["sent_at"]
+                >= entry["session"].current_rto()
+                * (2 ** min(entry["retries"], RTO_BACKOFF_CAP))
             ]
 
         for mid, entry in due:  # for every message to send again
-            try:    # one bad entry must not starve the others
+            try:  # one bad entry must not starve the others
                 session = entry["session"]
                 with self.pending_acks_lock:
-                    if self.pending_acks.get(mid) is not entry:    # replaced by a newer session after the snapshot
+                    if (
+                        self.pending_acks.get(mid) is not entry
+                    ):  # replaced by a newer session after the snapshot
                         continue
-                if not session.alive:   # session dies
-                    self._requeue_unacked(mid, entry["contact_id"], expected_entry=entry)
+                if not session.alive:  # session dies
+                    self._requeue_unacked(
+                        mid, entry["contact_id"], expected_entry=entry
+                    )
                     continue
-                with self.pending_acks_lock:    # cleared/dropped/replaced after the snapshot: never retransmit it
+                with (
+                    self.pending_acks_lock
+                ):  # cleared/dropped/replaced after the snapshot: never retransmit it
                     if self.pending_acks.get(mid) is not entry:
                         continue
-                try:    # send SAME EXACT packet (same nonce, same key, same chain_index...) to avoid wasting ratchet steps and possibly misaligning the chains
+                try:  # send SAME EXACT packet (same nonce, same key, same chain_index...) to avoid wasting ratchet steps and possibly misaligning the chains
                     session.send(entry["packet"])
                     updated = False
                     with self.pending_acks_lock:
-                        if self.pending_acks.get(mid) is entry:    # edit last sent timestamp and retries only if still current
+                        if (
+                            self.pending_acks.get(mid) is entry
+                        ):  # edit last sent timestamp and retries only if still current
                             entry["sent_at"] = time.time()
                             entry["retries"] += 1
                             updated = True
                     if updated:
-                        self._safe_callback(self.on_statusbar_message, entry["contact_id"], f"message not confirmed (rto={session.current_rto():.2f}s), re-sent (try {entry['retries']})")
+                        self._safe_callback(
+                            self.on_statusbar_message,
+                            entry["contact_id"],
+                            f"message not confirmed (rto={session.current_rto():.2f}s), re-sent (try {entry['retries']})",
+                        )
                 except OSError as e:
                     logger.warning(f"OS Error: retry for message {mid} failed: {e}")
                     session.alive = False
-                    self._requeue_unacked(mid, entry["contact_id"], expected_entry=entry)
+                    self._requeue_unacked(
+                        mid, entry["contact_id"], expected_entry=entry
+                    )
             except Exception:
-                logger.exception(f"ACK watchdog: unexpected error retrying message {mid}, will try again")
+                logger.exception(
+                    f"ACK watchdog: unexpected error retrying message {mid}, will try again"
+                )
 
     def _retry_outbox_for_live_sessions(self):
         """Safety net: re-flush the outbox of every contact with a live session. A flush can be skipped (lock timeout) or
@@ -1387,7 +1784,9 @@ class NetworkManager:
         with self.sessions_lock:
             live = [cid for cid, s in self.sessions.items() if s.alive]
         for cid in live:
-            if self._get_flush_lock(cid).locked():  # a flush is already running for this contact
+            if self._get_flush_lock(
+                cid
+            ).locked():  # a flush is already running for this contact
                 continue
             self._flush_if_online(cid)
 
@@ -1402,7 +1801,7 @@ class NetworkManager:
                     self._retry_outbox_for_live_sessions()
             except Exception:
                 logger.exception("ACK watchdog iteration failed, continuing")
-            time.sleep(ACK_WATCHDOG_INTERVAL)   # wait before re-scanning
+            time.sleep(ACK_WATCHDOG_INTERVAL)  # wait before re-scanning
 
     def start_ack_watchdog(self):
         """Watchdog for resending non-ACKed messages"""
@@ -1415,19 +1814,20 @@ class NetworkManager:
         self._closing.set()
         self._stop.set()
         self.stop_onion()
-        if self._listener_sock: # close sock
+        if self._listener_sock:  # close sock
             try:
                 self._listener_sock.close()
             except OSError:
                 logger.exception("OS Error: self._listener_sock.close()")
-                pass
 
-        with self.sessions_lock:    # kill and destroy all sessions
+        with self.sessions_lock:  # kill and destroy all sessions
             for s in self.sessions.values():
                 s.alive = False
                 s.destroy()
                 try:
-                    s.sock.shutdown(socket.SHUT_RDWR)   # close() alone does not wake a thread blocked in recv()
+                    s.sock.shutdown(
+                        socket.SHUT_RDWR
+                    )  # close() alone does not wake a thread blocked in recv()
                 except OSError:
                     pass
                 try:

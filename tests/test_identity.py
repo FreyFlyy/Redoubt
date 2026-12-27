@@ -25,10 +25,12 @@ def test_create_then_load_same_identity():
 
 def test_create_identity_refuses_to_overwrite_an_existing_identity():
     identity.create_identity("passphrase-123")
-    before = open(identity.IDENTITY_FILE, "rb").read()
+    with open(identity.IDENTITY_FILE, "rb") as f:
+        before = f.read()
     with pytest.raises(FileExistsError):
         identity.create_identity("another-passphrase-456")
-    assert open(identity.IDENTITY_FILE, "rb").read() == before
+    with open(identity.IDENTITY_FILE, "rb") as f:
+        assert f.read() == before
 
 
 def test_identity_file_permissions():
@@ -39,7 +41,9 @@ def test_identity_file_permissions():
     assert dir_mode == 0o700
 
 
-def test_create_identity_atomic_replace_failure_leaves_no_corruption_and_can_retry(monkeypatch):
+def test_create_identity_atomic_replace_failure_leaves_no_corruption_and_can_retry(
+    monkeypatch,
+):
     real_replace = identity.os.replace
 
     def fail_replace(src, dst):
@@ -60,6 +64,7 @@ def test_create_identity_atomic_replace_failure_leaves_no_corruption_and_can_ret
 def test_private_key_not_stored_in_clear():
     ident = identity.create_identity("passphrase-123")
     from redoubt import crypto
+
     raw_priv = crypto.private_key_to_raw(ident.private_key)
     with open(identity.IDENTITY_FILE, "rb") as f:
         assert raw_priv not in f.read()
@@ -67,12 +72,16 @@ def test_private_key_not_stored_in_clear():
 
 def test_wrong_passphrase_rejected():
     identity.create_identity("passphrase-123")
-    with pytest.raises(ValueError, match="Incorrect passphrase or corrupted identity file"):
+    with pytest.raises(
+        ValueError, match="Incorrect passphrase or corrupted identity file"
+    ):
         identity.load_identity("passphrase-124")
 
 
 def test_wrong_passphrase_error_is_both_invalid_tag_and_value_error():
-    assert issubclass(migration.WrongPassphraseError, InvalidTag) and issubclass(migration.WrongPassphraseError, ValueError)
+    assert issubclass(migration.WrongPassphraseError, InvalidTag) and issubclass(
+        migration.WrongPassphraseError, ValueError
+    )
 
 
 def test_wipe_makes_vault_key_unavailable():
@@ -105,19 +114,26 @@ def test_interactive_rejects_mismatch(monkeypatch):
 
 def test_interactive_wrong_passphrase_exits(monkeypatch, capsys):
     identity.create_identity("passphrase-123")
-    monkeypatch.setattr(identity.getpass, "getpass", lambda prompt="": "wrong-passphrase")
+    monkeypatch.setattr(
+        identity.getpass, "getpass", lambda prompt="": "wrong-passphrase"
+    )
     with pytest.raises(SystemExit):
         identity.load_or_create_identity_interactive()
     out = capsys.readouterr().out
-    assert "Wrong passphrase" in out and "System Error" not in out     # not reported as a system failure
+    assert (
+        "Wrong passphrase" in out and "System Error" not in out
+    )  # not reported as a system failure
 
 
 ## ---------------------------------------------------------------- migration tests
 
+
 def test_migration_from_old_format(tmp_path, vault_key, fast_kdf, monkeypatch):
     """Test that old-format identity.enc and redoubt.db are migrated transparently."""
     import json
+
     import sqlcipher3.dbapi2 as sqlcipher
+
     from redoubt import crypto, storage
 
     # Set up old-format paths
@@ -143,17 +159,27 @@ def test_migration_from_old_format(tmp_path, vault_key, fast_kdf, monkeypatch):
     fp = crypto.fingerprint_of(crypto.public_key_to_raw(priv.public_key()))
 
     # Create old-format database with some data
-    contact_data = {"name": "Old Contact", "ip": "10.0.0.1", "port": 60717, "public_key_b64": "cHVi"}
+    contact_data = {
+        "name": "Old Contact",
+        "ip": "10.0.0.1",
+        "port": 60717,
+        "public_key_b64": "cHVi",
+    }
     msg_data = {"text": "Old message", "peer_ip": "10.0.0.1"}
 
     old_conn = sqlcipher.connect(str(old_db_file), check_same_thread=False)
     old_conn.execute(f"PRAGMA key = \"x'{master_key.hex()}'\"")
     old_conn.executescript(storage.SCHEMA)
     old_blob = crypto.vault_encrypt(master_key, json.dumps(contact_data).encode())
-    old_conn.execute("INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)", (fp, "10.0.0.1", old_blob))
+    old_conn.execute(
+        "INSERT INTO contacts (fingerprint, ip, encrypted_blob) VALUES (?, ?, ?)",
+        (fp, "10.0.0.1", old_blob),
+    )
     old_blob = crypto.vault_encrypt(master_key, json.dumps(msg_data).encode())
-    old_conn.execute("INSERT INTO messages (id, contact_fingerprint, direction, timestamp, encrypted_blob, unreceived) VALUES (?, ?, ?, ?, ?, ?)",
-                     ("old-msg", fp, "in", 1000, old_blob, 1))
+    old_conn.execute(
+        "INSERT INTO messages (id, contact_fingerprint, direction, timestamp, encrypted_blob, unreceived) VALUES (?, ?, ?, ?, ?, ?)",
+        ("old-msg", fp, "in", 1000, old_blob, 1),
+    )
     old_conn.commit()
     old_conn.close()
 
@@ -220,8 +246,12 @@ def test_migration_fresh_identity_no_db(tmp_path, monkeypatch):
 
     # Load identity - should migrate identity file only
     loaded_ident = identity.load_identity(passphrase)
-    assert loaded_ident.fingerprint == crypto.fingerprint_of(crypto.public_key_to_raw(priv.public_key()))
+    assert loaded_ident.fingerprint == crypto.fingerprint_of(
+        crypto.public_key_to_raw(priv.public_key())
+    )
 
     # Database should be created fresh on first Storage access
-    store = storage.Storage(loaded_ident.vault_key, db_path=str(old_identity_dir / "redoubt.db"))
+    store = storage.Storage(
+        loaded_ident.vault_key, db_path=str(old_identity_dir / "redoubt.db")
+    )
     assert store.get_contact("a" * 64) is None

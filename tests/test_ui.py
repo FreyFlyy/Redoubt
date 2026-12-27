@@ -1,4 +1,5 @@
 """Coverage and edge-case tests for redoubt/ui.py (real widgets driven headless)."""
+
 import asyncio
 import contextlib
 from datetime import datetime
@@ -6,9 +7,28 @@ from types import SimpleNamespace
 
 import pytest
 from rich.text import Text
-from textual.widgets import Button, Input, Label, ListView, OptionList, RichLog, Static, Switch
+from textual.widgets import (
+    Button,
+    Input,
+    Label,
+    ListView,
+    OptionList,
+    RichLog,
+    Static,
+    Switch,
+)
 
-from redoubt import contact_validation as cv, crypto, identity as idmod, onion, onion_service as osvc, protocol as proto, storage as st, ui, update_check
+from redoubt import contact_validation as cv
+from redoubt import (
+    crypto,
+    onion,
+    ui,
+    update_check,
+)
+from redoubt import identity as idmod
+from redoubt import onion_service as osvc
+from redoubt import protocol as proto
+from redoubt import storage as st
 
 ADDR = onion.address_from_seed(bytes(range(32)))
 
@@ -30,17 +50,25 @@ class FakeNet:
 
 class FakeOnion:
     """OnionService stand-in with a scripted outcome for enable()"""
+
     def __init__(self, outcome=osvc.READY, address=None, message=""):
-        self.state, self.message, self.address, self.outcome = osvc.OFF, message, address, outcome
+        self.state, self.message, self.address, self.outcome = (
+            osvc.OFF,
+            message,
+            address,
+            outcome,
+        )
         self.enabled = self.disabled = 0
         self.tor = None
 
     busy = property(lambda s: s.state in osvc.BUSY_STATES)
-    status_text = property(lambda s: {
-        "off": "Off",
-        "ready": "Online: onion service published",
-        "need_install": "Tor is not installed",
-    }.get(s.state, s.state))
+    status_text = property(
+        lambda s: {
+            "off": "Off",
+            "ready": "Online: onion service published",
+            "need_install": "Tor is not installed",
+        }.get(s.state, s.state)
+    )
 
     def enable(self):
         self.enabled += 1
@@ -94,28 +122,41 @@ def _make_app(ident, store, net=None, onion=None):
 
 ## ---------------------------------------------------------------- settings / ContactItem
 
+
 def test_save_settings_ignores_chmod_and_cleanup_failures(monkeypatch, tmp_path):
     settings = tmp_path / "settings.json"
     monkeypatch.setattr(ui, "SETTINGS_FILE", str(settings))
-    monkeypatch.setattr(ui.os, "chmod", lambda path, mode: (_ for _ in ()).throw(OSError("no chmod")))
+    monkeypatch.setattr(
+        ui.os, "chmod", lambda path, mode: (_ for _ in ()).throw(OSError("no chmod"))
+    )
     ui.save_settings({"a": 1})
     assert ui.load_settings() == {"a": 1}
 
-    monkeypatch.setattr(ui.os, "remove", lambda path: (_ for _ in ()).throw(OSError("no remove")))
-    ui.save_settings({"bad": object()})          # json.dump fails, cleanup fails: must not raise
+    monkeypatch.setattr(
+        ui.os, "remove", lambda path: (_ for _ in ()).throw(OSError("no remove"))
+    )
+    ui.save_settings(
+        {"bad": object()}
+    )  # json.dump fails, cleanup fails: must not raise
     assert ui.load_settings() == {"a": 1}
 
 
 def test_contact_item_preview_truncation_escapes_markup(monkeypatch):
     monkeypatch.setattr(
-        ui.ContactItem, "app",
-        SimpleNamespace(current_theme=SimpleNamespace(success="green")), raising=False,
+        ui.ContactItem,
+        "app",
+        SimpleNamespace(current_theme=SimpleNamespace(success="green")),
+        raising=False,
     )
-    item = ui.ContactItem("f" * 64, "Bob", preview="x" * 40, preview_time="12:00", unread_count=0)
+    item = ui.ContactItem(
+        "f" * 64, "Bob", preview="x" * 40, preview_time="12:00", unread_count=0
+    )
     plain = Text.from_markup(item.format_label()).plain
     assert "x" * 17 + "..." in plain and "x" * 20 not in plain
 
-    item = ui.ContactItem("f" * 64, "Bob", preview="[red]hello", preview_time="12:00", unread_count=2)
+    item = ui.ContactItem(
+        "f" * 64, "Bob", preview="[red]hello", preview_time="12:00", unread_count=2
+    )
     plain = Text.from_markup(item.format_label()).plain
     assert "[red]hello" in plain and "[ NEW ]" in plain
 
@@ -144,15 +185,20 @@ def test_contact_item_set_status_and_unread_update_the_label(env):
             text = str(item.query_one("#contact_text", Label).render())
             assert "○" in text and "(3)" not in text
             assert item.unread_count == 0
+
     run(go())
 
 
 ## ---------------------------------------------------------------- simple modals
 
-@pytest.mark.parametrize("screen_cls, expected", [
-    (ui.ConfirmClearScreen, "clear all chat"),
-    (ui.ConfirmQuitScreen, "quit Redoubt"),
-])
+
+@pytest.mark.parametrize(
+    "screen_cls, expected",
+    [
+        (ui.ConfirmClearScreen, "clear all chat"),
+        (ui.ConfirmQuitScreen, "quit Redoubt"),
+    ],
+)
 def test_confirm_clear_and_quit_screens_yes_no(env, screen_cls, expected):
     ident, store = env
 
@@ -167,6 +213,7 @@ def test_confirm_clear_and_quit_screens_yes_no(env, screen_cls, expected):
                 app.screen.query_one(f"#{button_id}", Button).press()
                 await settle(pilot, 4)
                 assert results[-1] is value
+
     run(go())
 
 
@@ -193,6 +240,7 @@ def test_confirm_screen_yes_no_and_escape(env):
             app.screen.action_no()
             await settle(pilot, 4)
             assert results[-1] is False
+
     run(go())
 
 
@@ -207,7 +255,9 @@ def test_menu_screen_options_click_outside_and_close(env):
             await settle(pilot, 4)
             screen = app.screen
             assert screen.query_one("#main_menu", OptionList).has_focus
-            event = SimpleNamespace(option=SimpleNamespace(id="settings"), stop=lambda: None)
+            event = SimpleNamespace(
+                option=SimpleNamespace(id="settings"), stop=lambda: None
+            )
             screen.on_option_list_option_selected(event)
             await settle(pilot, 4)
             assert results[-1] == "settings"
@@ -222,7 +272,10 @@ def test_menu_screen_options_click_outside_and_close(env):
             app.push_screen(ui.MenuScreen(), results.append)
             await settle(pilot, 4)
             screen = app.screen
-            screen.get_widget_at = lambda x, y: (screen, None)      # click outside the dropdown
+            screen.get_widget_at = lambda x, y: (
+                screen,
+                None,
+            )  # click outside the dropdown
             screen.on_click(SimpleNamespace(screen_x=1, screen_y=1))
             await settle(pilot, 4)
             assert results[-1] is None
@@ -231,20 +284,29 @@ def test_menu_screen_options_click_outside_and_close(env):
             await settle(pilot, 4)
             screen = app.screen
             count_before = len(results)
-            screen.get_widget_at = lambda x, y: (object(), None)    # click on a child widget: keep menu open
+            screen.get_widget_at = lambda x, y: (
+                object(),
+                None,
+            )  # click on a child widget: keep menu open
             screen.on_click(SimpleNamespace(screen_x=1, screen_y=1))
             await settle(pilot, 2)
-            assert isinstance(app.screen, ui.MenuScreen) and len(results) == count_before
+            assert (
+                isinstance(app.screen, ui.MenuScreen) and len(results) == count_before
+            )
+
     run(go())
 
 
-@pytest.mark.parametrize("screen_factory", [
-    lambda ident: ui.AboutScreen(),
-    lambda ident: ui.ShowCardScreen(ident),
-    lambda ident: ui.ShowCardScreen(ident, onion_address=ADDR),
-    lambda ident: ui.VersionNoticeScreen("1.0.0", "1.0.1", "update"),
-    lambda ident: ui.VersionNoticeScreen("1.0.1", "1.0.0", "regression"),
-])
+@pytest.mark.parametrize(
+    "screen_factory",
+    [
+        lambda ident: ui.AboutScreen(),
+        lambda ident: ui.ShowCardScreen(ident),
+        lambda ident: ui.ShowCardScreen(ident, onion_address=ADDR),
+        lambda ident: ui.VersionNoticeScreen("1.0.0", "1.0.1", "update"),
+        lambda ident: ui.VersionNoticeScreen("1.0.1", "1.0.0", "regression"),
+    ],
+)
 def test_simple_modals_close_button_and_action(env, screen_factory):
     ident, store = env
 
@@ -266,6 +328,7 @@ def test_simple_modals_close_button_and_action(env, screen_factory):
                 app.screen.action_close()
             await settle(pilot, 4)
             assert results[-1] is None
+
     run(go())
 
 
@@ -279,6 +342,7 @@ def test_show_card_screen_without_onion_address_has_no_onion_label(env):
             await settle(pilot, 4)
             assert len(app.screen.query("#card_onion")) == 0
             assert len(app.screen.query("#card_fingerprint")) == 1
+
     run(go())
 
 
@@ -299,6 +363,7 @@ def test_version_notice_screen_texts(env):
             await settle(pilot, 4)
             text = str(app.screen.query_one(Label).render())
             assert "Possible regression" in text and "withdrawn" in text
+
     run(go())
 
 
@@ -321,6 +386,7 @@ def test_confirm_revoke_screen_escapes_name_and_supports_no(env):
             app.screen.query_one("#yes", Button).press()
             await settle(pilot, 4)
             assert results[-1] is True
+
     run(go())
 
 
@@ -345,12 +411,16 @@ def test_confirm_dialogs_escape_cancels_without_destructive_action(env):
             await settle(pilot, 4)
             await pilot.press("escape")
             await settle(pilot, 4)
-            assert results[-1] is False and not isinstance(app.screen, ui.ConfirmRevokeScreen)
+            assert results[-1] is False and not isinstance(
+                app.screen, ui.ConfirmRevokeScreen
+            )
         assert store.get_contact(fp) is not None and store.get_history(fp)
+
     run(go())
 
 
 ## ---------------------------------------------------------------- ContactListScreen
+
 
 def test_contact_list_empty_closes(env):
     ident, store = env
@@ -361,8 +431,12 @@ def test_contact_list_empty_closes(env):
         async with app.run_test(size=(120, 50)) as pilot:
             app.push_screen(ui.ContactListScreen([]), results.append)
             await settle(pilot, 4)
-            assert "No saved contacts" in str(app.screen.query_one("#cl_empty", Label).render())
-            app.screen.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="unknown"), stop=lambda: None))
+            assert "No saved contacts" in str(
+                app.screen.query_one("#cl_empty", Label).render()
+            )
+            app.screen.on_button_pressed(
+                SimpleNamespace(button=SimpleNamespace(id="unknown"), stop=lambda: None)
+            )
             await settle(pilot, 2)
             assert isinstance(app.screen, ui.ContactListScreen) and results == []
             app.screen.query_one("#cl_close", Button).press()
@@ -374,6 +448,7 @@ def test_contact_list_empty_closes(env):
             app.screen.action_close()
             await settle(pilot, 4)
             assert results[-1] is None
+
     run(go())
 
 
@@ -399,9 +474,12 @@ def test_contact_list_revoke_confirm_removes_rows_and_shows_empty_label(env):
             buttons[0].press()
             await settle(pilot, 4)
             assert isinstance(app.screen, ui.ConfirmRevokeScreen)
-            app.screen.query_one("#no", Button).press()      # cancelled: nothing removed
+            app.screen.query_one("#no", Button).press()  # cancelled: nothing removed
             await settle(pilot, 4)
-            assert store.get_contact(fp1) is not None and len(list(app.screen.query(ui.RevokeButton))) == 2
+            assert (
+                store.get_contact(fp1) is not None
+                and len(list(app.screen.query(ui.RevokeButton))) == 2
+            )
 
             buttons[0].press()
             await settle(pilot, 4)
@@ -411,7 +489,7 @@ def test_contact_list_revoke_confirm_removes_rows_and_shows_empty_label(env):
             assert len(list(app.screen.query(ui.RevokeButton))) == 1
             assert len(app.screen.query("#cl_empty")) == 0
 
-            remaining = list(app.screen.query(ui.RevokeButton))[0]
+            remaining = next(iter(app.screen.query(ui.RevokeButton)))
             remaining.press()
             await settle(pilot, 4)
             app.screen.query_one("#yes", Button).press()
@@ -423,10 +501,12 @@ def test_contact_list_revoke_confirm_removes_rows_and_shows_empty_label(env):
             app.screen.query_one("#cl_close", Button).press()
             await settle(pilot, 4)
             assert results[-1] is None
+
     run(go())
 
 
 ## ---------------------------------------------------------------- AddContactScreen
+
 
 def test_add_contact_form_enter_navigation_submits_and_cancel_paths(env, monkeypatch):
     ident, store = env
@@ -464,21 +544,31 @@ def test_add_contact_form_enter_navigation_submits_and_cancel_paths(env, monkeyp
             assert results[-1] is None
 
             # storage failure keeps the form open and shows a generic error
-            monkeypatch.setattr(store, "add_contact", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("disk full")))
+            monkeypatch.setattr(
+                store,
+                "add_contact",
+                lambda *a, **k: (_ for _ in ()).throw(RuntimeError("disk full")),
+            )
             pub2, fp2 = card()
             app.push_screen(ui.AddContactScreen(store, ident), results.append)
             await settle(pilot, 4)
             screen = app.screen
-            for fid, val in zip(ui.AddContactScreen.FIELD_ORDER, ("Alice", "10.0.0.2", pub2, fp2)):
+            for fid, val in zip(
+                ui.AddContactScreen.FIELD_ORDER, ("Alice", "10.0.0.2", pub2, fp2)
+            ):
                 screen.query_one(f"#{fid}", Input).value = val
             screen.query_one("#form_add", Button).press()
             await settle(pilot, 6)
-            assert "Cannot save the contact" in str(screen.query_one("#form_error", Static).render())
+            assert "Cannot save the contact" in str(
+                screen.query_one("#form_error", Static).render()
+            )
             assert len(results) == 3
+
     run(go())
 
 
 ## ---------------------------------------------------------------- SettingsScreen
+
 
 def test_settings_screen_without_onion_switch_persistence_and_close(env):
     ident, store = env
@@ -490,7 +580,9 @@ def test_settings_screen_without_onion_switch_persistence_and_close(env):
             app.push_screen(ui.SettingsScreen(), results.append)
             await settle(pilot, 4)
             screen = app.screen
-            assert "unavailable" in str(screen.query_one("#tor_status", Static).render())
+            assert "unavailable" in str(
+                screen.query_one("#tor_status", Static).render()
+            )
             assert str(screen.query_one("#onion_address", Static).render()) == ""
             assert screen.query_one("#new_onion", Button).disabled
             assert screen.query_one("#use_tor_switch", Switch).value is False
@@ -504,7 +596,13 @@ def test_settings_screen_without_onion_switch_persistence_and_close(env):
             assert app.onion is None
 
             before = ui.load_settings()
-            screen.on_switch_changed(SimpleNamespace(switch=SimpleNamespace(id="other_switch"), value=True, stop=lambda: None))
+            screen.on_switch_changed(
+                SimpleNamespace(
+                    switch=SimpleNamespace(id="other_switch"),
+                    value=True,
+                    stop=lambda: None,
+                )
+            )
             assert ui.load_settings() == before
 
             screen.query_one("#close", Button).press()
@@ -516,6 +614,7 @@ def test_settings_screen_without_onion_switch_persistence_and_close(env):
             app.screen.action_close()
             await settle(pilot, 4)
             assert results[-1] is None
+
     run(go())
 
 
@@ -534,7 +633,11 @@ def test_settings_screen_onion_error_state_and_regenerate_failure(env, monkeypat
             assert "retry" in rendered and "error" in rendered
             assert not screen.query_one("#new_onion", Button).disabled
 
-            monkeypatch.setattr(fake, "regenerate_key", lambda: (_ for _ in ()).throw(RuntimeError("nope")))
+            monkeypatch.setattr(
+                fake,
+                "regenerate_key",
+                lambda: (_ for _ in ()).throw(RuntimeError("nope")),
+            )
             screen.query_one("#new_onion", Button).press()
             await settle(pilot, 4)
             assert isinstance(app.screen, ui.ConfirmScreen)
@@ -543,6 +646,7 @@ def test_settings_screen_onion_error_state_and_regenerate_failure(env, monkeypat
             statusbar = str(app.query_one("#statusbar", Static).render())
             assert "Cannot create a new onion address: nope" in statusbar
             assert screen.query_one("#new_onion", Button) is not None
+
     run(go())
 
 
@@ -550,7 +654,9 @@ def test_settings_enables_new_onion_address_for_an_invalid_stored_key(env, monke
     ident, store = env
     store.set_secret(osvc.SECRET_NAME, b"short")
     onion = osvc.OnionService(store, FakeNet())
-    monkeypatch.setattr(osvc.tor_manager, "find_tor_binary", lambda *a, **k: "/bin/true")
+    monkeypatch.setattr(
+        osvc.tor_manager, "find_tor_binary", lambda *a, **k: "/bin/true"
+    )
 
     assert onion.enable() is False
     assert onion.state == osvc.ERROR
@@ -565,7 +671,10 @@ def test_settings_enables_new_onion_address_for_an_invalid_stored_key(env, monke
             screen = app.screen
             btn = screen.query_one("#new_onion", Button)
             assert not btn.disabled
-            assert "invalid" in str(screen.query_one("#onion_address", Static).render()).lower()
+            assert (
+                "invalid"
+                in str(screen.query_one("#onion_address", Static).render()).lower()
+            )
 
             btn.press()
             await settle(pilot, 4)
@@ -575,14 +684,18 @@ def test_settings_enables_new_onion_address_for_an_invalid_stored_key(env, monke
             assert onion.state != osvc.ERROR
             assert onion.address is not None
             assert onion.stored_key_status == osvc.KEY_VALID
+
     run(go())
 
 
 ## ---------------------------------------------------------------- TorSetupScreen
 
+
 def test_tor_setup_screen_manual_plan_check_and_cancel(env, monkeypatch):
     ident, store = env
-    plan = ui.tor_manager.InstallPlan("Manual install", manual="install tor yourself", note="a note")
+    plan = ui.tor_manager.InstallPlan(
+        "Manual install", manual="install tor yourself", note="a note"
+    )
     monkeypatch.setattr(ui.tor_manager, "get_install_plan", lambda *a, **k: plan)
     monkeypatch.setattr(ui.tor_manager, "find_tor_binary", lambda *a, **k: None)
 
@@ -595,15 +708,20 @@ def test_tor_setup_screen_manual_plan_check_and_cancel(env, monkeypatch):
             screen = app.screen
             assert len(screen.query("#install")) == 0
             assert "a note" in " ".join(str(w.render()) for w in screen.query(Static))
-            screen.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="unknown"), stop=lambda: None))
+            screen.on_button_pressed(
+                SimpleNamespace(button=SimpleNamespace(id="unknown"), stop=lambda: None)
+            )
             await settle(pilot, 2)
             assert isinstance(app.screen, ui.TorSetupScreen)
             screen.query_one("#check", Button).press()
             await settle(pilot, 4)
-            assert "still not found" in str(screen.query_one("#tor_result", Static).render())
+            assert "still not found" in str(
+                screen.query_one("#tor_result", Static).render()
+            )
             screen.action_cancel()
             await settle(pilot, 4)
             assert results[-1] is False
+
     run(go())
 
 
@@ -611,7 +729,9 @@ def test_tor_setup_screen_install_paths(env, monkeypatch):
     ident, store = env
     plan = ui.tor_manager.InstallPlan("Auto install", commands=[["echo", "tor"]])
     monkeypatch.setattr(ui.tor_manager, "get_install_plan", lambda *a, **k: plan)
-    monkeypatch.setattr("builtins.input", lambda prompt="": (_ for _ in ()).throw(EOFError()))
+    monkeypatch.setattr(
+        "builtins.input", lambda prompt="": (_ for _ in ()).throw(EOFError())
+    )
     monkeypatch.setattr(ui.tor_manager, "run_install_plan", lambda plan: True)
 
     async def go():
@@ -627,17 +747,23 @@ def test_tor_setup_screen_install_paths(env, monkeypatch):
             class Unsupported:
                 def __enter__(self):
                     raise ui.SuspendNotSupported()
+
                 def __exit__(self, *a):
                     return False
 
             monkeypatch.setattr(app, "suspend", lambda: Unsupported())
             screen.query_one("#install", Button).press()
             await settle(pilot, 4)
-            assert "cannot be suspended" in str(screen.query_one("#tor_result", Static).render()).lower()
+            assert (
+                "cannot be suspended"
+                in str(screen.query_one("#tor_result", Static).render()).lower()
+            )
 
             # successful install, Tor found -> dismiss True
             monkeypatch.setattr(app, "suspend", lambda: contextlib.nullcontext())
-            monkeypatch.setattr(ui.tor_manager, "find_tor_binary", lambda *a, **k: "/usr/bin/tor")
+            monkeypatch.setattr(
+                ui.tor_manager, "find_tor_binary", lambda *a, **k: "/usr/bin/tor"
+            )
             screen.query_one("#install", Button).press()
             await settle(pilot, 6)
             assert results[-1] is True
@@ -649,14 +775,18 @@ def test_tor_setup_screen_install_paths(env, monkeypatch):
             screen = app.screen
             screen.query_one("#install", Button).press()
             await settle(pilot, 6)
-            assert "still not found after the installation" in str(screen.query_one("#tor_result", Static).render())
+            assert "still not found after the installation" in str(
+                screen.query_one("#tor_result", Static).render()
+            )
             screen.query_one("#cancel", Button).press()
             await settle(pilot, 4)
             assert results[-1] is False
+
     run(go())
 
 
 ## ---------------------------------------------------------------- RedoubtApp actions
+
 
 def test_app_menu_button_menu_settings_and_popup_guard(env):
     ident, store = env
@@ -685,9 +815,10 @@ def test_app_menu_button_menu_settings_and_popup_guard(env):
             await settle(pilot, 4)
             assert isinstance(app.screen, ui.MenuScreen)
             before = len(app.screen_stack)
-            app.action_open_menu()               # popup already open: no second dropdown
+            app.action_open_menu()  # popup already open: no second dropdown
             await settle(pilot, 2)
             assert len(app.screen_stack) == before
+
     run(go())
 
 
@@ -708,14 +839,19 @@ def test_app_toggle_theme_updates_sidebar_and_open_history(env):
             app.action_toggle_theme()
             await settle(pilot, 3)
             assert app.theme != before_theme
-            assert "Bob" in str(app._items[fp].query_one("#contact_text", Label).render())
+            assert "Bob" in str(
+                app._items[fp].query_one("#contact_text", Label).render()
+            )
             log = app.query_one("#chatlog", RichLog)
             rendered = "\n".join(getattr(line, "text", str(line)) for line in log.lines)
             assert "Chat with Bob" in rendered
+
     run(go())
 
 
-def test_action_toggle_theme_persists_immediately_and_refreshes_byte_counter(env, monkeypatch):
+def test_action_toggle_theme_persists_immediately_and_refreshes_byte_counter(
+    env, monkeypatch
+):
     ident, store = env
 
     async def go():
@@ -737,8 +873,11 @@ def test_action_toggle_theme_persists_immediately_and_refreshes_byte_counter(env
             app.action_toggle_theme()
             await settle(pilot, 2)
             assert app.theme != before
-            assert ui.load_settings()["theme"] == app.theme      # saved without quit_confirmed()
+            assert (
+                ui.load_settings()["theme"] == app.theme
+            )  # saved without quit_confirmed()
             assert refreshed == ["hello"]
+
     run(go())
 
 
@@ -753,7 +892,7 @@ def test_app_clear_chat_action_and_confirmed_updates_item(env):
         async with app.run_test(size=(120, 50)) as pilot:
             await settle(pilot, 6)
             app.current_contact = None
-            app.action_clear_chat()                 # no contact selected: no dialog
+            app.action_clear_chat()  # no contact selected: no dialog
             await settle(pilot, 2)
             assert len(app.screen_stack) == 1
 
@@ -771,7 +910,12 @@ def test_app_clear_chat_action_and_confirmed_updates_item(env):
             await settle(pilot, 6)
             assert store.get_history(fp) == []
             item = app._items[fp]
-            assert item.preview == "" and item.preview_time == "" and item.unread_count == 0
+            assert (
+                item.preview == ""
+                and item.preview_time == ""
+                and item.unread_count == 0
+            )
+
     run(go())
 
 
@@ -798,9 +942,13 @@ def test_app_request_quit_and_quit_confirmed_saves_theme(env, monkeypatch):
             app.screen.query_one("#yes", Button).press()
             await settle(pilot, 4)
             assert exits == [()]
-            assert ui.load_settings() == {"theme": "nord", ui.SETTING_CHECK_VERSION: True}
+            assert ui.load_settings() == {
+                "theme": "nord",
+                ui.SETTING_CHECK_VERSION: True,
+            }
             app.quit_confirmed(False)
             assert exits == [()]
+
     run(go())
 
 
@@ -837,6 +985,7 @@ def test_app_revoke_contact_handles_network_errors_and_current_chat(env):
             await settle(pilot, 4)
             assert store.get_contact(fp2) is None
             assert "revoked" in str(app.query_one("#statusbar", Static).render())
+
     run(go())
 
 
@@ -846,7 +995,9 @@ def test_set_use_tor_without_onion_and_start_onion_noops(env, monkeypatch):
     app_none.set_use_tor(True)
     assert ui.load_settings()[ui.SETTING_USE_TOR] is True
     calls = []
-    monkeypatch.setattr(app_none, "run_worker", lambda fn, *a, **k: calls.append((fn, k)))
+    monkeypatch.setattr(
+        app_none, "run_worker", lambda fn, *a, **k: calls.append((fn, k))
+    )
     app_none.start_onion()
     assert calls == []
 
@@ -879,15 +1030,16 @@ def test_onion_disable_done_reconciles_a_pending_toggle_on(env, monkeypatch):
             await settle(pilot, 4)
             ui.save_settings({ui.SETTING_USE_TOR: True})
             fake.state = osvc.OFF
-            app._onion_disable_done()       # desired state is ON, actual OFF: re-apply
+            app._onion_disable_done()  # desired state is ON, actual OFF: re-apply
             await settle(pilot, 2)
             assert started == [True]
 
             started.clear()
             ui.save_settings({ui.SETTING_USE_TOR: False})
-            app._onion_disable_done()       # desired state is OFF: do not restart Tor
+            app._onion_disable_done()  # desired state is OFF: do not restart Tor
             await settle(pilot, 2)
             assert started == []
+
     run(go())
 
 
@@ -897,20 +1049,28 @@ def test_enable_disable_workers_handle_exceptions_and_closed_app(env, monkeypatc
     app = _make_app(ident, store, onion=fake)
     calls = []
     monkeypatch.setattr(app, "call_from_thread", lambda fn, *a: calls.append((fn, a)))
-    monkeypatch.setattr(fake, "enable", lambda: (_ for _ in ()).throw(RuntimeError("enable boom")))
+    monkeypatch.setattr(
+        fake, "enable", lambda: (_ for _ in ()).throw(RuntimeError("enable boom"))
+    )
     app._enable_onion_worker()
     assert calls[0][0] == app._onion_enable_done
 
     calls.clear()
-    monkeypatch.setattr(fake, "disable", lambda: (_ for _ in ()).throw(RuntimeError("disable boom")))
+    monkeypatch.setattr(
+        fake, "disable", lambda: (_ for _ in ()).throw(RuntimeError("disable boom"))
+    )
     app._disable_onion_worker()
     assert calls[0][0] == app._onion_disable_done
 
-    monkeypatch.setattr(app, "call_from_thread", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("app closed")))
+    monkeypatch.setattr(
+        app,
+        "call_from_thread",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("app closed")),
+    )
     app._enable_onion_worker()
     app._disable_onion_worker()
 
-    app._onion_enable_done()      # app not running: ignored
+    app._onion_enable_done()  # app not running: ignored
     app._onion_disable_done()
 
 
@@ -934,7 +1094,7 @@ def test_onion_enable_done_states(env):
             await settle(pilot, 4)
             assert isinstance(app.screen, ui.TorSetupScreen)
             before = len(app.screen_stack)
-            app._onion_enable_done()              # helper already open: not pushed twice
+            app._onion_enable_done()  # helper already open: not pushed twice
             await settle(pilot, 2)
             assert len(app.screen_stack) == before
             app.screen.action_cancel()
@@ -952,6 +1112,7 @@ def test_onion_enable_done_states(env):
             app._onion_enable_done()
             await settle(pilot, 2)
             assert "sentinel" in str(statusbar.render())
+
     run(go())
 
 
@@ -963,7 +1124,7 @@ def test_contact_added_none_is_ignored_and_ready_onion_has_no_tor_off_note(env):
         fake = FakeOnion(outcome=osvc.READY, address=ADDR)
         fake.state = osvc.READY
         app = _make_app(ident, store, onion=fake)
-        app.contact_added(None)               # no-op, does not touch widgets
+        app.contact_added(None)  # no-op, does not touch widgets
         async with app.run_test(size=(120, 50)) as pilot:
             await settle(pilot, 4)
             store.add_contact(fp, "Bob", "10.0.0.1", 60717, pub)
@@ -971,23 +1132,33 @@ def test_contact_added_none_is_ignored_and_ready_onion_has_no_tor_off_note(env):
             await settle(pilot, 4)
             statusbar = str(app.query_one("#statusbar", Static).render())
             assert "(On) Bob" in statusbar and "Tor is off" not in statusbar
+
     run(go())
 
 
 ## ---------------------------------------------------------------- version check
 
-def test_on_mount_runs_version_check_when_enabled_and_ignores_unknown_saved_theme(env, monkeypatch):
+
+def test_on_mount_runs_version_check_when_enabled_and_ignores_unknown_saved_theme(
+    env, monkeypatch
+):
     ident, store = env
     ui.save_settings({ui.SETTING_CHECK_VERSION: True, "theme": "does-not-exist"})
-    monkeypatch.setattr(ui.update_check, "fetch_latest_version",
-                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline")))
+    monkeypatch.setattr(
+        ui.update_check,
+        "fetch_latest_version",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline")),
+    )
 
     async def go():
         app = _make_app(ident, store)
         async with app.run_test(size=(120, 50)) as pilot:
             await settle(pilot, 30)
             assert app.theme == "python"
-            assert "Version check failed" in str(app.query_one("#statusbar", Static).render())
+            assert "Version check failed" in str(
+                app.query_one("#statusbar", Static).render()
+            )
+
     run(go())
 
 
@@ -996,21 +1167,32 @@ def test_check_version_worker_and_version_check_done_paths(env, monkeypatch):
     app = _make_app(ident, store)
     calls = []
     monkeypatch.setattr(app, "call_from_thread", lambda fn, *a: calls.append((fn, a)))
-    monkeypatch.setattr(ui.update_check, "fetch_latest_version", lambda *a, **k: "9.9.9")
+    monkeypatch.setattr(
+        ui.update_check, "fetch_latest_version", lambda *a, **k: "9.9.9"
+    )
     app._check_version_worker()
     assert calls == [(app._version_check_done, ("9.9.9",))]
 
     calls.clear()
-    monkeypatch.setattr(ui.update_check, "fetch_latest_version",
-                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("net down")))
+    monkeypatch.setattr(
+        ui.update_check,
+        "fetch_latest_version",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("net down")),
+    )
     app._check_version_worker()
     assert calls == [(app._version_check_done, (None,))]
 
-    monkeypatch.setattr(ui.update_check, "fetch_latest_version", lambda *a, **k: "9.9.9")
-    monkeypatch.setattr(app, "call_from_thread", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("closed")))
+    monkeypatch.setattr(
+        ui.update_check, "fetch_latest_version", lambda *a, **k: "9.9.9"
+    )
+    monkeypatch.setattr(
+        app,
+        "call_from_thread",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("closed")),
+    )
     app._check_version_worker()
 
-    app._version_check_done("9.9.9")      # app not running: ignored
+    app._version_check_done("9.9.9")  # app not running: ignored
 
     monkeypatch.setattr(ui, "__version__", "1.2.3")
     real_classify = ui.update_check.classify
@@ -1020,22 +1202,27 @@ def test_check_version_worker_and_version_check_done_paths(env, monkeypatch):
         async with a.run_test(size=(120, 50)) as pilot:
             await settle(pilot, 5)
             statusbar = a.query_one("#statusbar", Static)
-            a._version_check_done("1.2.3")           # same version: silent
+            a._version_check_done("1.2.3")  # same version: silent
             await settle(pilot, 2)
             assert str(statusbar.render()) == ""
 
-            a._version_check_done(None)              # failed check
+            a._version_check_done(None)  # failed check
             await settle(pilot, 2)
             assert "Version check failed" in str(statusbar.render())
 
-            monkeypatch.setattr(ui.update_check, "classify",
-                                lambda *args: (_ for _ in ()).throw(update_check.UpdateCheckError("bad data")))
+            monkeypatch.setattr(
+                ui.update_check,
+                "classify",
+                lambda *args: (_ for _ in ()).throw(
+                    update_check.UpdateCheckError("bad data")
+                ),
+            )
             a._version_check_done("1.2.3")
             await settle(pilot, 2)
             assert "Version check failed" in str(statusbar.render())
             monkeypatch.setattr(ui.update_check, "classify", real_classify)
 
-            a.push_screen(ui.AboutScreen())          # popup open: statusbar only
+            a.push_screen(ui.AboutScreen())  # popup open: statusbar only
             await settle(pilot, 4)
             a._version_check_done("1.2.4")
             await settle(pilot, 2)
@@ -1045,21 +1232,29 @@ def test_check_version_worker_and_version_check_done_paths(env, monkeypatch):
             a.screen.action_close()
             await settle(pilot, 4)
 
-            a._version_check_done("1.2.4")           # update popup
+            a._version_check_done("1.2.4")  # update popup
             await settle(pilot, 4)
-            assert isinstance(a.screen, ui.VersionNoticeScreen) and a.screen._kind == "update"
+            assert (
+                isinstance(a.screen, ui.VersionNoticeScreen)
+                and a.screen._kind == "update"
+            )
             a.screen.action_close()
             await settle(pilot, 4)
 
-            a._version_check_done("1.2.2")           # regression popup
+            a._version_check_done("1.2.2")  # regression popup
             await settle(pilot, 4)
-            assert isinstance(a.screen, ui.VersionNoticeScreen) and a.screen._kind == "regression"
+            assert (
+                isinstance(a.screen, ui.VersionNoticeScreen)
+                and a.screen._kind == "regression"
+            )
             a.screen.action_close()
             await settle(pilot, 4)
+
     run(go())
 
 
 ## ---------------------------------------------------------------- textbox
+
 
 def test_byte_counter_input_changed_and_threshold_boundaries(env):
     ident, store = env
@@ -1069,10 +1264,14 @@ def test_byte_counter_input_changed_and_threshold_boundaries(env):
         async with app.run_test(size=(120, 50)) as pilot:
             await settle(pilot, 5)
             counter = app.query_one("#byte_counter", Static)
-            app.on_input_changed(SimpleNamespace(input=SimpleNamespace(id="add_name"), value="ignored"))
+            app.on_input_changed(
+                SimpleNamespace(input=SimpleNamespace(id="add_name"), value="ignored")
+            )
             assert f"0/{proto.MAX_MESSAGE_BYTES}" in str(counter.render())
 
-            app.on_input_changed(SimpleNamespace(input=SimpleNamespace(id="msg_input"), value="hi"))
+            app.on_input_changed(
+                SimpleNamespace(input=SimpleNamespace(id="msg_input"), value="hi")
+            )
             assert f"2/{proto.MAX_MESSAGE_BYTES}" in str(counter.render())
 
             inp = app.query_one("#msg_input", Input)
@@ -1080,10 +1279,13 @@ def test_byte_counter_input_changed_and_threshold_boundaries(env):
             await settle(pilot, 3)
             assert f"3/{proto.MAX_MESSAGE_BYTES}" in str(counter.render())
 
-            app.update_byte_counter("à" * 1150)      # 2300 bytes: at the warning threshold, not over it
+            app.update_byte_counter(
+                "à" * 1150
+            )  # 2300 bytes: at the warning threshold, not over it
             assert f"2300/{proto.MAX_MESSAGE_BYTES}" in str(counter.render())
-            app.update_byte_counter("à" * 1151)      # 2302 bytes: warning branch
+            app.update_byte_counter("à" * 1151)  # 2302 bytes: warning branch
             assert f"2302/{proto.MAX_MESSAGE_BYTES}" in str(counter.render())
+
     run(go())
 
 
@@ -1110,18 +1312,22 @@ def test_message_submission_edge_cases_and_success(env):
             app.on_input_submitted(SimpleNamespace(value="   ", input=inp))
             assert net.sent == [] and inp.value == "   "
 
-            too_long = "à" * 1251                    # 2502 UTF-8 bytes: over the limit
+            too_long = "à" * 1251  # 2502 UTF-8 bytes: over the limit
             inp.value = too_long
             app.on_input_submitted(SimpleNamespace(value=too_long, input=inp))
             await settle(pilot, 2)
             assert "too long" in str(statusbar.render()).lower()
             assert net.sent == [] and inp.value == too_long
 
-            ok_text = "à" * 1250                     # exactly 2500 bytes: accepted
+            ok_text = "à" * 1250  # exactly 2500 bytes: accepted
             inp.value = ok_text
             app.on_input_submitted(SimpleNamespace(value=ok_text, input=inp))
             await settle(pilot, 2)
-            assert len(net.sent) == 1 and net.sent[0][0] == fp and net.sent[0][1] == ok_text
+            assert (
+                len(net.sent) == 1
+                and net.sent[0][0] == fp
+                and net.sent[0][1] == ok_text
+            )
             assert inp.value == ""
 
             inp.value = "  hello  "
@@ -1132,6 +1338,7 @@ def test_message_submission_edge_cases_and_success(env):
             assert [m["text"] for m in store.get_history(fp)] == [ok_text, "hello"]
             assert app._items[fp].preview == "hello"
             assert inp.value == ""
+
     run(go())
 
 
@@ -1143,6 +1350,7 @@ def test_failed_outgoing_enqueue_leaves_no_history_and_does_not_send(env, monkey
 
     def fail(*args, **kwargs):
         raise RuntimeError("disk full")
+
     monkeypatch.setattr(store, "enqueue_outgoing_message", fail)
 
     async def go():
@@ -1158,11 +1366,17 @@ def test_failed_outgoing_enqueue_leaves_no_history_and_does_not_send(env, monkey
             assert store.get_history(fp) == []
             assert not store.has_pending(fp)
             assert inp.value == "hello"
-            assert "cannot send" in str(app.query_one("#statusbar", Static).render()).lower()
+            assert (
+                "cannot send"
+                in str(app.query_one("#statusbar", Static).render()).lower()
+            )
+
     run(go())
 
 
-def test_send_text_failure_after_enqueue_is_caught_and_ui_still_updates(env, monkeypatch):
+def test_send_text_failure_after_enqueue_is_caught_and_ui_still_updates(
+    env, monkeypatch
+):
     ident, store = env
     pub, fp = card()
     store.add_contact(fp, "Bob", "10.0.0.1", 60717, pub)
@@ -1170,6 +1384,7 @@ def test_send_text_failure_after_enqueue_is_caught_and_ui_still_updates(env, mon
 
     def fail(*args, **kwargs):
         raise RuntimeError("network start failed")
+
     monkeypatch.setattr(net, "send_text", fail)
 
     async def go():
@@ -1186,11 +1401,15 @@ def test_send_text_failure_after_enqueue_is_caught_and_ui_still_updates(env, mon
             assert store.get_pending_ids(fp) == {history[0]["id"]}
             assert app._items[fp].preview == "hello"
             assert inp.value == ""
-            assert "pending" in str(app.query_one("#statusbar", Static).render()).lower()
+            assert (
+                "pending" in str(app.query_one("#statusbar", Static).render()).lower()
+            )
+
     run(go())
 
 
 ## ---------------------------------------------------------------- sidebar / history / callbacks
+
 
 def test_sidebar_reload_selection_preview_and_render_history(env, monkeypatch):
     ident, store = env
@@ -1212,7 +1431,7 @@ def test_sidebar_reload_selection_preview_and_render_history(env, monkeypatch):
             assert item.unread_count == 1
 
             app.current_contact = "f" * 64
-            app.restore_selection()             # current contact not in sidebar: no-op
+            app.restore_selection()  # current contact not in sidebar: no-op
             app.current_contact = fp
             app.reload_contacts()
             await settle(pilot, 8)
@@ -1228,14 +1447,21 @@ def test_sidebar_reload_selection_preview_and_render_history(env, monkeypatch):
             assert "hello [red]markup" in rendered
 
             real_get_history = store.get_history
-            monkeypatch.setattr(store, "get_history",
-                                lambda cid, limit=200: real_get_history(cid, limit) + real_get_history(cid, limit)[:1])
+            monkeypatch.setattr(
+                store,
+                "get_history",
+                lambda cid, limit=200: (
+                    real_get_history(cid, limit) + real_get_history(cid, limit)[:1]
+                ),
+            )
             app.render_history(fp)
             await settle(pilot, 3)
             monkeypatch.setattr(store, "get_history", real_get_history)
 
             app.current_contact = None
-            app.on_list_view_selected(SimpleNamespace(item=object()))    # not a ContactItem: ignored
+            app.on_list_view_selected(
+                SimpleNamespace(item=object())
+            )  # not a ContactItem: ignored
             assert app.current_contact is None
 
             app.on_list_view_selected(SimpleNamespace(item=app._items[fp]))
@@ -1245,14 +1471,19 @@ def test_sidebar_reload_selection_preview_and_render_history(env, monkeypatch):
             assert app._items[fp].unread_count == 0
             assert app.query_one("#msg_input", Input).has_focus
 
-            app.update_preview("f" * 64, "unknown", 123)                # unknown contact: ignored
+            app.update_preview("f" * 64, "unknown", 123)  # unknown contact: ignored
             app._items[fp].unread_count = 5
-            app.update_preview(fp, "preview text")                      # no timestamp: now; keep unread
+            app.update_preview(fp, "preview text")  # no timestamp: now; keep unread
             assert app._items[fp].preview == "preview text"
-            assert app._items[fp].preview_time != "" and app._items[fp].unread_count == 5
+            assert (
+                app._items[fp].preview_time != "" and app._items[fp].unread_count == 5
+            )
             app.update_preview(fp, "with time", 1700000000000, unread_count=2)
             assert app._items[fp].unread_count == 2
-            assert app._items[fp].preview_time == datetime.fromtimestamp(1700000000).strftime("%H:%M")
+            assert app._items[fp].preview_time == datetime.fromtimestamp(
+                1700000000
+            ).strftime("%H:%M")
+
     run(go())
 
 
@@ -1260,17 +1491,26 @@ def test_network_callback_wrappers_and_ui_thread_guards(env, monkeypatch):
     ident, store = env
     app = _make_app(ident, store)
     recorded = []
-    monkeypatch.setattr(app, "call_from_thread", lambda fn, *a: recorded.append((fn, a)))
+    monkeypatch.setattr(
+        app, "call_from_thread", lambda fn, *a: recorded.append((fn, a))
+    )
     app.on_message("fp", "text", 123)
     app.on_status("fp", "online")
     app.on_ack("fp", "mid")
     app.on_statusbar_message("fp", "msg")
     assert [fn for fn, _ in recorded] == [
-        app.on_message_ui, app.on_status_ui, app.on_ack_ui, app.on_statusbar_message_ui,
+        app.on_message_ui,
+        app.on_status_ui,
+        app.on_ack_ui,
+        app.on_statusbar_message_ui,
     ]
     assert recorded[0][1] == ("fp", "text", 123)
 
-    monkeypatch.setattr(app, "call_from_thread", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("closed")))
+    monkeypatch.setattr(
+        app,
+        "call_from_thread",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("closed")),
+    )
     app.on_message("fp", "text", 1)
     app.on_status("fp", "online")
     app.on_ack("fp", "id")
@@ -1307,9 +1547,13 @@ def test_ui_callbacks_running_app(env, monkeypatch):
             app.on_message_ui(fp2, "unread msg", 2000)
             await settle(pilot, 3)
             item2 = app._items[fp2]
-            assert item2.unread_count == 1 and item2.status == "online" and item2.preview == "unread msg"
+            assert (
+                item2.unread_count == 1
+                and item2.status == "online"
+                and item2.preview == "unread msg"
+            )
 
-            app.on_message_ui("f" * 64, "x", 3000)          # unknown contact
+            app.on_message_ui("f" * 64, "x", 3000)  # unknown contact
             await settle(pilot, 2)
 
             app.on_status_ui(fp, "offline")
@@ -1338,8 +1582,11 @@ def test_ui_callbacks_running_app(env, monkeypatch):
             real_render = app.render_history
             monkeypatch.setattr(app, "render_history", lambda fingerprint: None)
             app.current_contact = "f" * 64
-            app.on_message_ui("f" * 64, "unknown current", 4000)   # no sidebar item: nothing to crash or update
+            app.on_message_ui(
+                "f" * 64, "unknown current", 4000
+            )  # no sidebar item: nothing to crash or update
             monkeypatch.setattr(app, "render_history", real_render)
+
     run(go())
 
 
@@ -1355,7 +1602,7 @@ def test_render_history_and_callbacks_survive_a_missing_sidebar_item(env):
         async with app.run_test(size=(120, 50)) as pilot:
             await settle(pilot, 6)
             app.current_contact = stale
-            app.render_history(stale)                       # no KeyError
+            app.render_history(stale)  # no KeyError
             await settle(pilot, 2)
             assert len(app.query_one("#chatlog", RichLog).lines) == 0
             app.on_message_ui(stale, "late", 2000)
@@ -1367,22 +1614,28 @@ def test_render_history_and_callbacks_survive_a_missing_sidebar_item(env):
             app.render_history(fp)
             await settle(pilot, 3)
             assert len(app.query_one("#chatlog", RichLog).lines) > 0
-            store.delete_contact(fp)                        # vanished externally
+            store.delete_contact(fp)  # vanished externally
             app.reload_contacts()
             await settle(pilot, 3)
             assert app.current_contact is None
             assert len(app.query_one("#chatlog", RichLog).lines) == 0
+
     run(go())
 
 
 ## ---------------------------------------------------------------- extra edge cases
 
+
 def test_contact_item_truncation_with_huge_unread_badge_never_negative(monkeypatch):
     monkeypatch.setattr(
-        ui.ContactItem, "app",
-        SimpleNamespace(current_theme=SimpleNamespace(success="green")), raising=False,
+        ui.ContactItem,
+        "app",
+        SimpleNamespace(current_theme=SimpleNamespace(success="green")),
+        raising=False,
     )
-    item = ui.ContactItem("f" * 64, "Bob", preview="x" * 50, preview_time="12:00", unread_count=123456)
+    item = ui.ContactItem(
+        "f" * 64, "Bob", preview="x" * 50, preview_time="12:00", unread_count=123456
+    )
     plain = Text.from_markup(item.format_label()).plain
     assert "..." in plain and "123456" in plain
 
@@ -1392,8 +1645,8 @@ def test_message_submission_four_byte_emoji_limit_boundary(env):
     pub, fp = card()
     store.add_contact(fp, "Bob", "10.0.0.1", 60717, pub)
     net = FakeNet()
-    max_emoji = "😀" * 625                      # 4 UTF-8 bytes each -> exactly 2500 bytes
-    over_emoji = "😀" * 626                     # 2504 bytes -> over the limit
+    max_emoji = "😀" * 625  # 4 UTF-8 bytes each -> exactly 2500 bytes
+    over_emoji = "😀" * 626  # 2504 bytes -> over the limit
 
     async def go():
         app = _make_app(ident, store, net)
@@ -1405,7 +1658,9 @@ def test_message_submission_four_byte_emoji_limit_boundary(env):
             app.on_input_submitted(SimpleNamespace(value=over_emoji, input=inp))
             await settle(pilot, 2)
             assert net.sent == [] and inp.value == over_emoji
-            assert "too long" in str(app.query_one("#statusbar", Static).render()).lower()
+            assert (
+                "too long" in str(app.query_one("#statusbar", Static).render()).lower()
+            )
 
             inp.value = max_emoji
             app.on_input_submitted(SimpleNamespace(value=max_emoji, input=inp))
@@ -1413,4 +1668,5 @@ def test_message_submission_four_byte_emoji_limit_boundary(env):
             assert len(net.sent) == 1 and net.sent[0][1] == max_emoji
             assert [m["text"] for m in store.get_history(fp)] == [max_emoji]
             assert inp.value == ""
+
     run(go())

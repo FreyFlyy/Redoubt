@@ -1,4 +1,5 @@
 """Tor manager: discovery, install plans, control protocol, SAFECOOKIE, and a real tor when one is installed."""
+
 import hashlib
 import hmac
 import os
@@ -10,10 +11,11 @@ import time
 
 import pytest
 
-from redoubt import onion, tor_manager as tm
-
+from redoubt import onion
+from redoubt import tor_manager as tm
 
 ## ---------------------------------------------------------------- parsers
+
 
 def test_parse_tor_version():
     assert tm.parse_tor_version("Tor version 0.4.8.12.\n") == (0, 4, 8, 12)
@@ -23,9 +25,13 @@ def test_parse_tor_version():
 
 
 def test_parse_bootstrap_and_socks_and_hs_desc():
-    assert tm.parse_bootstrap('STATUS_CLIENT NOTICE BOOTSTRAP PROGRESS=45 TAG=loading_descriptors SUMMARY="x"') == (45, "loading_descriptors")
+    assert tm.parse_bootstrap(
+        'STATUS_CLIENT NOTICE BOOTSTRAP PROGRESS=45 TAG=loading_descriptors SUMMARY="x"'
+    ) == (45, "loading_descriptors")
     assert tm.parse_bootstrap("nothing") is None
-    assert tm.parse_socks_listener('net/listeners/socks="[::1]:9" "127.0.0.1:41231"') == ("127.0.0.1", 41231)
+    assert tm.parse_socks_listener(
+        'net/listeners/socks="[::1]:9" "127.0.0.1:41231"'
+    ) == ("127.0.0.1", 41231)
     assert tm.parse_socks_listener('net/listeners/socks=""') is None
     assert tm.parse_hs_desc_uploaded("HS_DESC UPLOADED abc UNKNOWN $HSDIR desc", "abc")
     assert not tm.parse_hs_desc_uploaded("HS_DESC UPLOADED other UNKNOWN $HSDIR", "abc")
@@ -38,10 +44,13 @@ def test_torrc_quote_handles_windows_paths_and_quotes():
 
 ## ---------------------------------------------------------------- discovery
 
+
 def test_find_tor_binary_prefers_the_private_folder(tmp_path):
-    bindir = tmp_path / "bin"; bindir.mkdir()
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
     exe = bindir / tm._TOR_EXE
-    exe.write_text("#!/bin/sh\n"); exe.chmod(0o755)
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
     assert tm.find_tor_binary(str(tmp_path)) == str(exe)
 
 
@@ -52,7 +61,8 @@ def test_find_tor_binary_ignores_non_executables(tmp_path, monkeypatch):
     monkeypatch.setattr(tm, "_candidate_paths", lambda d: iter([str(plain)]))
     assert tm.find_tor_binary(str(tmp_path)) is None
     exe = tmp_path / "exe"
-    exe.write_text("#!/bin/sh\n"); exe.chmod(0o755)
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
     monkeypatch.setattr(tm, "_candidate_paths", lambda d: iter([str(plain), str(exe)]))
     assert tm.find_tor_binary(str(tmp_path)) == str(exe)
 
@@ -62,13 +72,25 @@ def test_find_tor_binary_ignores_non_executables(tmp_path, monkeypatch):
 DEBIAN = 'ID=ubuntu\nID_LIKE="debian"\n'
 
 
-def plan(os_release=DEBIAN, euid=1000, which=lambda n: "/usr/bin/" + n, platform_name="linux"):
-    return tm.get_install_plan("/t", os_release=os_release, platform_name=platform_name, which=which, geteuid=lambda: euid)
+def plan(
+    os_release=DEBIAN, euid=1000, which=lambda n: "/usr/bin/" + n, platform_name="linux"
+):
+    return tm.get_install_plan(
+        "/t",
+        os_release=os_release,
+        platform_name=platform_name,
+        which=which,
+        geteuid=lambda: euid,
+    )
 
 
 def test_debian_family_updates_then_installs_with_sudo():
     p = plan()
-    assert p.commands == [["sudo", "apt-get", "update"], ["sudo", "apt-get", "install", "-y", "tor"]] and p.can_run
+    assert (
+        p.commands
+        == [["sudo", "apt-get", "update"], ["sudo", "apt-get", "install", "-y", "tor"]]
+        and p.can_run
+    )
 
 
 def test_root_needs_no_sudo_and_derivatives_resolve_through_id_like():
@@ -76,13 +98,23 @@ def test_root_needs_no_sudo_and_derivatives_resolve_through_id_like():
     assert p.commands == [["pacman", "-S", "--needed", "--noconfirm", "tor"]]
 
 
-@pytest.mark.parametrize("osr, first", [("ID=fedora", "dnf"), ("ID=opensuse-tumbleweed", "zypper"), ("ID=alpine", "apk"), ("ID=void", "xbps-install")])
+@pytest.mark.parametrize(
+    "osr, first",
+    [
+        ("ID=fedora", "dnf"),
+        ("ID=opensuse-tumbleweed", "zypper"),
+        ("ID=alpine", "apk"),
+        ("ID=void", "xbps-install"),
+    ],
+)
 def test_other_package_managers(osr, first):
     assert plan(os_release=osr, euid=0).commands[0][0] == first
 
 
 def test_unknown_distro_falls_back_to_the_package_manager_present():
-    p = plan(os_release="ID=weird", euid=0, which=lambda n: "/x" if n == "dnf" else None)
+    p = plan(
+        os_release="ID=weird", euid=0, which=lambda n: "/x" if n == "dnf" else None
+    )
     assert p.commands == [["dnf", "install", "-y", "tor"]]
 
 
@@ -102,20 +134,28 @@ def test_windows_is_manual_and_points_at_the_private_folder():
 
 
 def test_os_release_parsing():
-    assert tm.parse_os_release('ID=ubuntu\nID_LIKE="debian foo"\n# c\n') == ["ubuntu", "debian", "foo"]
+    assert tm.parse_os_release('ID=ubuntu\nID_LIKE="debian foo"\n# c\n') == [
+        "ubuntu",
+        "debian",
+        "foo",
+    ]
 
 
 def test_run_install_plan_stops_at_the_first_failure(monkeypatch):
     calls = []
 
     class R:
-        def __init__(self, rc): self.returncode = rc
+        def __init__(self, rc):
+            self.returncode = rc
 
     def fake_run(cmd, **kw):
-        calls.append(cmd[0]); return R(1 if cmd[0] == "b" else 0)
+        calls.append(cmd[0])
+        return R(1 if cmd[0] == "b" else 0)
 
     monkeypatch.setattr(tm.subprocess, "run", fake_run)
-    assert tm.run_install_plan(tm.InstallPlan("d", commands=[["a"], ["b"], ["c"]])) is False and calls == ["a", "b"]
+    assert tm.run_install_plan(
+        tm.InstallPlan("d", commands=[["a"], ["b"], ["c"]])
+    ) is False and calls == ["a", "b"]
     assert tm.run_install_plan(tm.InstallPlan("d", commands=[["a"], ["c"]])) is True
 
 
@@ -135,9 +175,12 @@ COOKIE = os.urandom(32)
 
 class FakeControl:
     """Speaks just enough of the control protocol: SAFECOOKIE auth, GETINFO, a data block, events"""
+
     def __init__(self, cookie=COOKIE, honest=True):
         self.cookie, self.honest = cookie, honest
-        self.srv = socket.socket(); self.srv.bind(("127.0.0.1", 0)); self.srv.listen(1)
+        self.srv = socket.socket()
+        self.srv.bind(("127.0.0.1", 0))
+        self.srv.listen(1)
         self.port = self.srv.getsockname()[1]
         self.commands = []
         threading.Thread(target=self._run, daemon=True).start()
@@ -152,15 +195,28 @@ class FakeControl:
                 return
             self.commands.append(line)
             if line.startswith("AUTHCHALLENGE"):
-                cn = bytes.fromhex(line.split()[2]); sn = os.urandom(32)
+                cn = bytes.fromhex(line.split()[2])
+                sn = os.urandom(32)
                 key = self.cookie if self.honest else os.urandom(32)
-                sh = hmac.new(tm._SAFECOOKIE_SERVER, key + cn + sn, hashlib.sha256).hexdigest()
-                f.write(f"250 AUTHCHALLENGE SERVERHASH={sh} SERVERNONCE={sn.hex()}\r\n".encode())
+                sh = hmac.new(
+                    tm._SAFECOOKIE_SERVER, key + cn + sn, hashlib.sha256
+                ).hexdigest()
+                f.write(
+                    f"250 AUTHCHALLENGE SERVERHASH={sh} SERVERNONCE={sn.hex()}\r\n".encode()
+                )
             elif line.startswith("AUTHENTICATE"):
-                good = hmac.new(tm._SAFECOOKIE_CLIENT, self.cookie + cn + sn, hashlib.sha256).hexdigest()
-                f.write(b"250 OK\r\n" if line.split()[1] == good else b"515 Authentication failed\r\n")
+                good = hmac.new(
+                    tm._SAFECOOKIE_CLIENT, self.cookie + cn + sn, hashlib.sha256
+                ).hexdigest()
+                f.write(
+                    b"250 OK\r\n"
+                    if line.split()[1] == good
+                    else b"515 Authentication failed\r\n"
+                )
             elif line == "GETINFO multi":
-                f.write(b"650 STATUS_CLIENT NOTICE BOOTSTRAP PROGRESS=10 TAG=x\r\n250+multi=\r\nline1\r\n..dot\r\n.\r\n250 OK\r\n")
+                f.write(
+                    b"650 STATUS_CLIENT NOTICE BOOTSTRAP PROGRESS=10 TAG=x\r\n250+multi=\r\nline1\r\n..dot\r\n.\r\n250 OK\r\n"
+                )
             else:
                 f.write(b"510 Unrecognized command\r\n")
 
@@ -206,8 +262,11 @@ def test_request_after_the_connection_dropped_fails_cleanly():
 
 class DelayedReplyControl:
     """Answers the first command only when told to, so the client can time out and leave a late reply behind"""
+
     def __init__(self):
-        self.srv = socket.socket(); self.srv.bind(("127.0.0.1", 0)); self.srv.listen(1)
+        self.srv = socket.socket()
+        self.srv.bind(("127.0.0.1", 0))
+        self.srv.listen(1)
         self.port = self.srv.getsockname()[1]
         self.first_line = threading.Event()
         self.release_late = threading.Event()
@@ -241,7 +300,7 @@ def test_request_timeout_poisons_the_connection_instead_of_leaking_a_stale_reply
     def do_request():
         try:
             result["reply"] = conn.request("ADD_ONION NEW:ED25519-V3 x", timeout=0.2)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - assert the concrete TorError below
             result["error"] = e
 
     t = threading.Thread(target=do_request)
@@ -249,13 +308,17 @@ def test_request_timeout_poisons_the_connection_instead_of_leaking_a_stale_reply
     assert fc.first_line.wait(5)
     t.join(5)
     assert not t.is_alive()
-    assert isinstance(result.get("error"), tm.TorError) and "in time" in str(result["error"])
+    assert isinstance(result.get("error"), tm.TorError) and "in time" in str(
+        result["error"]
+    )
     assert conn.closed.is_set()
 
     fc.release_late.set()
     assert fc.late_done.wait(5)
     with pytest.raises(tm.TorError):
-        conn.request("DEL_ONION stale", timeout=2.0)    # must not return the late ADD_ONION reply
+        conn.request(
+            "DEL_ONION stale", timeout=2.0
+        )  # must not return the late ADD_ONION reply
 
 
 def test_request_closes_the_connection_when_sendall_fails():
@@ -265,8 +328,10 @@ def test_request_closes_the_connection_when_sendall_fails():
     class BrokenSock:
         def sendall(self, data):
             raise OSError("broken pipe")
+
         def shutdown(self, how):
             events.append("shutdown")
+
         def close(self):
             events.append("sock.close")
 
@@ -294,12 +359,15 @@ def test_close_releases_the_file_descriptor():
     conn.close()
     assert conn._sock.fileno() == -1
     assert conn._file.closed
-    conn.close()                                        # idempotent
+    conn.close()  # idempotent
 
 
 ## ---------------------------------------------------------------- manager without tor
 
-def test_start_without_tor_raises_not_installed_and_leaves_state_failed(tmp_path, monkeypatch):
+
+def test_start_without_tor_raises_not_installed_and_leaves_state_failed(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(tm, "find_tor_binary", lambda d=None: None)
     m = tm.TorManager(tor_dir=str(tmp_path))
     with pytest.raises(tm.TorNotInstalled):
@@ -317,7 +385,8 @@ def test_too_old_tor_is_refused(tmp_path, monkeypatch):
 
 def test_stop_is_idempotent(tmp_path):
     m = tm.TorManager(tor_dir=str(tmp_path))
-    m.stop(); m.stop()
+    m.stop()
+    m.stop()
     assert m.state == "stopped"
 
 
@@ -349,7 +418,9 @@ class _FakeProc:
         self.waits.append(timeout)
         if timeout == tm.SHUTDOWN_GRACE and self.wait_error is not None:
             err = self.wait_error
-            self.wait_error = None      # only the graceful wait fails; the final wait succeeds
+            self.wait_error = (
+                None  # only the graceful wait fails; the final wait succeeds
+            )
             raise err
         return 0
 
@@ -365,7 +436,10 @@ class _FakeProc:
 
 def test_stop_gracefully_waits_then_forces_halt_when_tor_does_not_exit(tmp_path):
     m = tm.TorManager(tor_dir=str(tmp_path))
-    control, proc = _FakeTermControl(), _FakeProc(wait_error=subprocess.TimeoutExpired("tor", tm.SHUTDOWN_GRACE))
+    control, proc = (
+        _FakeTermControl(),
+        _FakeProc(wait_error=subprocess.TimeoutExpired("tor", tm.SHUTDOWN_GRACE)),
+    )
     m._control, m._proc, m.state = control, proc, "ready"
     m.stop()
     assert control.commands == ["SIGNAL SHUTDOWN", "SIGNAL HALT"]
@@ -387,7 +461,10 @@ def test_graceful_stop_skips_halt_when_tor_exits_within_grace(tmp_path):
     control, proc = _FakeTermControl(), _FakeProc(poll_result=0)
     m._control, m._proc, m.state = control, proc, "ready"
     m.stop()
-    assert control.commands == ["SIGNAL SHUTDOWN"] and proc.waits == [tm.SHUTDOWN_GRACE, tm.STOP_TIMEOUT]
+    assert control.commands == ["SIGNAL SHUTDOWN"] and proc.waits == [
+        tm.SHUTDOWN_GRACE,
+        tm.STOP_TIMEOUT,
+    ]
 
 
 def test_terminate_does_not_raise_when_the_final_wait_times_out(tmp_path):
@@ -398,13 +475,15 @@ def test_terminate_does_not_raise_when_the_final_wait_times_out(tmp_path):
         def wait(self, timeout=None):
             calls.append("wait")
             raise tm.subprocess.TimeoutExpired("tor", timeout)
+
         def terminate(self):
             calls.append("terminate")
+
         def kill(self):
             calls.append("kill")
 
     m._proc = StubbornProc()
-    m._terminate()      # must not propagate the TimeoutExpired
+    m._terminate()  # must not propagate the TimeoutExpired
     assert calls == ["wait", "terminate", "wait", "kill", "wait"]
 
 
@@ -416,8 +495,10 @@ def test_unexpected_control_close_terminates_the_tor_process(tmp_path):
         def wait(self, timeout=None):
             calls.append("wait")
             return 0
+
         def terminate(self):
             calls.append("terminate")
+
         def kill(self):
             calls.append("kill")
 
@@ -430,7 +511,9 @@ def test_unexpected_control_close_terminates_the_tor_process(tmp_path):
 
 ## ---------------------------------------------------------------- real tor (skipped where it is not installed)
 
-real_tor = pytest.mark.skipif(tm.find_tor_binary() is None, reason="tor is not installed")
+real_tor = pytest.mark.skipif(
+    tm.find_tor_binary() is None, reason="tor is not installed"
+)
 
 
 @real_tor
@@ -438,10 +521,16 @@ def test_real_tor_creates_exactly_the_address_derived_from_our_key(tmp_path):
     m = tm.TorManager(tor_dir=str(tmp_path / "tor dir"))
     try:
         m.start()
-        assert m.state in ("bootstrapping", "ready") and m.socks and m.socks[0] == "127.0.0.1"
+        assert (
+            m.state in ("bootstrapping", "ready")
+            and m.socks
+            and m.socks[0] == "127.0.0.1"
+        )
         seed = onion.generate_seed()
         sid = m.add_onion(seed, 60717, "127.0.0.1", 45454)
-        assert sid + ".onion" == onion.address_from_seed(seed)      # proves the key format is what Tor expects
+        assert sid + ".onion" == onion.address_from_seed(
+            seed
+        )  # proves the key format is what Tor expects
         if os.name == "posix":
             assert oct(os.stat(m.tor_dir).st_mode & 0o777) == "0o700"
             assert oct(os.stat(m._torrc).st_mode & 0o777) == "0o600"

@@ -27,9 +27,8 @@ def test_securebuffer_accepts_only_int_bytes_bytearray():
 def test_securebuffer_enter_after_zero_raises():
     sb = sm.SecureBuffer(b"\xaa" * 8)
     sb.zero()
-    with pytest.raises(ValueError):
-        with sb:
-            pass
+    with pytest.raises(ValueError), sb:
+        pass
 
 
 def test_lock_memory_without_any_backend_does_not_crash(monkeypatch):
@@ -67,8 +66,15 @@ def test_securebuffer_from_size():
 def test_disable_core_dumps():
     # setrlimit lowers the HARD limit too, which an unprivileged process can never raise again: run it in a child
     # process so the whole pytest session does not keep RLIMIT_CORE=(0, 0)
-    code = ("import resource;from redoubt import secure_memory as sm;sm.disable_core_dumps();"
-            "print(resource.getrlimit(resource.RLIMIT_CORE))")
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                         cwd=os.path.join(os.path.dirname(__file__), "..")).stdout.strip()
+    code = (
+        "import resource;from redoubt import secure_memory as sm;sm.disable_core_dumps();"
+        "print(resource.getrlimit(resource.RLIMIT_CORE))"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        cwd=os.path.join(os.path.dirname(__file__), ".."),
+        check=False,
+    ).stdout.strip()
     assert out == "(0, 0)"

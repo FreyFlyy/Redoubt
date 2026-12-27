@@ -4,13 +4,12 @@
 Rate-limiting module for Redoubt
 """
 
-import time
 import threading
-from collections import deque, OrderedDict
-from typing import Optional
-
+import time
+from collections import OrderedDict, deque
 
 ## Generic sliding windown limiter
+
 
 class _SlidingWindowLimiter:
     def __init__(self, limit: float, window_seconds: float):
@@ -41,7 +40,7 @@ class _SlidingWindowLimiter:
             self._total += weight
             return True
 
-    def is_idle(self, now: Optional[float] = None) -> bool:
+    def is_idle(self, now: float | None = None) -> bool:
         """True if there are no observations in the sliding window"""
         now = now if now is not None else time.monotonic()
         with self._lock:
@@ -51,25 +50,32 @@ class _SlidingWindowLimiter:
 
 ## Limiters
 
+
 class ByteRateLimiter(_SlidingWindowLimiter):
     """Limit = max bytes in sliding window"""
-    pass
 
 
 class CountRateLimiter(_SlidingWindowLimiter):
     """Limit = max events (e.g. connections) in sliding window"""
-    pass
 
 
 ## Connection flood guard class (per-IP)
 
+
 class ConnectionFloodGuard:
     """Per-IP session guard (to avoid malicious users to flood with sessions)"""
-    def __init__(self, max_per_window: int, window_seconds: float, prune_threshold: int = 10_000, hard_cap: int = 10_000):
+
+    def __init__(
+        self,
+        max_per_window: int,
+        window_seconds: float,
+        prune_threshold: int = 10_000,
+        hard_cap: int = 10_000,
+    ):
         self.max_per_window = max_per_window
         self.window_seconds = window_seconds
         self.prune_threshold = prune_threshold
-        self.hard_cap = hard_cap    # real cap, independent of idle/active state
+        self.hard_cap = hard_cap  # real cap, independent of idle/active state
         self._by_ip: OrderedDict[str, CountRateLimiter] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -89,7 +95,7 @@ class ConnectionFloodGuard:
                 limiter = CountRateLimiter(self.max_per_window, self.window_seconds)
                 self._by_ip[ip] = limiter
             else:
-                self._by_ip.move_to_end(ip)   # refresh recency for LRU
+                self._by_ip.move_to_end(ip)  # refresh recency for LRU
 
         return limiter.allow()
 
@@ -103,8 +109,10 @@ class ConnectionFloodGuard:
 
 ## Global concurrent-session cap class
 
+
 class GlobalSessionCap:
     """Global session cap for ALL contacts (to avoid malicious users to flood with different IPs and avoiding ConnectionFloodGuard)"""
+
     def __init__(self, max_sessions: int):
         self.max_sessions = max_sessions
 
