@@ -15,7 +15,6 @@ Nothing here runs unless the user turned the switch on (this module is not even 
 import hashlib
 import hmac
 import os
-import platform
 import queue
 import re
 import secrets
@@ -27,21 +26,29 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import onion as onion_mod
 from . import logger as logger_mod
+from . import onion as onion_mod
+
 logger = logger_mod.get_logger(__name__)
 
 
 ## Variables
 
 TOR_DIR = os.path.join(os.path.expanduser("~"), ".redoubt", "tor")
-MIN_TOR_VERSION = (0, 3, 5, 0)     # first stable series with v3 onion services through ADD_ONION ED25519-V3
+MIN_TOR_VERSION = (
+    0,
+    3,
+    5,
+    0,
+)  # first stable series with v3 onion services through ADD_ONION ED25519-V3
 
-START_TIMEOUT = 30.0            # tor process up, control port written and authenticated
-BOOTSTRAP_TIMEOUT = 180.0       # Tor can take a while on a cold start / slow network
+START_TIMEOUT = 30.0  # tor process up, control port written and authenticated
+BOOTSTRAP_TIMEOUT = 180.0  # Tor can take a while on a cold start / slow network
 CONTROL_TIMEOUT = 15.0
 STOP_TIMEOUT = 5.0
-SHUTDOWN_GRACE = 2.0            # time Tor gets to flush pending stream data/END cells before forced shutdown
+SHUTDOWN_GRACE = (
+    2.0  # time Tor gets to flush pending stream data/END cells before forced shutdown
+)
 
 _IS_WINDOWS = sys.platform == "win32"
 _TOR_EXE = "tor.exe" if _IS_WINDOWS else "tor"
@@ -54,6 +61,7 @@ TOR_DOWNLOAD_URL = "https://www.torproject.org/download/tor/"
 
 ## Exceptions
 
+
 class TorError(Exception):
     """Tor could not be started, controlled or reached (message is user-presentable)"""
 
@@ -63,6 +71,7 @@ class TorNotInstalled(TorError):
 
 
 ## Environment helpers
+
 
 def _subprocess_env() -> dict:
     """Environment for the child processes (tor, package manager). A PyInstaller/AppImage build points LD_LIBRARY_PATH
@@ -80,30 +89,41 @@ def _subprocess_env() -> dict:
 def _popen_flags() -> dict:
     """Keep the child out of the terminal's foreground process group (Ctrl+C must not kill tor behind our back: Redoubt stops it itself)"""
     if _IS_WINDOWS:
-        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+        return {
+            "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP
+            | subprocess.CREATE_NO_WINDOW
+        }
     return {"start_new_session": True}
 
 
 def _make_private_dir(path: str):
     os.makedirs(path, mode=0o700, exist_ok=True)
     try:
-        os.chmod(path, 0o700)   # Tor refuses a DataDirectory that other users can read
+        os.chmod(path, 0o700)  # Tor refuses a DataDirectory that other users can read
     except OSError:
         pass
 
 
 ## Binary discovery
 
+
 def _candidate_paths(tor_dir: str):
     yield os.path.join(tor_dir, "bin", _TOR_EXE)
-    yield os.path.join(tor_dir, "bin", "tor", _TOR_EXE)     # Windows Tor Expert Bundle extracted as-is
+    yield os.path.join(
+        tor_dir, "bin", "tor", _TOR_EXE
+    )  # Windows Tor Expert Bundle extracted as-is
     found = shutil.which(_TOR_EXE)
     if found:
         yield found
-    if not _IS_WINDOWS:     # /usr/sbin is often missing from a normal user's PATH, but Debian/Ubuntu install tor there
-        for p in ("/usr/bin/tor", "/usr/sbin/tor", "/usr/local/bin/tor", "/usr/local/sbin/tor",
-                  "/opt/homebrew/bin/tor", "/snap/bin/tor"):
-            yield p
+    if not _IS_WINDOWS:  # /usr/sbin is often missing from a normal user's PATH, but Debian/Ubuntu install tor there
+        yield from (
+            "/usr/bin/tor",
+            "/usr/sbin/tor",
+            "/usr/local/bin/tor",
+            "/usr/local/sbin/tor",
+            "/opt/homebrew/bin/tor",
+            "/snap/bin/tor",
+        )
 
 
 def find_tor_binary(tor_dir: str = TOR_DIR):
@@ -125,18 +145,29 @@ def parse_tor_version(text: str):
 def tor_version(binary: str, timeout: float = 10.0):
     """Version tuple of a tor executable. Raises TorError if it is not a working tor"""
     try:
-        out = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=timeout,
-                             env=_subprocess_env(), stdin=subprocess.DEVNULL, check=False).stdout
+        out = subprocess.run(
+            [binary, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=_subprocess_env(),
+            stdin=subprocess.DEVNULL,
+            check=False,
+        ).stdout
         return parse_tor_version(out)
     except (OSError, subprocess.SubprocessError, ValueError) as e:
-        raise TorError(f"'{binary}' does not look like a working Tor executable: {e}") from e
+        raise TorError(
+            f"'{binary}' does not look like a working Tor executable: {e}"
+        ) from e
 
 
 ## Install helper
 
+
 @dataclass
 class InstallPlan:
     """How to get Tor on this machine. `commands` (each an argv list, run in order, no shell) is empty when only manual steps exist"""
+
     description: str
     commands: list = field(default_factory=list)
     manual: str = ""
@@ -148,10 +179,26 @@ class InstallPlan:
 
     @property
     def display(self) -> str:
-        return " && ".join(" ".join(c) for c in self.commands) if self.commands else self.manual
+        return (
+            " && ".join(" ".join(c) for c in self.commands)
+            if self.commands
+            else self.manual
+        )
 
 
-_APT_LIKE = {"debian", "ubuntu", "linuxmint", "pop", "raspbian", "kali", "elementary", "zorin", "mx", "neon", "devuan"}
+_APT_LIKE = {
+    "debian",
+    "ubuntu",
+    "linuxmint",
+    "pop",
+    "raspbian",
+    "kali",
+    "elementary",
+    "zorin",
+    "mx",
+    "neon",
+    "devuan",
+}
 _DNF_LIKE = {"fedora", "rhel", "centos", "rocky", "almalinux", "ol", "amzn"}
 _PACMAN_LIKE = {"arch", "manjaro", "endeavouros", "garuda", "artix", "cachyos"}
 _ZYPPER_LIKE = {"opensuse", "opensuse-leap", "opensuse-tumbleweed", "suse", "sles"}
@@ -179,18 +226,26 @@ def _read_os_release() -> str:
     return ""
 
 
-def get_install_plan(tor_dir: str = TOR_DIR, *, os_release: str = None, platform_name: str = None,
-                     which=shutil.which, geteuid=None) -> InstallPlan:
+def get_install_plan(
+    tor_dir: str = TOR_DIR,
+    *,
+    os_release: str | None = None,
+    platform_name: str | None = None,
+    which=shutil.which,
+    geteuid=None,
+) -> InstallPlan:
     """Pick the right way to install Tor on this system (pure: everything environmental can be injected for tests)"""
     platform_name = platform_name or sys.platform
 
     if platform_name == "win32":
         return InstallPlan(
             "Tor must be installed manually on Windows.",
-            manual=(f"1. Download the \"Tor Expert Bundle\" for Windows from {TOR_DOWNLOAD_URL}\n"
-                    f"2. Extract it and copy the contents of its \"tor\" folder (tor.exe and the .dll files) into:\n"
-                    f"   {os.path.join(tor_dir, 'bin')}\n"
-                    f"3. Press \"Check again\"."),
+            manual=(
+                f'1. Download the "Tor Expert Bundle" for Windows from {TOR_DOWNLOAD_URL}\n'
+                f'2. Extract it and copy the contents of its "tor" folder (tor.exe and the .dll files) into:\n'
+                f"   {os.path.join(tor_dir, 'bin')}\n"
+                f'3. Press "Check again".'
+            ),
             note="Verify the signature of the download as described on the Tor Project website.",
         )
 
@@ -214,9 +269,15 @@ def get_install_plan(tor_dir: str = TOR_DIR, *, os_release: str = None, platform
                 manager = "xbps"
             if manager:
                 break
-        if manager is None:     # unknown distro: go by whichever package manager exists
-            for exe, name in (("apt-get", "apt"), ("dnf", "dnf"), ("pacman", "pacman"), ("zypper", "zypper"),
-                              ("apk", "apk"), ("xbps-install", "xbps")):
+        if manager is None:  # unknown distro: go by whichever package manager exists
+            for exe, name in (
+                ("apt-get", "apt"),
+                ("dnf", "dnf"),
+                ("pacman", "pacman"),
+                ("zypper", "zypper"),
+                ("apk", "apk"),
+                ("xbps-install", "xbps"),
+            ):
                 if which(exe):
                     manager = name
                     break
@@ -234,13 +295,17 @@ def get_install_plan(tor_dir: str = TOR_DIR, *, os_release: str = None, platform
     if base is None:
         return InstallPlan(
             "Tor must be installed manually.",
-            manual=f"Install the \"tor\" package with your package manager (or see {TOR_DOWNLOAD_URL}), then press \"Check again\".",
+            manual=f'Install the "tor" package with your package manager (or see {TOR_DOWNLOAD_URL}), then press "Check again".',
         )
 
     if manager == "brew":
-        commands = base     # Homebrew refuses to run as root
+        commands = base  # Homebrew refuses to run as root
     else:
-        euid = geteuid() if geteuid is not None else (os.geteuid() if hasattr(os, "geteuid") else 0)
+        euid = (
+            geteuid()
+            if geteuid is not None
+            else (os.geteuid() if hasattr(os, "geteuid") else 0)
+        )
         if euid == 0:
             commands = base
         elif which("sudo"):
@@ -250,14 +315,24 @@ def get_install_plan(tor_dir: str = TOR_DIR, *, os_release: str = None, platform
         else:
             return InstallPlan(
                 f"Installing Tor needs root privileges ({manager}).",
-                manual="Run as root:  " + " && ".join(" ".join(c) for c in base) + "\nThen press \"Check again\".",
+                manual="Run as root:  "
+                + " && ".join(" ".join(c) for c in base)
+                + '\nThen press "Check again".',
             )
 
-    note = ("Redoubt runs its own private Tor instance and does not use the system Tor service: "
-            "the package may start one anyway (it can be disabled, e.g. \"systemctl disable --now tor\").")
-    if manager == "dnf" and ids and ids[0] in ("rhel", "centos", "rocky", "almalinux", "ol"):
+    note = (
+        "Redoubt runs its own private Tor instance and does not use the system Tor service: "
+        'the package may start one anyway (it can be disabled, e.g. "systemctl disable --now tor").'
+    )
+    if (
+        manager == "dnf"
+        and ids
+        and ids[0] in ("rhel", "centos", "rocky", "almalinux", "ol")
+    ):
         note += " On RHEL-like systems the package comes from EPEL."
-    return InstallPlan(f"Install the Tor package with {manager}.", commands=commands, note=note)
+    return InstallPlan(
+        f"Install the Tor package with {manager}.", commands=commands, note=note
+    )
 
 
 def run_install_plan(plan: InstallPlan) -> bool:
@@ -277,10 +352,11 @@ def run_install_plan(plan: InstallPlan) -> bool:
 
 ## Control port protocol
 
+
 @dataclass
 class Reply:
     code: int
-    lines: list     # one str per reply line (data blocks are folded into the line they belong to, newline separated)
+    lines: list  # one str per reply line (data blocks are folded into the line they belong to, newline separated)
 
     @property
     def ok(self) -> bool:
@@ -298,13 +374,20 @@ def _hmac(key: bytes, msg: bytes) -> bytes:
 class ControlConnection:
     """Minimal Tor control protocol client: one reader thread, strictly sequential requests, async events (650) to a callback"""
 
-    def __init__(self, host: str, port: int, on_event=None, on_close=None, timeout: float = CONTROL_TIMEOUT):
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        on_event=None,
+        on_close=None,
+        timeout: float = CONTROL_TIMEOUT,
+    ):
         self._sock = socket.create_connection((host, port), timeout=timeout)
         self._sock.settimeout(None)
         self._file = self._sock.makefile("rb")
         self._on_event = on_event or (lambda line: None)
         self._on_close = on_close or (lambda: None)
-        self._replies: "queue.Queue" = queue.Queue()
+        self._replies: queue.Queue = queue.Queue()
         self._request_lock = threading.Lock()
         self.closed = threading.Event()
         threading.Thread(target=self._reader, daemon=True).start()
@@ -317,30 +400,34 @@ class ControlConnection:
                 if not raw:
                     break
                 line = raw.rstrip(b"\r\n").decode("utf-8", "replace")
-                if data_mode:   # inside a "+" data block: ends with a lone "."
+                if data_mode:  # inside a "+" data block: ends with a lone "."
                     if line == ".":
                         data_mode = False
                     else:
-                        lines[-1] += "\n" + (line[1:] if line.startswith("..") else line)
+                        lines[-1] += "\n" + (
+                            line[1:] if line.startswith("..") else line
+                        )
                     continue
                 if len(line) < 4 or not line[:3].isdigit():
                     continue
                 code, sep, text = int(line[:3]), line[3], line[4:]
-                if code == 650:     # async event: never mixed with the reply being collected
+                if (
+                    code == 650
+                ):  # async event: never mixed with the reply being collected
                     if sep == " " or sep == "-":
                         self._dispatch_event(text)
                     continue
                 lines.append(text)
                 if sep == "+":
                     data_mode = True
-                elif sep == " ":    # final line of the reply
+                elif sep == " ":  # final line of the reply
                     self._replies.put(Reply(code, lines))
                     lines = []
         except (OSError, ValueError):
             pass
         finally:
             self.closed.set()
-            self._replies.put(None)     # wake a waiting request
+            self._replies.put(None)  # wake a waiting request
             try:
                 self._on_close()
             except Exception:
@@ -363,10 +450,12 @@ class ControlConnection:
                 self._sock.sendall(command.encode("utf-8") + b"\r\n")
                 reply = self._replies.get(timeout=timeout)
             except queue.Empty:
-                self.close()    # poisoned: a late reply must never be consumed by the next command
-                raise TorError("Tor did not answer on the control port in time") from None
+                self.close()  # poisoned: a late reply must never be consumed by the next command
+                raise TorError(
+                    "Tor did not answer on the control port in time"
+                ) from None
             except OSError as e:
-                self.close()    # do not leave the reader thread and socket behind
+                self.close()  # do not leave the reader thread and socket behind
                 raise TorError(f"Tor control connection failed: {e}") from e
             if reply is None:
                 raise TorError("Tor control connection was closed")
@@ -378,14 +467,20 @@ class ControlConnection:
         reply = self.request(f"AUTHCHALLENGE SAFECOOKIE {client_nonce.hex()}")
         if not reply.ok:
             raise TorError(f"Tor refused the authentication challenge: {reply.text}")
-        m = re.search(r"SERVERHASH=([0-9A-Fa-f]{64}) SERVERNONCE=([0-9A-Fa-f]{64})", reply.text)
+        m = re.search(
+            r"SERVERHASH=([0-9A-Fa-f]{64}) SERVERNONCE=([0-9A-Fa-f]{64})", reply.text
+        )
         if not m:
             raise TorError("Unexpected AUTHCHALLENGE reply from Tor")
         server_hash, server_nonce = bytes.fromhex(m.group(1)), bytes.fromhex(m.group(2))
         material = cookie + client_nonce + server_nonce
         if not hmac.compare_digest(_hmac(_SAFECOOKIE_SERVER, material), server_hash):
-            raise TorError("The process on the control port failed cookie authentication (it is not our Tor)")
-        reply = self.request("AUTHENTICATE " + _hmac(_SAFECOOKIE_CLIENT, material).hex())
+            raise TorError(
+                "The process on the control port failed cookie authentication (it is not our Tor)"
+            )
+        reply = self.request(
+            "AUTHENTICATE " + _hmac(_SAFECOOKIE_CLIENT, material).hex()
+        )
         if not reply.ok:
             raise TorError(f"Tor refused the authentication: {reply.text}")
 
@@ -397,7 +492,7 @@ class ControlConnection:
             pass
         if self._file is not None:
             try:
-                self._file.close()      # release the file descriptor now, not when the GC collects it
+                self._file.close()  # release the file descriptor now, not when the GC collects it
             except (OSError, ValueError):
                 pass
         try:
@@ -429,7 +524,12 @@ def parse_socks_listener(text: str):
 def parse_hs_desc_uploaded(text: str, service_id: str) -> bool:
     """True for an 'HS_DESC UPLOADED <service id> ...' event about OUR service"""
     parts = text.split()
-    return len(parts) >= 3 and parts[0] == "HS_DESC" and parts[1] == "UPLOADED" and parts[2] == service_id
+    return (
+        len(parts) >= 3
+        and parts[0] == "HS_DESC"
+        and parts[1] == "UPLOADED"
+        and parts[2] == service_id
+    )
 
 
 def _torrc_quote(value: str) -> str:
@@ -440,10 +540,13 @@ def _torrc_quote(value: str) -> str:
 
 ## Tor manager
 
+
 class TorManager:
     """Owns one private Tor process. States: stopped -> starting -> bootstrapping -> ready (or failed). Thread-safe"""
 
-    def __init__(self, binary: str = None, tor_dir: str = TOR_DIR, on_change=None):
+    def __init__(
+        self, binary: str | None = None, tor_dir: str = TOR_DIR, on_change=None
+    ):
         self.tor_dir = tor_dir
         self.binary = binary
         self._on_change = on_change or (lambda: None)
@@ -451,27 +554,38 @@ class TorManager:
         self._proc = None
         self._control: ControlConnection = None
         self._service_id = None
-        self._closing = False       # True while WE are shutting the control connection down (not a Tor failure)
+        self._closing = False  # True while WE are shutting the control connection down (not a Tor failure)
         self.state = "stopped"
         self.bootstrap_percent = 0
         self.bootstrap_tag = ""
         self.error = None
-        self.socks = None       # (host, port) of the private SocksPort, known once started
-        self.published = False  # the onion service descriptor was uploaded to the HSDirs
+        self.socks = None  # (host, port) of the private SocksPort, known once started
+        self.published = (
+            False  # the onion service descriptor was uploaded to the HSDirs
+        )
         self.version = None
 
     ## paths
 
     @property
-    def _datadir(self): return os.path.join(self.tor_dir, "data")
+    def _datadir(self):
+        return os.path.join(self.tor_dir, "data")
+
     @property
-    def _torrc(self): return os.path.join(self.tor_dir, "torrc")
+    def _torrc(self):
+        return os.path.join(self.tor_dir, "torrc")
+
     @property
-    def _control_port_file(self): return os.path.join(self.tor_dir, "control_port")
+    def _control_port_file(self):
+        return os.path.join(self.tor_dir, "control_port")
+
     @property
-    def _cookie_file(self): return os.path.join(self.tor_dir, "control_auth_cookie")
+    def _cookie_file(self):
+        return os.path.join(self.tor_dir, "control_auth_cookie")
+
     @property
-    def _log_file(self): return os.path.join(self.tor_dir, "tor.log")
+    def _log_file(self):
+        return os.path.join(self.tor_dir, "tor.log")
 
     ## state
 
@@ -499,16 +613,16 @@ class TorManager:
     def _write_torrc(self):
         cfg = [
             f"DataDirectory {_torrc_quote(self._datadir)}",
-            "SocksPort auto",                       # random free port on 127.0.0.1: never collides with a system Tor on 9050
+            "SocksPort auto",  # random free port on 127.0.0.1: never collides with a system Tor on 9050
             "ControlPort auto",
             f"ControlPortWriteToFile {_torrc_quote(self._control_port_file)}",
             "CookieAuthentication 1",
             f"CookieAuthFile {_torrc_quote(self._cookie_file)}",
-            "ClientOnly 1",                         # never a relay
+            "ClientOnly 1",  # never a relay
             "NoExec 1",
             "AvoidDiskWrites 1",
             "SafeLogging 1",
-            f"Log notice file {self._log_file.replace(chr(92), '/')}",    # NOT quoted: Log takes the rest of the line literally
+            f"Log notice file {self._log_file.replace(chr(92), '/')}",  # NOT quoted: Log takes the rest of the line literally
             f"__OwningControllerProcess {os.getpid()}",
         ]
         fd = os.open(self._torrc, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -524,7 +638,14 @@ class TorManager:
             if self.state in ("starting", "bootstrapping", "ready"):
                 return
             self._closing = False
-            self._set(state="starting", error=None, bootstrap_percent=0, bootstrap_tag="", published=False, socks=None)
+            self._set(
+                state="starting",
+                error=None,
+                bootstrap_percent=0,
+                bootstrap_tag="",
+                published=False,
+                socks=None,
+            )
 
         try:
             binary = self.binary or find_tor_binary(self.tor_dir)
@@ -533,8 +654,13 @@ class TorManager:
             self.binary = binary
             self.version = tor_version(binary)
             if self.version < MIN_TOR_VERSION:
-                raise TorError("Installed Tor is too old: " + ".".join(map(str, self.version)) +
-                               " (minimum " + ".".join(map(str, MIN_TOR_VERSION)) + ").")
+                raise TorError(
+                    "Installed Tor is too old: "
+                    + ".".join(map(str, self.version))
+                    + " (minimum "
+                    + ".".join(map(str, MIN_TOR_VERSION))
+                    + ")."
+                )
 
             _make_private_dir(self.tor_dir)
             _make_private_dir(self._datadir)
@@ -543,14 +669,19 @@ class TorManager:
                     os.remove(stale)
                 except FileNotFoundError:
                     pass
-            with open(self._log_file, "w", encoding="utf-8"):    # fresh log each run (it never grows unbounded)
+            with open(
+                self._log_file, "w", encoding="utf-8"
+            ):  # fresh log each run (it never grows unbounded)
                 pass
             self._write_torrc()
 
             self._proc = subprocess.Popen(
                 [binary, "-f", self._torrc, "--ignore-missing-torrc"],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                env=_subprocess_env(), **_popen_flags(),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=_subprocess_env(),
+                **_popen_flags(),
             )
             self._connect_control(timeout)
         except TorError as e:
@@ -566,7 +697,9 @@ class TorManager:
         while time.monotonic() < deadline:
             if self._proc.poll() is not None:
                 tail = self.log_tail()
-                raise TorError("Tor exited right after starting." + (f"\n{tail}" if tail else ""))
+                raise TorError(
+                    "Tor exited right after starting." + (f"\n{tail}" if tail else "")
+                )
             try:
                 with open(self._control_port_file, "r", encoding="utf-8") as f:
                     m = re.match(r"PORT=(\S+):(\d+)", f.read().strip())
@@ -580,7 +713,9 @@ class TorManager:
             raise TorError("Tor did not open its control port in time.")
 
         try:
-            self._control = ControlConnection(host, port, on_event=self._handle_event, on_close=self._control_closed)
+            self._control = ControlConnection(
+                host, port, on_event=self._handle_event, on_close=self._control_closed
+            )
             with open(self._cookie_file, "rb") as f:
                 cookie = f.read()
             if len(cookie) != 32:
@@ -599,11 +734,17 @@ class TorManager:
             raise TorError(f"Cannot connect to the Tor control port: {e}") from e
 
         percent, tag = boot or (0, "")
-        with self._lock:    # an event may already have reported a newer percentage than this snapshot
+        with (
+            self._lock
+        ):  # an event may already have reported a newer percentage than this snapshot
             if percent < self.bootstrap_percent:
                 percent, tag = self.bootstrap_percent, self.bootstrap_tag
-        self._set(socks=socks, bootstrap_percent=percent, bootstrap_tag=tag,
-                  state="ready" if percent >= 100 else "bootstrapping")
+        self._set(
+            socks=socks,
+            bootstrap_percent=percent,
+            bootstrap_tag=tag,
+            state="ready" if percent >= 100 else "bootstrapping",
+        )
 
     def _handle_event(self, text: str):
         boot = parse_bootstrap(text) if text.startswith("STATUS_CLIENT") else None
@@ -613,7 +754,11 @@ class TorManager:
                 if self.state not in ("bootstrapping", "ready", "starting"):
                     return
                 state = "ready" if percent >= 100 else self.state
-            self._set(bootstrap_percent=percent, bootstrap_tag=tag, state="bootstrapping" if state == "starting" else state)
+            self._set(
+                bootstrap_percent=percent,
+                bootstrap_tag=tag,
+                state="bootstrapping" if state == "starting" else state,
+            )
             return
         with self._lock:
             sid = self._service_id
@@ -626,9 +771,11 @@ class TorManager:
         if not expected:
             tail = self.log_tail()
             self._fail("Tor stopped unexpectedly." + (f"\n{tail}" if tail else ""))
-            self._terminate()   # do not leave the Tor process running without its control connection
+            self._terminate()  # do not leave the Tor process running without its control connection
 
-    def wait_ready(self, timeout: float = BOOTSTRAP_TIMEOUT, cancel: threading.Event = None) -> bool:
+    def wait_ready(
+        self, timeout: float = BOOTSTRAP_TIMEOUT, cancel: threading.Event | None = None
+    ) -> bool:
         """Block until Tor finished bootstrapping. False on timeout, cancellation or failure"""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -636,34 +783,44 @@ class TorManager:
                 state = self.state
             if state == "ready":
                 return True
-            if state in ("failed", "stopped") or (cancel is not None and cancel.is_set()):
+            if state in ("failed", "stopped") or (
+                cancel is not None and cancel.is_set()
+            ):
                 return False
             time.sleep(0.2)
         return False
 
-    def add_onion(self, seed: bytes, virtual_port: int, target_host: str, target_port: int) -> str:
+    def add_onion(
+        self, seed: bytes, virtual_port: int, target_host: str, target_port: int
+    ) -> str:
         """Publish the onion service of `seed`: virtual_port on the .onion -> target_host:target_port.
         Returns the service id (the address without '.onion'). The service lives as long as the control connection"""
         control = self._control
         if control is None or control.closed.is_set():
             raise TorError("Tor is not running.")
-        expected = onion_mod.address_from_seed(seed)[:-len(onion_mod.ONION_SUFFIX)]
+        expected = onion_mod.address_from_seed(seed)[: -len(onion_mod.ONION_SUFFIX)]
         with self._lock:
-            self._service_id = expected     # set BEFORE the command: the first HS_DESC event can be very fast
-        reply = control.request(f"ADD_ONION {onion_mod.add_onion_key_arg(seed)} Port={virtual_port},{target_host}:{target_port}")
+            self._service_id = expected  # set BEFORE the command: the first HS_DESC event can be very fast
+        reply = control.request(
+            f"ADD_ONION {onion_mod.add_onion_key_arg(seed)} Port={virtual_port},{target_host}:{target_port}"
+        )
         if not reply.ok:
             with self._lock:
                 self._service_id = None
-            raise TorError(f"Tor refused to create the onion service: {reply.lines[0] if reply.lines else reply.code}")
+            raise TorError(
+                f"Tor refused to create the onion service: {reply.lines[0] if reply.lines else reply.code}"
+            )
         m = re.search(r"ServiceID=([a-z2-7]{56})", reply.text)
         if not m or m.group(1) != expected:
             self.remove_onion(m.group(1) if m else None)
             with self._lock:
                 self._service_id = None
-            raise TorError("Tor created a different onion address than the one derived from the stored key (refusing to use it).")
+            raise TorError(
+                "Tor created a different onion address than the one derived from the stored key (refusing to use it)."
+            )
         return expected
 
-    def remove_onion(self, service_id: str = None):
+    def remove_onion(self, service_id: str | None = None):
         sid = service_id or self._service_id
         control = self._control
         if sid and control is not None and not control.closed.is_set():
@@ -691,7 +848,9 @@ class TorManager:
                 try:
                     # Graceful stop lets Tor flush queued offline presence/CLOSE data and stream END cells; HALT
                     # immediately discards them, leaving the peer waiting for its idle read timeout.
-                    control.request("SIGNAL SHUTDOWN" if graceful else "SIGNAL HALT", timeout=2.0)
+                    control.request(
+                        "SIGNAL SHUTDOWN" if graceful else "SIGNAL HALT", timeout=2.0
+                    )
                 except TorError:
                     pass
             if graceful and proc is not None:
@@ -699,9 +858,16 @@ class TorManager:
                     proc.wait(timeout=SHUTDOWN_GRACE)
                 except (subprocess.TimeoutExpired, OSError):
                     pass
-            if graceful and not control.closed.is_set() and proc is not None and proc.poll() is None:
+            if (
+                graceful
+                and not control.closed.is_set()
+                and proc is not None
+                and proc.poll() is None
+            ):
                 try:
-                    control.request("SIGNAL HALT", timeout=2.0)     # grace expired: immediate exit (no 30 s relay-style delay)
+                    control.request(
+                        "SIGNAL HALT", timeout=2.0
+                    )  # grace expired: immediate exit (no 30 s relay-style delay)
                 except TorError:
                     pass
             control.close()
@@ -729,4 +895,10 @@ class TorManager:
             self._set(state="stopped")
             self._service_id = None
         self._terminate(graceful=True)
-        self._set(state="stopped", socks=None, published=False, bootstrap_percent=0, bootstrap_tag="")
+        self._set(
+            state="stopped",
+            socks=None,
+            published=False,
+            bootstrap_percent=0,
+            bootstrap_tag="",
+        )

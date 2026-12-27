@@ -14,15 +14,16 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-
 ## Variables
 
 REPO = "FreyFlyy/Redoubt"
-API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"   # latest PUBLISHED release (drafts and pre-releases excluded)
+API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"  # latest PUBLISHED release (drafts and pre-releases excluded)
 RELEASES_URL = f"https://github.com/{REPO}/releases"
 
 TIMEOUT_SECONDS = 5.0
-MAX_RESPONSE_BYTES = 1024 * 1024    # a legitimate response is a few KB: refuse anything abnormal
+MAX_RESPONSE_BYTES = (
+    1024 * 1024
+)  # a legitimate response is a few KB: refuse anything abnormal
 
 _VERSION_RE = re.compile(r"v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})")
 
@@ -64,10 +65,13 @@ def classify(local: str, remote: str):
 def fetch_latest_version(timeout: float = TIMEOUT_SECONDS) -> str:
     """Return the tag of the latest published release without the leading 'v' (e.g. '2.1.1').
     Blocking (up to `timeout` seconds): call it from a worker thread. Raises UpdateCheckError on any failure"""
-    request = urllib.request.Request(API_URL, headers={
-        "User-Agent": "Redoubt-update-check",   # GitHub requires one. No version/OS: do not leak more than needed
-        "Accept": "application/vnd.github+json",
-    })
+    request = urllib.request.Request(
+        API_URL,
+        headers={
+            "User-Agent": "Redoubt-update-check",  # GitHub requires one. No version/OS: do not leak more than needed
+            "Accept": "application/vnd.github+json",
+        },
+    )
 
     parsed = urllib.parse.urlparse(API_URL)
     if parsed.scheme not in ("https", "http"):
@@ -76,7 +80,11 @@ def fetch_latest_version(timeout: float = TIMEOUT_SECONDS) -> str:
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310 - scheme validated above; API_URL is a hardcoded https GitHub endpoint
             raw = response.read(MAX_RESPONSE_BYTES + 1)
-    except (OSError, ValueError, http.client.HTTPException) as e:   # URLError, HTTPError, SSL errors and timeouts are OSError
+    except (
+        OSError,
+        ValueError,
+        http.client.HTTPException,
+    ) as e:  # URLError, HTTPError, SSL errors and timeouts are OSError
         raise UpdateCheckError(f"Request failed: {e}") from e
 
     if len(raw) > MAX_RESPONSE_BYTES:

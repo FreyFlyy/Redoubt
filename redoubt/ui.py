@@ -4,48 +4,67 @@
 UI module for Redoubt
 """
 
-import os
 import json
+import os
 from datetime import datetime
-from . import __version__
-from . import contact_validation
-from . import onion_service as onion_service_mod
-from . import tor_manager
-from . import update_check
-from . import protocol as proto
-from textual.app import App, ComposeResult, SuspendNotSupported
-from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Header, Input, Label, ListItem, ListView, OptionList, RichLog, Static, Switch
-from textual.widgets.option_list import Option
-from textual.screen import ModalScreen
-from textual.widgets import Button
-from textual.binding import Binding
+from typing import ClassVar
+
 from rich.markup import escape
-from .network import DEFAULT_PORT
-from .themes import PYTHON, NORD, HELL, AMETHYST
+from textual.app import App, ComposeResult, SuspendNotSupported
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual.widgets import (
+    Button,
+    Header,
+    Input,
+    Label,
+    ListItem,
+    ListView,
+    OptionList,
+    RichLog,
+    Static,
+    Switch,
+)
+from textual.widgets.option_list import Option
+
+from . import __version__, contact_validation, tor_manager, update_check
 from . import logger as logger_mod
+from . import onion_service as onion_service_mod
+from . import protocol as proto
+from .network import DEFAULT_PORT
+from .themes import AMETHYST, HELL, NORD, PYTHON
+
 logger = logger_mod.get_logger(__name__)
 
 
 ## Variables
 
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".redoubt", "settings.json")
-SETTING_CHECK_VERSION = "check_version_at_launch"   # settings.json key (bool, off by default)
-SETTING_USE_TOR = "use_tor_onion"   # settings.json key (bool, off by default): Tor is neither required nor started while off
+SETTING_CHECK_VERSION = (
+    "check_version_at_launch"  # settings.json key (bool, off by default)
+)
+SETTING_USE_TOR = "use_tor_onion"  # settings.json key (bool, off by default): Tor is neither required nor started while off
 
-BYTE_COUNTER_WARNING_THRESHOLD = 2300   # threshold for "approaching max bytes"
+BYTE_COUNTER_WARNING_THRESHOLD = 2300  # threshold for "approaching max bytes"
 
 
 ## Settings
+
 
 def load_settings() -> dict:
     """Load saved settings"""
     try:
         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, ValueError):   # unreadable, invalid JSON or invalid UTF-8 (JSONDecodeError and UnicodeDecodeError are ValueErrors)
+    except (
+        OSError,
+        ValueError,
+    ):  # unreadable, invalid JSON or invalid UTF-8 (JSONDecodeError and UnicodeDecodeError are ValueErrors)
         return {}
-    return data if isinstance(data, dict) else {}   # a valid JSON that is not an object (list, string...) is not a settings file
+    return (
+        data if isinstance(data, dict) else {}
+    )  # a valid JSON that is not an object (list, string...) is not a settings file
 
 
 def save_settings(data: dict):
@@ -53,15 +72,25 @@ def save_settings(data: dict):
     tmp_file = SETTINGS_FILE + ".tmp"
     try:
         os.makedirs(os.path.dirname(SETTINGS_FILE), mode=0o700, exist_ok=True)
-        fd = os.open(tmp_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # 0o600 from the first byte (no umask window)
+        fd = os.open(
+            tmp_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600
+        )  # 0o600 from the first byte (no umask window)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f)
         try:
-            os.chmod(tmp_file, 0o600)  # also tightens a leftover temp file created by an older run
+            os.chmod(
+                tmp_file, 0o600
+            )  # also tightens a leftover temp file created by an older run
         except OSError:
-            pass    # best-effort on Windows, where chmod has limited effect
-        os.replace(tmp_file, SETTINGS_FILE)     # atomic rename: readers see the old or the new file, never a partial one
-    except (OSError, TypeError, ValueError):    # TypeError/ValueError: data is not JSON-serializable
+            pass  # best-effort on Windows, where chmod has limited effect
+        os.replace(
+            tmp_file, SETTINGS_FILE
+        )  # atomic rename: readers see the old or the new file, never a partial one
+    except (
+        OSError,
+        TypeError,
+        ValueError,
+    ):  # TypeError/ValueError: data is not JSON-serializable
         logger.exception(f"Cannot save current settings ({SETTINGS_FILE})")
         try:
             os.remove(tmp_file)
@@ -70,6 +99,7 @@ def save_settings(data: dict):
 
 
 ## Contact item class
+
 
 class ContactItem(ListItem):
     def __init__(
@@ -101,18 +131,17 @@ class ContactItem(ListItem):
         success_color = theme.success
         dot_color = success_color if self.status == "online" else "muted"
 
-        unreceived_badge = (    # if has unread messages
-            f" [b {success_color}][ NEW ][/]"
-            if self.unread_count > 0 else ""
+        unreceived_badge = (  # if has unread messages
+            f" [b {success_color}][ NEW ][/]" if self.unread_count > 0 else ""
         )
 
-        if self.preview:    # if has a preview (last message, sent or received)
+        if self.preview:  # if has a preview (last message, sent or received)
             max_line_width = 28
 
             # Get badge string length
             if self.unread_count > 0:
                 badge_str = f"({self.unread_count})"
-                reserved_badge_len = len(badge_str) + 1 # +1 as padding
+                reserved_badge_len = len(badge_str) + 1  # +1 as padding
             else:
                 badge_str = ""
                 reserved_badge_len = 0
@@ -128,7 +157,9 @@ class ContactItem(ListItem):
             max_text_len = max_left_len - prefix_len
 
             preview_text = self.preview
-            if len(preview_text) > max_text_len:    # if the message would exceed max available length, shorten with ...
+            if (
+                len(preview_text) > max_text_len
+            ):  # if the message would exceed max available length, shorten with ...
                 truncated_len = max(0, max_text_len - 3)
                 preview_text = preview_text[:truncated_len] + "..."
 
@@ -136,7 +167,7 @@ class ContactItem(ListItem):
             preview_text_safe = escape(preview_text)
             left_side = f"{time_prefix}{preview_text_safe}"
 
-            if self.unread_count > 0:   # right-align the bubble
+            if self.unread_count > 0:  # right-align the bubble
                 left_side_formatted = f"[b {success_color}]{left_side}[/]"
                 bubble = f"[b {success_color}]{badge_str}[/]"
                 raw_len = len(left_side) + len(badge_str)
@@ -153,7 +184,9 @@ class ContactItem(ListItem):
                 )
 
         # if there are no messages (or the chat was cleared), only return first line
-        return f"[{dot_color}]{dot}[/] [b]{escape(self.contact_name)}[/]{unreceived_badge}"
+        return (
+            f"[{dot_color}]{dot}[/] [b]{escape(self.contact_name)}[/]{unreceived_badge}"
+        )
 
     def set_status(self, status):
         """Sets offline/online status for the contact"""
@@ -217,16 +250,19 @@ ConfirmClearScreen, ConfirmQuitScreen, ConfirmRevokeScreen, ConfirmScreen, About
 
 ## Confirm clear history class
 
+
 class ConfirmClearScreen(ModalScreen):
     # Set CSS
     CSS = MODAL_CSS
 
-    BINDINGS = [Binding("escape", "no", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "no", show=False)]
 
     def compose(self) -> ComposeResult:
         """Compose the popup"""
         with Vertical(id="dialog"):
-            yield Label("[b]Warning![/]\n\nDo you really want to clear all chat history for this contact?\n\nMessages not yet delivered will be discarded and will not be sent.")
+            yield Label(
+                "[b]Warning![/]\n\nDo you really want to clear all chat history for this contact?\n\nMessages not yet delivered will be discarded and will not be sent."
+            )
             with Horizontal(id="buttons_row"):
                 # avoid highlighting the "dangerous" button
                 yield Button("Yes", id="yes", classes="neutral")
@@ -246,11 +282,12 @@ class ConfirmClearScreen(ModalScreen):
 
 ## Confirm quit app class
 
+
 class ConfirmQuitScreen(ModalScreen):
     # Set CSS
     CSS = MODAL_CSS
 
-    BINDINGS = [Binding("escape", "no", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "no", show=False)]
 
     def compose(self) -> ComposeResult:
         """Compose the popup"""
@@ -273,14 +310,15 @@ class ConfirmQuitScreen(ModalScreen):
         self.dismiss(False)
 
 
-
 ## Generic confirm class
+
 
 class ConfirmScreen(ModalScreen):
     """Yes/No popup with a custom text (markup). Dismisses with True only on Yes"""
+
     CSS = MODAL_CSS
 
-    BINDINGS = [Binding("escape", "no", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "no", show=False)]
 
     def __init__(self, text: str):
         super().__init__()
@@ -303,8 +341,10 @@ class ConfirmScreen(ModalScreen):
 
 ## Menu dropdown class
 
+
 class MenuScreen(ModalScreen):
     """Dropdown anchored under the top-left menu button. Dismisses with the chosen option id (or None)"""
+
     CSS = """
     MenuScreen {
         align: left top;
@@ -320,7 +360,7 @@ class MenuScreen(ModalScreen):
     }
     """
 
-    BINDINGS = [Binding("escape", "close", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "close", show=False)]
 
     def compose(self) -> ComposeResult:
         """Compose the dropdown"""
@@ -352,10 +392,11 @@ class MenuScreen(ModalScreen):
 
 ## About class
 
+
 class AboutScreen(ModalScreen):
     CSS = MODAL_CSS
 
-    BINDINGS = [Binding("escape", "close", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "close", show=False)]
 
     def compose(self) -> ComposeResult:
         """Compose the popup"""
@@ -373,6 +414,7 @@ class AboutScreen(ModalScreen):
 
 
 ## Settings class
+
 
 class SettingsScreen(ModalScreen):
     """Settings popup. Every change is saved immediately"""
@@ -427,7 +469,7 @@ class SettingsScreen(ModalScreen):
     }
     """
 
-    BINDINGS = [Binding("escape", "close", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "close", show=False)]
 
     def compose(self) -> ComposeResult:
         """Compose the popup"""
@@ -436,14 +478,19 @@ class SettingsScreen(ModalScreen):
             yield Label("[b]Settings[/]", id="settings_title")
             with Horizontal(classes="setting_row"):
                 yield Label("Check version at launch")
-                yield Switch(value=settings.get(SETTING_CHECK_VERSION) is True, id="check_version_switch")
+                yield Switch(
+                    value=settings.get(SETTING_CHECK_VERSION) is True,
+                    id="check_version_switch",
+                )
             yield Static(
                 "Contacts api.github.com at every launch: GitHub sees your IP address. Off by default.",
                 classes="settings_hint",
             )
             with Horizontal(classes="setting_row"):
                 yield Label("Use Tor/Onion network")
-                yield Switch(value=settings.get(SETTING_USE_TOR) is True, id="use_tor_switch")
+                yield Switch(
+                    value=settings.get(SETTING_USE_TOR) is True, id="use_tor_switch"
+                )
             yield Static(
                 "Lets you add .onion contacts and be reached at your own .onion address without opening any port. "
                 "IP contacts are NOT sent through Tor. Off by default: while off, Tor is not needed, not installed and not started.",
@@ -457,7 +504,9 @@ class SettingsScreen(ModalScreen):
 
     def on_mount(self) -> None:
         self._refresh()
-        self.set_interval(0.5, self._refresh)   # Tor start/bootstrap runs in a worker thread: poll its state
+        self.set_interval(
+            0.5, self._refresh
+        )  # Tor start/bootstrap runs in a worker thread: poll its state
 
     def _onion(self):
         return getattr(self.app, "onion", None)
@@ -471,7 +520,9 @@ class SettingsScreen(ModalScreen):
         switch = self.query_one("#use_tor_switch", Switch)
 
         wanted = load_settings().get(SETTING_USE_TOR) is True
-        if switch.value != wanted:  # e.g. the user cancelled the Tor install helper: the app turned the setting off
+        if (
+            switch.value != wanted
+        ):  # e.g. the user cancelled the Tor install helper: the app turned the setting off
             with self.prevent(Switch.Changed):
                 switch.value = wanted
 
@@ -484,8 +535,14 @@ class SettingsScreen(ModalScreen):
         own = onion.address
         key_status = getattr(onion, "stored_key_status", None)
         if key_status is None:
-            key_status = onion_service_mod.KEY_INVALID if (own is None and onion.state == onion_service_mod.ERROR) else (
-                onion_service_mod.KEY_VALID if own else onion_service_mod.KEY_MISSING
+            key_status = (
+                onion_service_mod.KEY_INVALID
+                if (own is None and onion.state == onion_service_mod.ERROR)
+                else (
+                    onion_service_mod.KEY_VALID
+                    if own
+                    else onion_service_mod.KEY_MISSING
+                )
             )
         key_invalid = key_status == onion_service_mod.KEY_INVALID
 
@@ -501,12 +558,19 @@ class SettingsScreen(ModalScreen):
         status.update(f"Tor status: {text}")
 
         if key_invalid:
-            address.update("[dim]The stored onion key is invalid. Generate a new onion address.[/]")
+            address.update(
+                "[dim]The stored onion key is invalid. Generate a new onion address.[/]"
+            )
         elif own:
             address.update(f"Your onion address:\n[b]{own}[/]")
         else:
-            address.update("[dim]Your onion address will be created when you first turn Tor on.[/]")
-        new_btn.disabled = (own is None and not key_invalid) or onion.state in (onion_service_mod.READY, *onion_service_mod.BUSY_STATES)
+            address.update(
+                "[dim]Your onion address will be created when you first turn Tor on.[/]"
+            )
+        new_btn.disabled = (own is None and not key_invalid) or onion.state in (
+            onion_service_mod.READY,
+            *onion_service_mod.BUSY_STATES,
+        )
 
     def on_switch_changed(self, event: Switch.Changed) -> None:
         """Save the new value right away (merging, so other settings are kept)"""
@@ -522,6 +586,7 @@ class SettingsScreen(ModalScreen):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         if event.button.id == "new_onion":
+
             def after_confirm(confirmed):
                 if not confirmed:
                     return
@@ -529,13 +594,18 @@ class SettingsScreen(ModalScreen):
                     self._onion().regenerate_key()
                 except Exception as e:
                     logger.exception("Cannot regenerate the onion address")
-                    self.app.query_one("#statusbar", Static).update(f"Cannot create a new onion address: {escape(str(e))}")
+                    self.app.query_one("#statusbar", Static).update(
+                        f"Cannot create a new onion address: {escape(str(e))}"
+                    )
                 self._refresh()
 
-            self.app.push_screen(ConfirmScreen(
-                "[b]New onion address[/]\n\nThe current address will stop working: every contact who saved it "
-                "will have to be given the new one. Continue?"
-            ), after_confirm)
+            self.app.push_screen(
+                ConfirmScreen(
+                    "[b]New onion address[/]\n\nThe current address will stop working: every contact who saved it "
+                    "will have to be given the new one. Continue?"
+                ),
+                after_confirm,
+            )
             return
         self.dismiss()
 
@@ -544,6 +614,7 @@ class SettingsScreen(ModalScreen):
 
 
 ## Tor setup helper class
+
 
 class TorSetupScreen(ModalScreen):
     """Shown when "Use Tor/Onion network" is on but no tor executable exists. Offers to install it. Dismisses with True if Tor is
@@ -586,7 +657,7 @@ class TorSetupScreen(ModalScreen):
     }
     """
 
-    BINDINGS = [Binding("escape", "cancel", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "cancel", show=False)]
 
     def __init__(self, tor_dir: str = tor_manager.TOR_DIR):
         super().__init__()
@@ -596,8 +667,10 @@ class TorSetupScreen(ModalScreen):
     def compose(self) -> ComposeResult:
         plan = self._plan
         with Vertical(id="tor_dialog"):
-            yield Static("[b]Tor is required[/]\n\nRedoubt needs the \"tor\" program to reach onion contacts and to publish your onion address. "
-                         "It was not found on this system.")
+            yield Static(
+                '[b]Tor is required[/]\n\nRedoubt needs the "tor" program to reach onion contacts and to publish your onion address. '
+                "It was not found on this system."
+            )
             yield Static(escape(plan.description))
             yield Static(escape(plan.display), id="tor_command")
             if plan.note:
@@ -606,7 +679,11 @@ class TorSetupScreen(ModalScreen):
             with Horizontal(id="tor_buttons"):
                 if plan.can_run:
                     yield Button("Install now", id="install", variant="primary")
-                yield Button("Check again", id="check", variant="primary" if not plan.can_run else "default")
+                yield Button(
+                    "Check again",
+                    id="check",
+                    variant="primary" if not plan.can_run else "default",
+                )
                 yield Button("Cancel", id="cancel")
 
     def _found(self) -> bool:
@@ -624,7 +701,7 @@ class TorSetupScreen(ModalScreen):
                 result.update("Tor was still not found.")
         elif event.button.id == "install":
             try:
-                with self.app.suspend():    # leave the TUI: the package manager (and sudo's password prompt) run in the user's terminal
+                with self.app.suspend():  # leave the TUI: the package manager (and sudo's password prompt) run in the user's terminal
                     print("\n=== Installing Tor (commands below, output follows) ===")
                     print("   " + self._plan.display + "\n")
                     ok = tor_manager.run_install_plan(self._plan)
@@ -634,12 +711,16 @@ class TorSetupScreen(ModalScreen):
                     except EOFError:
                         pass
             except SuspendNotSupported:
-                result.update("This terminal cannot be suspended: run the command above yourself, then press \"Check again\".")
+                result.update(
+                    'This terminal cannot be suspended: run the command above yourself, then press "Check again".'
+                )
                 return
             if self._found():
                 self.dismiss(True)
             else:
-                result.update("Tor still not found after the installation. Fix the error shown in the terminal or install it manually, then press \"Check again\".")
+                result.update(
+                    'Tor still not found after the installation. Fix the error shown in the terminal or install it manually, then press "Check again".'
+                )
 
     def action_cancel(self) -> None:
         self.dismiss(False)
@@ -647,11 +728,13 @@ class TorSetupScreen(ModalScreen):
 
 ## Version notice class
 
+
 class VersionNoticeScreen(ModalScreen):
     """Startup notice. kind="update": a newer release exists. kind="regression": the installed version is newer than the latest release"""
+
     CSS = MODAL_CSS
 
-    BINDINGS = [Binding("escape", "close", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "close", show=False)]
 
     def __init__(self, local: str, remote: str, kind: str):
         super().__init__()
@@ -663,7 +746,9 @@ class VersionNoticeScreen(ModalScreen):
         """Compose the popup"""
         versions = f"Installed version: {self._local}\nLatest release: {self._remote}"
         if self._kind == "update":
-            text = f"[b]Update available[/]\n\n{versions}\n\n{update_check.RELEASES_URL}"
+            text = (
+                f"[b]Update available[/]\n\n{versions}\n\n{update_check.RELEASES_URL}"
+            )
         else:
             text = (
                 f"[b]Possible regression[/]\n\n{versions}\n\n"
@@ -684,6 +769,7 @@ class VersionNoticeScreen(ModalScreen):
 
 
 ## Show card class
+
 
 class ShowCardScreen(ModalScreen):
     """Personal identity card: own PubKey and fingerprint. Share out-of-band only or on a secure channel"""
@@ -718,7 +804,7 @@ class ShowCardScreen(ModalScreen):
     }
     """
 
-    BINDINGS = [Binding("escape", "close", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "close", show=False)]
 
     def __init__(self, identity, onion_address=None):
         super().__init__()
@@ -729,11 +815,22 @@ class ShowCardScreen(ModalScreen):
         """Compose the popup: own PubKey and fingerprint, to share out-of-band or on a secure channel"""
         with Vertical(id="card_dialog"):
             yield Label("[b]Identity card[/]", id="card_title")
-            yield Label(f"[b]Fingerprint[/] : {contact_validation.format_fingerprint(self._identity.fingerprint)}", id="card_fingerprint")
-            yield Label(f"[b]Public key[/]  : {proto.b64(self._identity.public_key_raw)}", id="card_public_key")
+            yield Label(
+                f"[b]Fingerprint[/] : {contact_validation.format_fingerprint(self._identity.fingerprint)}",
+                id="card_fingerprint",
+            )
+            yield Label(
+                f"[b]Public key[/]  : {proto.b64(self._identity.public_key_raw)}",
+                id="card_public_key",
+            )
             if self._onion_address:
-                yield Label(f"[b]Onion address[/] : {self._onion_address}", id="card_onion")
-            yield Label("Verify the fingerprint with the contact BEFORE messaging.", classes="hint")
+                yield Label(
+                    f"[b]Onion address[/] : {self._onion_address}", id="card_onion"
+                )
+            yield Label(
+                "Verify the fingerprint with the contact BEFORE messaging.",
+                classes="hint",
+            )
             with Horizontal(id="card_buttons"):
                 yield Button("Close", id="close", variant="primary")
 
@@ -748,10 +845,11 @@ class ShowCardScreen(ModalScreen):
 
 ## Confirm revoke contact class
 
+
 class ConfirmRevokeScreen(ModalScreen):
     CSS = MODAL_CSS
 
-    BINDINGS = [Binding("escape", "no", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "no", show=False)]
 
     def __init__(self, contact_name: str):
         super().__init__()
@@ -780,8 +878,10 @@ class ConfirmRevokeScreen(ModalScreen):
 
 ## Contact list class
 
+
 class RevokeButton(Button):
     """Revoke button bound to one contact"""
+
     def __init__(self, fingerprint: str, contact_name: str):
         super().__init__("Revoke", classes="revoke_btn")
         self.fingerprint = fingerprint
@@ -838,7 +938,7 @@ class ContactListScreen(ModalScreen):
     }
     """
 
-    BINDINGS = [Binding("escape", "close", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "close", show=False)]
 
     def __init__(self, contacts):
         super().__init__()
@@ -853,8 +953,12 @@ class ContactListScreen(ModalScreen):
                 if not self._contacts:
                     yield Label("No saved contacts.", id="cl_empty")
                 for cid, name, ip, _port, pubkey_b64 in self._contacts:
-                    shown = contact_validation.display_name(cid, name)  # onion contacts: "(On) name"
-                    label = "Onion" if contact_validation.is_onion_contact_id(cid) else "IP"
+                    shown = contact_validation.display_name(
+                        cid, name
+                    )  # onion contacts: "(On) name"
+                    label = (
+                        "Onion" if contact_validation.is_onion_contact_id(cid) else "IP"
+                    )
                     with Horizontal(classes="contact_row"):
                         yield Static(
                             f"[b]{escape(shown)}[/]\n"
@@ -876,6 +980,7 @@ class ContactListScreen(ModalScreen):
             return
 
         if isinstance(button, RevokeButton):
+
             def after_confirm(confirmed):
                 if not confirmed:
                     return
@@ -883,9 +988,13 @@ class ContactListScreen(ModalScreen):
                 button.parent.remove()  # remove the contact row
                 self._remaining -= 1
                 if self._remaining == 0:
-                    self.query_one("#cl_scroll").mount(Label("No saved contacts.", id="cl_empty"))
+                    self.query_one("#cl_scroll").mount(
+                        Label("No saved contacts.", id="cl_empty")
+                    )
 
-            self.app.push_screen(ConfirmRevokeScreen(button.contact_name), after_confirm)
+            self.app.push_screen(
+                ConfirmRevokeScreen(button.contact_name), after_confirm
+            )
 
     def action_close(self) -> None:
         self.dismiss()
@@ -893,9 +1002,11 @@ class ContactListScreen(ModalScreen):
 
 ## Add contact class
 
+
 class AddContactScreen(ModalScreen):
     """Form with 4 fields (Name, IP or .onion address, PubKey, Fingerprint). Dismisses with the new contact name as shown in the
     sidebar ("(On) name" for onion contacts), or None"""
+
     CSS = """
     AddContactScreen {
         align: center middle;
@@ -937,7 +1048,7 @@ class AddContactScreen(ModalScreen):
     }
     """
 
-    BINDINGS = [Binding("escape", "cancel", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "cancel", show=False)]
 
     FIELD_ORDER = ("add_name", "add_ip", "add_pubkey", "add_fp")
 
@@ -967,11 +1078,11 @@ class AddContactScreen(ModalScreen):
         self.query_one("#add_name", Input).focus()
 
     def on_input_changed(self, event: Input.Changed) -> None:
-        event.stop()    # do not leak to the app-level handler
+        event.stop()  # do not leak to the app-level handler
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Enter moves to the next field; on the last one it submits the form"""
-        event.stop()    # IMPORTANT: otherwise the app-level handler would send this text as a chat message
+        event.stop()  # IMPORTANT: otherwise the app-level handler would send this text as a chat message
         i = self.FIELD_ORDER.index(event.input.id)
         if i < len(self.FIELD_ORDER) - 1:
             self.query_one(f"#{self.FIELD_ORDER[i + 1]}", Input).focus()
@@ -1014,23 +1125,14 @@ class AddContactScreen(ModalScreen):
 
 ## App class
 
+
 class RedoubtApp(App):
     ENABLE_COMMAND_PALETTE = False
 
     ## Theme collection and order
-    THEMES = [
-        PYTHON,
-        NORD,
-        HELL,
-        AMETHYST
-    ]
+    THEMES: ClassVar[list] = [PYTHON, NORD, HELL, AMETHYST]
 
-    THEME_ORDER = [
-        "python",
-        "nord",
-        "hell",
-        "amethyst"
-    ]
+    THEME_ORDER: ClassVar[list[str]] = ["python", "nord", "hell", "amethyst"]
 
     ## CSS
 
@@ -1119,7 +1221,7 @@ class RedoubtApp(App):
     }
     """
 
-    BINDINGS = [    # define bindings
+    BINDINGS: ClassVar[list[Binding]] = [  # define bindings
         Binding("ctrl+q", "request_quit", "(Q)uit", show=True),
         Binding("ctrl+l", "clear_chat", "C(L)ear chat", show=True),
         Binding("ctrl+t", "toggle_theme", "(T)heme", show=True),
@@ -1131,7 +1233,7 @@ class RedoubtApp(App):
         self.identity = identity
         self.storage = storage
         self.network = network
-        self.onion = onion      # OnionService, or None (CLI / tests)
+        self.onion = onion  # OnionService, or None (CLI / tests)
         self.current_contact = None
         self._items = {}
         network.on_message = self.on_message
@@ -1152,7 +1254,6 @@ class RedoubtApp(App):
             yield header
 
         with Horizontal():
-
             with Vertical(id="sidebar"):
                 yield ListView(id="contacts")
 
@@ -1179,12 +1280,17 @@ class RedoubtApp(App):
         self.title = "Redoubt"
         self.query_one("#msg_input").focus()
 
-        if load_settings().get(SETTING_CHECK_VERSION) is True:  # opt-in only (off by default)
-            self.run_worker(self._check_version_worker, thread=True, exit_on_error=False)
+        if (
+            load_settings().get(SETTING_CHECK_VERSION) is True
+        ):  # opt-in only (off by default)
+            self.run_worker(
+                self._check_version_worker, thread=True, exit_on_error=False
+            )
 
-        if load_settings().get(SETTING_USE_TOR) is True:    # opt-in only (off by default): nothing Tor-related runs otherwise
+        if (
+            load_settings().get(SETTING_USE_TOR) is True
+        ):  # opt-in only (off by default): nothing Tor-related runs otherwise
             self.start_onion()
-
 
     ## Command actions
 
@@ -1200,13 +1306,13 @@ class RedoubtApp(App):
 
         self.update_theme_indicator()
 
-        for item in self._items.values():   # update label
+        for item in self._items.values():  # update label
             item.query_one("#contact_text", Label).update(item.format_label())
 
-        if self.current_contact:    # update render history
+        if self.current_contact:  # update render history
             self.render_history(self.current_contact)
 
-        if self.is_running:    # warning color depends on the active theme
+        if self.is_running:  # warning color depends on the active theme
             self.update_byte_counter(self.query_one("#msg_input", Input).value)
 
     def action_clear_chat(self):
@@ -1231,7 +1337,6 @@ class RedoubtApp(App):
             event.stop()
             self.action_open_menu()
 
-
     ## Menu
 
     def menu_chosen(self, choice):
@@ -1239,11 +1344,18 @@ class RedoubtApp(App):
         if choice == "about":
             self.push_screen(AboutScreen())
         elif choice == "show_card":
-            self.push_screen(ShowCardScreen(self.identity, self.onion.address if self.onion is not None else None))
+            self.push_screen(
+                ShowCardScreen(
+                    self.identity,
+                    self.onion.address if self.onion is not None else None,
+                )
+            )
         elif choice == "contacts":
             self.push_screen(ContactListScreen(self.storage.list_contacts()))
         elif choice == "add":
-            self.push_screen(AddContactScreen(self.storage, self.identity), self.contact_added)
+            self.push_screen(
+                AddContactScreen(self.storage, self.identity), self.contact_added
+            )
         elif choice == "settings":
             self.push_screen(SettingsScreen())
 
@@ -1253,14 +1365,22 @@ class RedoubtApp(App):
             return
         self.reload_contacts()
         note = ""
-        if name.startswith(contact_validation.ONION_NAME_PREFIX) and not (self.onion is not None and self.onion.state == onion_service_mod.READY):
-            note = " [dim](Tor is off: turn on \"Use Tor/Onion network\" in Settings to reach it)[/]"
-        self.query_one("#statusbar", Static).update(f"Contact {escape(name)} added{note}")
+        if name.startswith(contact_validation.ONION_NAME_PREFIX) and not (
+            self.onion is not None and self.onion.state == onion_service_mod.READY
+        ):
+            note = ' [dim](Tor is off: turn on "Use Tor/Onion network" in Settings to reach it)[/]'
+        self.query_one("#statusbar", Static).update(
+            f"Contact {escape(name)} added{note}"
+        )
 
     def revoke_contact(self, fingerprint):
         """Revoke a contact: delete it (with messages/outbox), then kill its live session and in-RAM ratchet state"""
         contact = self.storage.get_contact(fingerprint)
-        name = contact_validation.display_name(fingerprint, contact[1]) if contact else fingerprint[:16]
+        name = (
+            contact_validation.display_name(fingerprint, contact[1])
+            if contact
+            else fingerprint[:16]
+        )
 
         # 1. database first: from now on no handshake can succeed for this contact
         self.storage.delete_contact(fingerprint)
@@ -1273,7 +1393,9 @@ class RedoubtApp(App):
             except Exception:
                 logger.exception("network.drop_contact failed")
         else:
-            logger.warning("network.drop_contact() not available: live session (if any) stays open until restart")
+            logger.warning(
+                "network.drop_contact() not available: live session (if any) stays open until restart"
+            )
 
         # 2b. delete again: removes anything stored by in-flight threads between step 1 and step 2
         self.storage.delete_contact(fingerprint)
@@ -1284,7 +1406,6 @@ class RedoubtApp(App):
             self.query_one("#chatlog", RichLog).clear()
         self.reload_contacts()
         self.query_one("#statusbar", Static).update(f"Contact {escape(name)} revoked")
-
 
     ## Tor / onion
 
@@ -1298,18 +1419,24 @@ class RedoubtApp(App):
         if enabled:
             self.start_onion()
         else:
-            self.run_worker(self._disable_onion_worker, thread=True, exit_on_error=False)
+            self.run_worker(
+                self._disable_onion_worker, thread=True, exit_on_error=False
+            )
 
     def start_onion(self):
         """Turn the onion side on (Tor start + bootstrap take a while: worker thread). No-op if already running or no service"""
-        if self.onion is None or self.onion.busy or self.onion.state == onion_service_mod.READY:
+        if (
+            self.onion is None
+            or self.onion.busy
+            or self.onion.state == onion_service_mod.READY
+        ):
             return
         self.run_worker(self._enable_onion_worker, thread=True, exit_on_error=False)
 
     def _enable_onion_worker(self):
         try:
             self.onion.enable()
-        except Exception:   # an exception escaping a worker would close the app
+        except Exception:  # an exception escaping a worker would close the app
             logger.exception("Onion enable failed")
         try:
             self.call_from_thread(self._onion_enable_done)
@@ -1327,7 +1454,9 @@ class RedoubtApp(App):
             if not any(isinstance(scr, TorSetupScreen) for scr in self.screen_stack):
                 self.push_screen(TorSetupScreen(), self.tor_setup_done)
         elif self.onion.state == onion_service_mod.ERROR:
-            statusbar.update(f"[dim]Tor/Onion network failed: {escape(self.onion.message)}[/]")
+            statusbar.update(
+                f"[dim]Tor/Onion network failed: {escape(self.onion.message)}[/]"
+            )
 
     def tor_setup_done(self, installed):
         """Install helper closed: retry if Tor is now there, otherwise turn the switch back off"""
@@ -1355,10 +1484,13 @@ class RedoubtApp(App):
         self.query_one("#statusbar", Static).update("[dim]Tor/Onion network off[/]")
         # The switch may have been turned back on while the disable worker was pending/running:
         # reconcile the desired state with the actual one so Tor does not stay off.
-        if (self.onion is not None and load_settings().get(SETTING_USE_TOR) is True
-                and not self.onion.busy and self.onion.state != onion_service_mod.READY):
+        if (
+            self.onion is not None
+            and load_settings().get(SETTING_USE_TOR) is True
+            and not self.onion.busy
+            and self.onion.state != onion_service_mod.READY
+        ):
             self.start_onion()
-
 
     ## Version check
 
@@ -1366,7 +1498,7 @@ class RedoubtApp(App):
         """Worker thread (blocking network call). Hands the result to the UI thread (None = check failed)"""
         try:
             remote = update_check.fetch_latest_version()
-        except Exception as e:  # an exception escaping a worker would close the app
+        except Exception as e:  # noqa: BLE001 - worker boundary: log instead of crashing the app
             logger.warning(f"Version check failed: {e}")
             remote = None
 
@@ -1387,16 +1519,19 @@ class RedoubtApp(App):
             kind = "failed"
 
         statusbar = self.query_one("#statusbar", Static)
-        if kind is None:    # same version: nothing to say
+        if kind is None:  # same version: nothing to say
             return
         if kind == "failed":
-            statusbar.update("[dim]Version check failed (offline or GitHub unreachable)[/]")
+            statusbar.update(
+                "[dim]Version check failed (offline or GitHub unreachable)[/]"
+            )
             return
         if len(self.screen_stack) > 1:  # another popup is open: do not interrupt it
-            statusbar.update(f"[dim]Version check: latest release is {remote}, installed {__version__}[/]")
+            statusbar.update(
+                f"[dim]Version check: latest release is {remote}, installed {__version__}[/]"
+            )
             return
         self.push_screen(VersionNoticeScreen(__version__, remote, kind))
-
 
     ## Theme
 
@@ -1404,13 +1539,14 @@ class RedoubtApp(App):
         """Update theme indicator on the top panel"""
         self.sub_title = self.theme.capitalize()
 
-
     ## Popup -> confirmed
 
     def quit_confirmed(self, confirmed):
         """Confirmed quitting status, save settings and exit"""
         if confirmed:
-            settings = load_settings()  # merge: other keys (e.g. check_version_at_launch) must survive
+            settings = (
+                load_settings()
+            )  # merge: other keys (e.g. check_version_at_launch) must survive
             settings["theme"] = self.theme
             save_settings(settings)
             self.exit()
@@ -1439,25 +1575,32 @@ class RedoubtApp(App):
             item.set_unread_count(0)
         self.render_history(self.current_contact)
 
-
     ## Contacts
 
     def reload_contacts(self):
         """Reload contacts on sidebar"""
         lv = self.query_one("#contacts", ListView)
-        old_status = {fp: item.status for fp, item in self._items.items()}    # reload must not reset online dots
+        old_status = {
+            fp: item.status for fp, item in self._items.items()
+        }  # reload must not reset online dots
         lv.clear()
         self._items.clear()
 
-        for row in self.storage.list_contacts():    # for every contact, reload last message, label, preview and ContactItem
+        for row in (
+            self.storage.list_contacts()
+        ):  # for every contact, reload last message, label, preview and ContactItem
             fp, name = row[0:2]
-            name = contact_validation.display_name(fp, name)    # onion contacts: "(On) name"
+            name = contact_validation.display_name(
+                fp, name
+            )  # onion contacts: "(On) name"
             last = self.storage.get_last_message(fp)
             preview = ""
             preview_time = ""
-            if last:    # if there is a last message
+            if last:  # if there is a last message
                 preview = last["text"]
-                preview_time = datetime.fromtimestamp(last["timestamp"] / 1000).strftime("%H:%M")
+                preview_time = datetime.fromtimestamp(
+                    last["timestamp"] / 1000
+                ).strftime("%H:%M")
 
             unread_count = self.storage.count_unread_messages(fp)
 
@@ -1475,7 +1618,9 @@ class RedoubtApp(App):
 
         if self.current_contact in self._items:
             self.call_after_refresh(self.restore_selection)
-        elif self.current_contact is not None:     # selected contact disappeared (e.g. revoked elsewhere)
+        elif (
+            self.current_contact is not None
+        ):  # selected contact disappeared (e.g. revoked elsewhere)
             self.current_contact = None
             self.query_one("#chatlog", RichLog).clear()
 
@@ -1506,18 +1651,19 @@ class RedoubtApp(App):
     def update_preview(self, fingerprint, text, timestamp=None, unread_count=None):
         """Update contact preview (text, timestamp, unread count)"""
         item = self._items.get(fingerprint)
-        if item:    # if the contact is in the sidebar
+        if item:  # if the contact is in the sidebar
             item.preview = text
-            if timestamp:   # if the message has a timestamp
-                item.preview_time = datetime.fromtimestamp(timestamp / 1000).strftime("%H:%M")
-            else:   # default to now
+            if timestamp:  # if the message has a timestamp
+                item.preview_time = datetime.fromtimestamp(timestamp / 1000).strftime(
+                    "%H:%M"
+                )
+            else:  # default to now
                 item.preview_time = datetime.now().strftime("%H:%M")
 
-            if unread_count is not None:    # update unread count
+            if unread_count is not None:  # update unread count
                 item.unread_count = unread_count
 
             item.query_one("#contact_text", Label).update(item.format_label())
-
 
     ## Chat
 
@@ -1527,7 +1673,7 @@ class RedoubtApp(App):
         log.clear()
 
         item = self._items.get(fingerprint)
-        if item is None:    # contact vanished from storage/sidebar: keep an empty log
+        if item is None:  # contact vanished from storage/sidebar: keep an empty log
             return
 
         # Get contact item, name and history
@@ -1548,11 +1694,10 @@ class RedoubtApp(App):
         title_padding = max(0, (width - len(title)) // 2)
         subtitle_padding = max(0, (width - len(subtitle)) // 2)
         log.write(
-            " " * title_padding +
-            f"[bold]Chat with [bold {secondary}]{safe_name}[/][/]\n"
-            +
-            " " * subtitle_padding +
-            f"[dim]{subtitle}[/]\n"
+            " " * title_padding
+            + f"[bold]Chat with [bold {secondary}]{safe_name}[/][/]\n"
+            + " " * subtitle_padding
+            + f"[dim]{subtitle}[/]\n"
         )
 
         # Keep track of all already-rendered messages (identified by their IDs)
@@ -1567,14 +1712,17 @@ class RedoubtApp(App):
             rendered_ids.add(m["id"])
 
             ts = datetime.fromtimestamp(m["timestamp"] / 1000).strftime("%H:%M")
-            if m["direction"] == "out": # show message as "You: ..."
-                if m["id"] in pending_ids:   # not yet ACKed: render dimmed
+            if m["direction"] == "out":  # show message as "You: ..."
+                if m["id"] in pending_ids:  # not yet ACKed: render dimmed
                     log.write(f"[dim][{ts}] You: {escape(m['text'])}[/]")
                 else:
-                    log.write(f"[dim][{ts}][/] [bold {primary}]You:[/] {escape(m['text'])}")
-            else:   # show message as "THEIR_NAME: ..."
-                log.write(f"[dim][{ts}][/] [bold {secondary}]{escape(name)}[/]: {escape(m['text'])}")
-
+                    log.write(
+                        f"[dim][{ts}][/] [bold {primary}]You:[/] {escape(m['text'])}"
+                    )
+            else:  # show message as "THEIR_NAME: ..."
+                log.write(
+                    f"[dim][{ts}][/] [bold {secondary}]{escape(name)}[/]: {escape(m['text'])}"
+                )
 
     ## Textbox
 
@@ -1591,19 +1739,27 @@ class RedoubtApp(App):
         label = f"{n}/{proto.MAX_MESSAGE_BYTES}"
 
         if n > BYTE_COUNTER_WARNING_THRESHOLD:  # approaching max bytes
-            self.query_one("#byte_counter", Static).update(f"[bold {warning_color}]{label}[/]")
-        else:   # not close
+            self.query_one("#byte_counter", Static).update(
+                f"[bold {warning_color}]{label}[/]"
+            )
+        else:  # not close
             self.query_one("#byte_counter", Static).update(f"[dim]{label}[/]")
 
     def on_input_submitted(self, event: Input.Submitted):
         """Defines app behavior on submitted input (with Enter)"""
-        if not self.current_contact or not event.value.strip(): # no contact selected, no one to send to
+        if (
+            not self.current_contact or not event.value.strip()
+        ):  # no contact selected, no one to send to
             return
 
         text = event.value.strip()
         byte_len = len(text.encode("utf-8"))
-        if byte_len > proto.MAX_MESSAGE_BYTES:  # if exceedes max bytes, warn and do not send
-            self.query_one("#statusbar", Static).update("⚠️ The message is too long. Divide into smaller messages")
+        if (
+            byte_len > proto.MAX_MESSAGE_BYTES
+        ):  # if exceedes max bytes, warn and do not send
+            self.query_one("#statusbar", Static).update(
+                "⚠️ The message is too long. Divide into smaller messages"
+            )
             return
 
         # Get timestamp and random message ID
@@ -1612,19 +1768,25 @@ class RedoubtApp(App):
 
         # Store the history row and enqueue the outbox entry atomically
         try:
-            self.storage.enqueue_outgoing_message(msg_id, self.current_contact, timestamp_ms, text)
-        except Exception as e:
-            logger.exception(f"Cannot store outgoing message {msg_id}: {e}")
-            self.query_one("#statusbar", Static).update("⚠️ Cannot send message: storage error (see log)")
+            self.storage.enqueue_outgoing_message(
+                msg_id, self.current_contact, timestamp_ms, text
+            )
+        except Exception:
+            logger.exception(f"Cannot store outgoing message {msg_id}")
+            self.query_one("#statusbar", Static).update(
+                "⚠️ Cannot send message: storage error (see log)"
+            )
             return
 
         # Start delivery. The row is already persisted and queued, so even if this
         # fails the message stays pending and the UI must still reflect it.
         try:
             self.network.send_text(self.current_contact, text, msg_id=msg_id)
-        except Exception as e:
-            logger.exception(f"Cannot start sending message {msg_id}: {e}")
-            self.query_one("#statusbar", Static).update("⚠️ Cannot send message now: it stays pending and will be retried")
+        except Exception:
+            logger.exception(f"Cannot start sending message {msg_id}")
+            self.query_one("#statusbar", Static).update(
+                "⚠️ Cannot send message now: it stays pending and will be retried"
+            )
 
         # Update UI (preview and history)
         self.update_preview(self.current_contact, text, timestamp_ms)
@@ -1632,18 +1794,12 @@ class RedoubtApp(App):
 
         event.input.value = ""
 
-
     ## Network callbacks
 
     def on_message(self, fingerprint, text, timestamp_ms):
-        """Define callback for a network contact message update """
+        """Define callback for a network contact message update"""
         try:
-            self.call_from_thread(
-                self.on_message_ui,
-                fingerprint,
-                text,
-                timestamp_ms
-            )
+            self.call_from_thread(self.on_message_ui, fingerprint, text, timestamp_ms)
         except RuntimeError:
             logger.exception("RuntimeError: on_message")
 
@@ -1654,7 +1810,7 @@ class RedoubtApp(App):
 
         # Get contact item and if it is the current contact
         item = self._items.get(fingerprint)
-        is_current = (fingerprint == self.current_contact)
+        is_current = fingerprint == self.current_contact
 
         new_count = 0
         if is_current:  # if current contact, mark as read and render history
@@ -1662,25 +1818,26 @@ class RedoubtApp(App):
             self.render_history(fingerprint)
             if item:
                 item.set_unread_count(0)
-        else:   # if off-focus, store as unread
+        else:  # if off-focus, store as unread
             if item:
                 new_count = self.storage.count_unread_messages(fingerprint)
                 item.set_unread_count(new_count)
 
-        if item:    # if the item exists, set peer as online
+        if item:  # if the item exists, set peer as online
             item.set_status("online")
 
         # Update contact preview on the sidebar
-        self.update_preview(fingerprint, text, timestamp_ms, unread_count=new_count if not is_current else 0)
+        self.update_preview(
+            fingerprint,
+            text,
+            timestamp_ms,
+            unread_count=new_count if not is_current else 0,
+        )
 
     def on_status(self, fingerprint, status):
         """Define callback for a network contact status update"""
         try:
-            self.call_from_thread(
-                self.on_status_ui,
-                fingerprint,
-                status
-            )
+            self.call_from_thread(self.on_status_ui, fingerprint, status)
         except RuntimeError:
             logger.exception("RuntimeError: on_status")
 
@@ -1692,17 +1849,16 @@ class RedoubtApp(App):
         # Get contact item
         item = self._items.get(fingerprint)
 
-        if item and status in ("online", "offline"):    # if item exists and in legal states
+        if item and status in (
+            "online",
+            "offline",
+        ):  # if item exists and in legal states
             item.set_status(status)
 
     def on_ack(self, fingerprint, msg_id):
         """Define callback for a network message ACK update"""
         try:
-            self.call_from_thread(
-                self.on_ack_ui,
-                fingerprint,
-                msg_id
-            )
+            self.call_from_thread(self.on_ack_ui, fingerprint, msg_id)
         except RuntimeError:
             logger.exception("RuntimeError: on_ack")
 
@@ -1711,17 +1867,15 @@ class RedoubtApp(App):
         if not self.is_running:
             return
 
-        if fingerprint == self.current_contact:   # only re-render if that chat is currently open
+        if (
+            fingerprint == self.current_contact
+        ):  # only re-render if that chat is currently open
             self.render_history(fingerprint)
 
     def on_statusbar_message(self, fingerprint, message):
         """Define callback for a network status message update"""
         try:
-            self.call_from_thread(
-                self.on_statusbar_message_ui,
-                fingerprint,
-                message
-            )
+            self.call_from_thread(self.on_statusbar_message_ui, fingerprint, message)
         except RuntimeError:
             logger.exception("RuntimeError: on_statusbar_message")
 
@@ -1732,5 +1886,11 @@ class RedoubtApp(App):
 
         ts = datetime.now().strftime("%H:%M:%S")
 
-        tag = contact_validation.ONION_NAME_PREFIX if contact_validation.is_onion_contact_id(fingerprint) else ""
-        self.query_one("#statusbar", Static).update(f"[{ts}] {tag}{fingerprint[:16]}... [dim]{escape(message)}[/]")
+        tag = (
+            contact_validation.ONION_NAME_PREFIX
+            if contact_validation.is_onion_contact_id(fingerprint)
+            else ""
+        )
+        self.query_one("#statusbar", Static).update(
+            f"[{ts}] {tag}{fingerprint[:16]}... [dim]{escape(message)}[/]"
+        )

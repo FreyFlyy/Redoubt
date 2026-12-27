@@ -16,14 +16,13 @@ import struct
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-
 ## Variables
 
 ONION_SUFFIX = ".onion"
 ONION_VERSION = 3
 _CHECKSUM_PREFIX = b".onion checksum"
 _B32_ALPHABET = set("abcdefghijklmnopqrstuvwxyz234567")
-SERVICE_ID_LEN = 56     # base32 of 35 bytes (pubkey 32 + checksum 2 + version 1)
+SERVICE_ID_LEN = 56  # base32 of 35 bytes (pubkey 32 + checksum 2 + version 1)
 SEED_LEN = 32
 
 # SOCKS5 (RFC 1928) + Tor extended error codes (tor-spec / socks-extensions.txt)
@@ -52,8 +51,10 @@ SOCKS_PEER_OFFLINE = frozenset({0x04, 0x05, 0x06, 0xF0, 0xF2, 0xF7})
 
 ## Exceptions
 
+
 class SocksError(OSError):
     """The SOCKS5 proxy refused or failed the CONNECT (code = SOCKS reply code, None for protocol errors)"""
+
     def __init__(self, message, code=None):
         super().__init__(message)
         self.code = code
@@ -65,8 +66,11 @@ class SocksError(OSError):
 
 ## Address helpers
 
+
 def _checksum(pubkey: bytes) -> bytes:
-    return hashlib.sha3_256(_CHECKSUM_PREFIX + pubkey + bytes([ONION_VERSION])).digest()[:2]
+    return hashlib.sha3_256(
+        _CHECKSUM_PREFIX + pubkey + bytes([ONION_VERSION])
+    ).digest()[:2]
 
 
 def is_onion_address(text) -> bool:
@@ -78,20 +82,27 @@ def parse_onion_address(text) -> bytes:
     """Validate a v3 onion address (with or without '.onion') and return the 32-byte service public key.
     Raises ValueError with a user-presentable message"""
     if not isinstance(text, str):
-        raise ValueError("Not a valid onion address.")
+        raise ValueError("Not a valid onion address.")  # noqa: TRY004 - public API raises ValueError
     s = text.strip().lower()
-    if s.endswith(ONION_SUFFIX):
-        s = s[:-len(ONION_SUFFIX)]
+    s = s.removesuffix(ONION_SUFFIX)
     if "." in s or ":" in s or "/" in s:
-        raise ValueError("Not a valid onion address (use the bare v3 address, without subdomain, port or scheme).")
+        raise ValueError(
+            "Not a valid onion address (use the bare v3 address, without subdomain, port or scheme)."
+        )
     if len(s) == 16:
-        raise ValueError("Onion v2 addresses are not supported anymore (Tor removed them). Ask for a v3 address (56 characters).")
+        raise ValueError(
+            "Onion v2 addresses are not supported anymore (Tor removed them). Ask for a v3 address (56 characters)."
+        )
     if len(s) != SERVICE_ID_LEN:
-        raise ValueError(f"Not a valid v3 onion address (expected {SERVICE_ID_LEN} characters before '.onion', got {len(s)}).")
+        raise ValueError(
+            f"Not a valid v3 onion address (expected {SERVICE_ID_LEN} characters before '.onion', got {len(s)})."
+        )
     if not set(s) <= _B32_ALPHABET:
         raise ValueError("Not a valid v3 onion address (only a-z and 2-7 are allowed).")
 
-    raw = base64.b32decode(s.upper())   # 35 bytes, no padding needed (56 chars = 280 bits)
+    raw = base64.b32decode(
+        s.upper()
+    )  # 35 bytes, no padding needed (56 chars = 280 bits)
     pubkey, checksum, version = raw[:32], raw[32:34], raw[34]
     if version != ONION_VERSION:
         raise ValueError("Not a v3 onion address (wrong version byte).")
@@ -116,6 +127,7 @@ def address_from_pubkey(pubkey: bytes) -> str:
 
 ## Service key helpers
 
+
 def generate_seed() -> bytes:
     """New random 32-byte ed25519 seed for an onion service (the ONLY secret that identifies the address)"""
     return os.urandom(SEED_LEN)
@@ -125,7 +137,9 @@ def pubkey_from_seed(seed: bytes) -> bytes:
     if len(seed) != SEED_LEN:
         raise ValueError("Onion service seed must be 32 bytes.")
     key = Ed25519PrivateKey.from_private_bytes(seed)
-    return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    return key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
 
 
 def address_from_seed(seed: bytes) -> str:
@@ -151,6 +165,7 @@ def add_onion_key_arg(seed: bytes) -> str:
 
 ## SOCKS5 client
 
+
 def _recv_exact(sock, n: int) -> bytes:
     buf = bytearray()
     while len(buf) < n:
@@ -161,7 +176,9 @@ def _recv_exact(sock, n: int) -> bytes:
     return bytes(buf)
 
 
-def socks5_connect(proxy, hostname: str, port: int, timeout: float, handshake_timeout=None) -> socket.socket:
+def socks5_connect(
+    proxy, hostname: str, port: int, timeout: float, handshake_timeout=None
+) -> socket.socket:
     """Connect to hostname:port through a SOCKS5 proxy (Tor's SocksPort), no authentication.
     The hostname is sent as a DOMAINNAME: it is resolved by Tor (for .onion it is not resolvable at all), never by this machine.
     Returns the connected socket (timeout reset to None). Raises SocksError / OSError (the socket is closed on any failure)"""
@@ -171,15 +188,21 @@ def socks5_connect(proxy, hostname: str, port: int, timeout: float, handshake_ti
     if not (0 < port < 65536):
         raise ValueError("invalid port")
 
-    sock = socket.create_connection(proxy, timeout=timeout)    # to the local proxy: fast
+    sock = socket.create_connection(proxy, timeout=timeout)  # to the local proxy: fast
     try:
         sock.settimeout(handshake_timeout or timeout)
-        sock.sendall(bytes([SOCKS_VERSION, 1, 0x00]))   # 1 method offered: no authentication
+        sock.sendall(
+            bytes([SOCKS_VERSION, 1, 0x00])
+        )  # 1 method offered: no authentication
         reply = _recv_exact(sock, 2)
         if reply[0] != SOCKS_VERSION or reply[1] != 0x00:
             raise SocksError("SOCKS proxy does not accept unauthenticated connections")
 
-        sock.sendall(bytes([SOCKS_VERSION, 0x01, 0x00, 0x03, len(name)]) + name + struct.pack(">H", port))
+        sock.sendall(
+            bytes([SOCKS_VERSION, 0x01, 0x00, 0x03, len(name)])
+            + name
+            + struct.pack(">H", port)
+        )
 
         # The CONNECT reply only arrives when Tor has built the whole circuit to the onion service (can take tens of seconds)
         sock.settimeout(timeout)
@@ -196,7 +219,9 @@ def socks5_connect(proxy, hostname: str, port: int, timeout: float, handshake_ti
         else:
             raise SocksError("Invalid SOCKS address type in reply")
         if rep != 0x00:
-            raise SocksError(SOCKS_ERRORS.get(rep, f"SOCKS error 0x{rep:02x}"), code=rep)
+            raise SocksError(
+                SOCKS_ERRORS.get(rep, f"SOCKS error 0x{rep:02x}"), code=rep
+            )
 
         sock.settimeout(None)
         return sock

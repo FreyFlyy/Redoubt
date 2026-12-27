@@ -4,13 +4,14 @@
 Identity management module for Redoubt
 """
 
-import os
 import getpass
+import os
+
 from cryptography.exceptions import InvalidTag
-from . import crypto
-from . import secure_memory
-from . import migration
+
+from . import crypto, migration, secure_memory
 from . import logger as logger_mod
+
 logger = logger_mod.get_logger(__name__)
 
 
@@ -21,6 +22,7 @@ IDENTITY_FILE = os.path.join(IDENTITY_DIR, "identity.enc")
 
 
 ## Identity class
+
 
 class Identity:
     def __init__(self, private_key, vault_key: bytes):
@@ -47,6 +49,7 @@ class Identity:
 
 ## Identity creation and loading
 
+
 def _ensure_dir():
     """Ensures the existence of the identity/storage folder exists (~/.redoubt)"""
     os.makedirs(IDENTITY_DIR, mode=0o700, exist_ok=True)
@@ -55,9 +58,11 @@ def _ensure_dir():
     except OSError:
         pass  # best-effort on exotic filesystems, where chmod may be unsupported
 
+
 def identity_exists() -> bool:
     """Checks for any identity in the folder"""
     return os.path.exists(IDENTITY_FILE)
+
 
 def create_identity(vault_passphrase: str) -> Identity:
     """Creates identity if no other identity is found. Takes a passphrase and generates Priv/Pub X25519 key pair"""
@@ -72,7 +77,9 @@ def create_identity(vault_passphrase: str) -> Identity:
     # Generate master vault key from password
     master_vault_key = crypto.derive_vault_key(vault_passphrase, salt)
     # Derive identity-specific subkey for identity.enc encryption
-    identity_vault_key = crypto.derive_subkey(master_vault_key, crypto.VAULT_KEY_IDENTITY_LABEL)
+    identity_vault_key = crypto.derive_subkey(
+        master_vault_key, crypto.VAULT_KEY_IDENTITY_LABEL
+    )
     encrypted = crypto.vault_encrypt(identity_vault_key, bytes(raw_priv))
     secure_memory.zero_bytearray(raw_priv)  # zeroing of raw_private key
 
@@ -97,9 +104,11 @@ def create_identity(vault_passphrase: str) -> Identity:
 
     return Identity(priv, master_vault_key)
 
+
 def load_identity(vault_passphrase: str) -> Identity:
     """Loads identity from previously created file, migrating if needed."""
     return migration.load_identity_with_migration(vault_passphrase)
+
 
 def load_or_create_identity_interactive() -> Identity:
     """Interactive create/load identity from CLI"""
@@ -110,13 +119,22 @@ def load_or_create_identity_interactive() -> Identity:
         except InvalidTag:  # Specific exception, either passphrase is wrong or the identity was corrupted
             print("Wrong passphrase (or corrupted identity file)")
             raise SystemExit(1)
-        except (OSError, ValueError) as e:  # Other exceptions (permission denied, full disk...)
-            logger.exception(f"System Error loading identity (not a wrong password or corrupted file). Could be wrong permissions, full disk or other issues): {e}")
-            print(f"System Error loading identity (not a wrong password or corrupted file). Could be wrong permissions, full disk or other issues): {e}")
+        except (
+            OSError,
+            ValueError,
+        ) as e:  # Other exceptions (permission denied, full disk...)
+            logger.exception(
+                "System Error loading identity (not a wrong password or corrupted file). Could be wrong permissions, full disk or other issues)"
+            )
+            print(
+                f"System Error loading identity (not a wrong password or corrupted file). Could be wrong permissions, full disk or other issues): {e}"
+            )
             raise SystemExit(1)
     else:
         print("No identity found. Creating a new one...")
-        pw1 = getpass.getpass("Choose a passphrase (protects the identity and the contacts/messages database, minimum 8 characters): ")
+        pw1 = getpass.getpass(
+            "Choose a passphrase (protects the identity and the contacts/messages database, minimum 8 characters): "
+        )
         pw2 = getpass.getpass("Confirm passphrase: ")
         if pw1 != pw2:
             print("Passphrases do not match. ABORTING!")

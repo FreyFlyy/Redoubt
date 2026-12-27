@@ -44,7 +44,9 @@ Rules:
 """
 
 
-def github_request(method, path, token, body=None, accept="application/vnd.github+json"):
+def github_request(
+    method, path, token, body=None, accept="application/vnd.github+json"
+):
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         GITHUB_API + path,
@@ -81,7 +83,9 @@ def github_list(path, token):
     """Read every page of a GitHub list endpoint."""
     items, page = [], 1
     while True:
-        batch = json.loads(github_request("GET", f"{path}?per_page=100&page={page}", token))
+        batch = json.loads(
+            github_request("GET", f"{path}?per_page=100&page={page}", token)
+        )
         items += batch
         if len(batch) < 100:
             return items
@@ -99,19 +103,25 @@ def get_conversation(repo, pr_number, token):
     ):
         for item in github_list(path, token):
             author = (item.get("user") or {}).get("login")
-            trusted = item.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR")
+            trusted = item.get("author_association") in (
+                "OWNER",
+                "MEMBER",
+                "COLLABORATOR",
+            )
             body = (item.get("body") or "").strip()
             if not body or not (trusted or author == bot):
                 continue
-            entries.append({
-                "date": item.get("created_at") or item.get("submitted_at") or "",
-                "author": author,
-                "path": item.get("path"),
-                "line": item.get("line"),
-                "id": item.get("id"),
-                "reply_to": item.get("in_reply_to_id"),
-                "body": body[:4000],
-            })
+            entries.append(
+                {
+                    "date": item.get("created_at") or item.get("submitted_at") or "",
+                    "author": author,
+                    "path": item.get("path"),
+                    "line": item.get("line"),
+                    "id": item.get("id"),
+                    "reply_to": item.get("in_reply_to_id"),
+                    "body": body[:4000],
+                }
+            )
     entries.sort(key=lambda e: e["date"])
     # Over the limit, drop the oldest entries first.
     while entries and len(json.dumps(entries)) > MAX_CONVERSATION_CHARS:
@@ -200,7 +210,11 @@ def _response_debug(data):
             "content_preview": content[:300] if isinstance(content, str) else None,
         }
     except (AttributeError, IndexError, TypeError):
-        return {"raw_keys": sorted(data.keys()) if isinstance(data, dict) else str(type(data))}
+        return {
+            "raw_keys": sorted(data.keys())
+            if isinstance(data, dict)
+            else str(type(data))
+        }
 
 
 def call_llm(diff, conversation):
@@ -242,7 +256,10 @@ def call_llm(diff, conversation):
         except TimeoutError:
             print(f"LLM timeout (effort={effort})", file=sys.stderr)
             continue
-        print(f"effort={effort} json_mode={json_mode} usage={data.get('usage')}", file=sys.stderr)
+        print(
+            f"effort={effort} json_mode={json_mode} usage={data.get('usage')}",
+            file=sys.stderr,
+        )
         choice = (data.get("choices") or [{}])[0]
         result = _parse_json(_extract_text(data))
         if choice.get("finish_reason") != "length" and result is not None:
@@ -258,7 +275,7 @@ def _parse_json(content):
     if start == -1 or end < start:
         return None
     try:
-        result = json.loads(content[start:end + 1], strict=False)
+        result = json.loads(content[start : end + 1], strict=False)
     except json.JSONDecodeError:
         return None
     return result if isinstance(result, dict) else None
@@ -298,8 +315,17 @@ def main():
     for c in (result.get("comments") or [])[:30]:
         if not isinstance(c, dict):
             continue
-        path, line, side, body = c.get("path"), c.get("line"), c.get("side", "RIGHT"), c.get("body")
-        if not isinstance(path, str) or not isinstance(line, int) or not isinstance(body, str):
+        path, line, side, body = (
+            c.get("path"),
+            c.get("line"),
+            c.get("side", "RIGHT"),
+            c.get("body"),
+        )
+        if (
+            not isinstance(path, str)
+            or not isinstance(line, int)
+            or not isinstance(body, str)
+        ):
             continue
         if (path, line, side) not in allowed:
             continue
