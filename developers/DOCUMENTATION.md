@@ -180,66 +180,49 @@ Orchestrator for common bundles of read-only release verification steps.
 
 ---
 
-## `promote_rc_to_stable.sh`
+## `PR_a_release.sh`
 
-Promotes a prepared stable version to a stable release by committing the prepared changes, pushing `main`, and creating/pushing the annotated stable tag. Pushing the tag triggers the release workflow that builds and publishes the stable assets.
+Commits the release files, pushes the `prepare/` branch and opens the release PR (candidate or stable) with the `release` label. It does not run tests, merge or tag.
 
 ### Usage
 
 ```bash
-./developers/promote_rc_to_stable.sh
-./developers/promote_rc_to_stable.sh v2.3.2
-./developers/promote_rc_to_stable.sh v2.3.2-rc.7
+./developers/PR_a_release.sh 2.3.2-rc.7
+./developers/PR_a_release.sh 2.3.2
 ```
-
-- No argument: the target version is read from `pyproject.toml`.
-- `vX.Y.Z`: requires the project version to be exactly `X.Y.Z`.
-- `vX.Y.Z-rc.N`: promotes to `X.Y.Z` and records `Validated-RC: vX.Y.Z-rc.N` in the annotated tag message.
 
 ### Expected state before running
 
-The working tree must already contain the stable preparation changes:
+- tests already passed;
+- the current branch is `prepare/vX.Y.Z[-rc.N]` and is not behind `origin/main`;
+- only `RELEASE_NOTES.md`, `pyproject.toml` and `redoubt/__init__.py` differ from `origin/main`, and all three are updated;
+- the `RELEASE_NOTES.md` heading is `# Redoubt vX.Y.Z[-rc.N]`;
+- the tag does not exist on `origin`; the `release` label exists;
+- for a stable version, `origin/main` is at an RC tag of the same version.
 
-- `redoubt/__init__.py` and `pyproject.toml` both declare `X.Y.Z` (no `-rc.N` suffix);
-- `RELEASE_NOTES.md` is final for `vX.Y.Z` and its first level-1 heading is exactly:
-  ```md
-  # Redoubt vX.Y.Z
-  ```
-- there are pending changes to commit;
-- the current branch is `main`;
-- the tag `vX.Y.Z` does not exist locally or on `origin`.
+If the files are already committed, the script continues only when the last commit is `Prepare vX.Y.Z[-rc.N]` (rerun after a failed push or PR creation).
 
-### What it does
+---
 
-1. validates the requested version/tag and ensures the target is `X.Y.Z` without `-rc.N`;
-2. runs `developers/verify_versions.sh X.Y.Z`;
-3. checks the `RELEASE_NOTES.md` heading;
-4. checks branch and tag availability;
-5. stages all pending changes with `git add .` and verifies staged versions/notes;
-6. commits with message:
-   ```text
-   Prepare vX.Y.Z
-   ```
-7. pushes `main`:
-   ```bash
-   git push origin main
-   ```
-8. creates an annotated tag and pushes it:
-   ```bash
-   git tag -a vX.Y.Z -m "Release vX.Y.Z"
-   git push origin vX.Y.Z
-   ```
-   If `vX.Y.Z-rc.N` was passed, the message is:
-   ```text
-   Release vX.Y.Z (Validated-RC: vX.Y.Z-rc.N)
-   ```
-9. verifies the pushed tag with `developers/p6_verify_tag.sh`.
+## `promote_rc_to_stable.sh`
 
-### Example
+Tags the stable release after its PR has been merged with **Squash and merge**. It does not commit or push `main`. Pushing the tag triggers the release workflow.
+
+### Usage
 
 ```bash
-# After updating the version files to 2.3.2 and finalizing RELEASE_NOTES.md:
+git switch main && git pull --ff-only origin main
 ./developers/promote_rc_to_stable.sh v2.3.2-rc.7
 ```
 
-The script refuses to run if the changes are not present, if versions differ or contain `-rc`, if the release notes heading is wrong, if the working branch is not `main`, or if the stable tag already exists.
+The argument is mandatory and names the `VALIDATED` candidate.
+
+### What it checks
+
+- the current branch is `main`, clean and equal to `origin/main`;
+- `HEAD` is a single commit on top of the RC commit;
+- only the three release files changed, with one changed line in each version file;
+- both version declarations equal `X.Y.Z` and the notes heading is `# Redoubt vX.Y.Z`;
+- the tag `vX.Y.Z` does not exist on `origin`.
+
+It then creates the annotated tag `vX.Y.Z` with message `Release vX.Y.Z (Validated-RC: vX.Y.Z-rc.N)`, pushes it and verifies it with `p6_verify_tag.sh`.
