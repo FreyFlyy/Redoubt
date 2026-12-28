@@ -15,7 +15,7 @@ Choose one of the installation methods in [README.md#installation](./README.md#i
 
 ## 2. Launch Redoubt and create your identity
 
-Start Redoubt from the desktop shortcut, the installed launcher, `redoubt`, or the AppImage.
+Start Redoubt from the desktop shortcut, the installed launcher, `redoubt`, or the `.AppImage`/`.exe`.
 
 On first run there is no identity yet, so Redoubt asks you to choose and confirm a vault passphrase (minimum 8 characters). This passphrase protects your local identity and encrypted database; it is never stored on disk. Redoubt generates your X25519 key pair and stores the encrypted data under `~/.redoubt`.
 
