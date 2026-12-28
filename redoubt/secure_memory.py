@@ -224,5 +224,5 @@ class SecureBuffer:
         """Ensures the buffer is securely zeroed before garbage collection"""
         try:
             self.zero()
-        except Exception:  # noqa: BLE001, S110 - best-effort finalizer
+        except Exception:  # noqa: BLE001 # nosec B110 # best-effort finalizer
             pass

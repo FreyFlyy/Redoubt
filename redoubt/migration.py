@@ -13,6 +13,7 @@ already-migrated / partially migrated combinations).
 Also handles Argon2id parameter migration: legacy used time_cost=3, new uses time_cost=4.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -364,10 +365,8 @@ def _close_connection_quietly(conn):
     """Close a database connection without letting errors (or an already closed one) escape"""
     if conn is None:
         return
-    try:
+    with contextlib.suppress(Exception):
         conn.close()
-    except Exception:  # best-effort cleanup
-        logger.debug("Ignoring error while closing database connection", exc_info=True)
 
 
 def _conn_has_required_tables(conn) -> bool:
@@ -572,7 +571,7 @@ def _create_pre_migration_backup(db_file: str, backup_path: str, old_db_key: byt
     """
     tmp_main = backup_path + ".tmp"
     tmp_sidecars = (tmp_main + "-wal", tmp_main + "-shm")
-    for stale in (tmp_main,) + tmp_sidecars:
+    for stale in (tmp_main, *tmp_sidecars):
         _best_effort_unlink(stale)
     try:
         shutil.copy2(db_file, tmp_main)
@@ -594,7 +593,7 @@ def _create_pre_migration_backup(db_file: str, backup_path: str, old_db_key: byt
                 _best_effort_unlink(dst)
         _fsync_dir(backup_path)
     except Exception:
-        for p in (tmp_main,) + tmp_sidecars:
+        for p in (tmp_main, *tmp_sidecars):
             _best_effort_unlink(p)
         raise
 

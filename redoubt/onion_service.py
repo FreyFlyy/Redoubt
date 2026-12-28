@@ -28,7 +28,7 @@ logger = logger_mod.get_logger(__name__)
 
 ## Variables
 
-SECRET_NAME = "onion_service_seed"
+SECRET_NAME = "onion_service_seed"  # nosec B105 # database key name, not a password
 
 # States
 OFF = "off"
