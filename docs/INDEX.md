@@ -5,6 +5,7 @@ Official documentation index for **Redoubt**, a peer-to-peer messaging client wi
 ## User & Technical Guides
 
 - **[README](../README.md):** Overview, feature comparison, threat summary, installation (Linux & Windows), Tor setup, and CLI usage.
+- **[Quick Start](../QUICK_START.md):** Step-by-step first-run guide: install, create an identity, exchange public keys, add a contact, and send an encrypted message.
 - **[Architecture](../ARCHITECTURE.md):** System architecture, cryptographic design, Double Ratchet protocol, wire framing, known limits, and CI/CD pipelines.
 - **[Security Policy](../SECURITY.md):** Supported versions, scope, and private vulnerability disclosure instructions.
 
