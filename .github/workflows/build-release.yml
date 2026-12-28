@@ -518,6 +518,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Refuse to reuse an existing Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists; refusing to replace or re-upload assets"
+            exit 1
+          fi
+
       - name: Download release assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -553,7 +564,19 @@ jobs:
           if len(lines) != 1:
               raise SystemExit(f"expected one provenance bundle line, got {len(lines)}")
           bundle = json.loads(lines[0])
-          payload = bundle["dsseEnvelope"]["payload"]
+          dsse = bundle.get("dsseEnvelope")
+          if not isinstance(dsse, dict):
+              raise SystemExit("missing DSSE envelope")
+          if dsse.get("payloadType") != "application/vnd.in-toto+json":
+              raise SystemExit(f"unexpected DSSE payload type: {dsse.get('payloadType')}")
+          signatures = dsse.get("signatures")
+          if not isinstance(signatures, list) or not any(
+              isinstance(sig, dict) and sig.get("sig") for sig in signatures
+          ):
+              raise SystemExit("DSSE envelope has no signatures")
+          payload = dsse.get("payload")
+          if not isinstance(payload, str) or not payload:
+              raise SystemExit("DSSE envelope has no payload")
           statement = json.loads(base64.b64decode(payload))
           if statement.get("predicateType") != "https://slsa.dev/provenance/v1":
               raise SystemExit(f"unexpected predicate type: {statement.get('predicateType')}")
