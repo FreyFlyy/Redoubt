@@ -78,7 +78,7 @@ def fetch_latest_version(timeout: float = TIMEOUT_SECONDS) -> str:
         raise UpdateCheckError(f"Unsupported URL scheme: {parsed.scheme!r}")
 
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310 - scheme validated above; API_URL is a hardcoded https GitHub endpoint
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310 # scheme validated above; API_URL is a hardcoded https GitHub endpoint
             raw = response.read(MAX_RESPONSE_BYTES + 1)
     except (
         OSError,

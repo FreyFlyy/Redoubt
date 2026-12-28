@@ -366,7 +366,7 @@ def _close_connection_quietly(conn):
         return
     try:
         conn.close()
-    except Exception:  # best-effort cleanup
+    except Exception:  # noqa: BLE001 - best-effort cleanup: never mask the original error
         logger.debug("Ignoring error while closing database connection", exc_info=True)
 
 
@@ -572,7 +572,7 @@ def _create_pre_migration_backup(db_file: str, backup_path: str, old_db_key: byt
     """
     tmp_main = backup_path + ".tmp"
     tmp_sidecars = (tmp_main + "-wal", tmp_main + "-shm")
-    for stale in (tmp_main,) + tmp_sidecars:
+    for stale in (tmp_main, *tmp_sidecars):
         _best_effort_unlink(stale)
     try:
         shutil.copy2(db_file, tmp_main)
@@ -594,7 +594,7 @@ def _create_pre_migration_backup(db_file: str, backup_path: str, old_db_key: byt
                 _best_effort_unlink(dst)
         _fsync_dir(backup_path)
     except Exception:
-        for p in (tmp_main,) + tmp_sidecars:
+        for p in (tmp_main, *tmp_sidecars):
             _best_effort_unlink(p)
         raise
 

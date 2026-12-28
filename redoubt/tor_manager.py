@@ -20,7 +20,7 @@ import re
 import secrets
 import shutil
 import socket
-import subprocess
+import subprocess  # nosec B404 # needed to launch Tor with a fixed argument list
 import sys
 import threading
 import time
@@ -139,7 +139,7 @@ def parse_tor_version(text: str):
 def tor_version(binary: str, timeout: float = 10.0):
     """Version tuple of a tor executable. Raises TorError if it is not a working tor"""
     try:
-        out = subprocess.run(
+        out = subprocess.run(  # nosec B603 # fixed argv, no shell
             [binary, "--version"],
             capture_output=True,
             text=True,
@@ -320,7 +320,7 @@ def run_install_plan(plan: InstallPlan) -> bool:
     and types the sudo password there). Returns True if every command exited with 0"""
     for cmd in plan.commands:
         try:
-            result = subprocess.run(cmd, env=_subprocess_env(), check=False)
+            result = subprocess.run(cmd, env=_subprocess_env(), check=False)  # nosec B603 # fixed argv, no shell
         except OSError as e:
             logger.warning(f"Install command failed to start: {cmd[0]}: {e}")
             return False
@@ -635,7 +635,7 @@ class TorManager:
                 pass
             self._write_torrc()
 
-            self._proc = subprocess.Popen(
+            self._proc = subprocess.Popen(  # nosec B603 # fixed argv, no shell
                 [binary, "-f", self._torrc, "--ignore-missing-torrc"],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,

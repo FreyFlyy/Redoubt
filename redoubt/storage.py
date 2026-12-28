@@ -74,7 +74,7 @@ def _open_db_with_migration(master_vault_key: bytes, db_path: str):
     try:
         conn.execute("SELECT count(*) FROM sqlite_master")
         return conn, db_key  # Success with new format
-    except Exception:  # noqa: BLE001, S110 - probe failed; try the legacy key format
+    except Exception:  # noqa: BLE001 # nosec B110 # probe failed; try the legacy key format
         pass
 
     # Try old format (master key directly)
@@ -92,7 +92,7 @@ def _open_db_with_migration(master_vault_key: bytes, db_path: str):
         conn.execute(f"PRAGMA key = \"x'{db_key.hex()}'\"")
         conn.execute("SELECT count(*) FROM sqlite_master")
         return conn, db_key
-    except Exception:  # noqa: BLE001, S110 - probe failed; report a wrong key/corruption below
+    except Exception:  # noqa: BLE001 # nosec B110 # probe failed; report a wrong key/corruption below
         pass
 
     # Neither format works - corrupted or wrong key

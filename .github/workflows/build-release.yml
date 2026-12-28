@@ -125,6 +125,15 @@ jobs:
       - name: Verify exact Python version
         run: python -c "import sys; assert sys.version_info[:3] == (3, 12, 16), sys.version"
 
+      - name: Install Ruff
+        run: |
+          pip install --only-binary :all: --require-hashes -r requirements-lint.txt
+
+      - name: Check coding standards (Ruff)
+        run: |
+          ruff check .
+          ruff format --check .
+
       - name: System libraries and Tor
         run: |
           sudo apt-get update
@@ -158,9 +167,12 @@ jobs:
           print("SQLCipher", c.execute("PRAGMA cipher_version").fetchone()[0])
           PY
 
+      - name: Compile with warnings as errors
+        run: python -W error -m compileall -q -f redoubt tests scripts launcher.py
+
       - name: Run tests
         run: |
-          PYTHONPATH="$PWD" python -m pytest tests -v \
+          PYTHONPATH="$PWD" python -m pytest tests -v -rs \
             --cov=redoubt --cov-report=term-missing \
             --cov-report=xml:coverage.xml \
             --cov-fail-under=90 \
@@ -227,9 +239,9 @@ jobs:
         run: pip-audit -r requirements.txt
 
       # B104 (bind 0.0.0.0) is intentional: the P2P listener must accept LAN peers.
-      # Only medium+ severity findings fail the job.
+      # All other findings, including low severity, fail the job.
       - name: Static analysis (bandit)
-        run: bandit -r redoubt -ll --skip B104
+        run: bandit -r redoubt --skip B104
 
   # ---------------------------------------------------------------------------
   # 4. Linux: AppImage (Ubuntu 22.04, glibc 2.35, Python 3.12.16)
