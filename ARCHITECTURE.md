@@ -319,7 +319,7 @@ Secure memory reduces exposure to offline forensics and accidental core dumps. I
 
 ## CI/CD workflows
 
-Repository automation is defined in `.github/workflows/`. Third-party GitHub Actions are pinned to full commit SHAs. Python dependencies are pinned to exact versions and SHA-256 hashes in the committed requirements files (`requirements-dev.txt`, `requirements-lint.txt`, `requirements-security.txt`, `packaging/constraints-linux.txt`, `packaging/constraints-windows.txt`) and installed with `--require-hashes`; Linux test/build installs also use `--only-binary :all:`.
+Repository automation is defined in `.github/workflows/`. Third-party GitHub Actions are pinned to full commit SHAs. Python dependencies are pinned to exact versions and SHA-256 hashes in the committed requirements files (`requirements-dev.txt`, `requirements-lint.txt`, `requirements-security.txt`, `requirements-fuzz.txt`, `packaging/constraints-linux.txt`, `packaging/constraints-windows.txt`) and installed with `--require-hashes`; Linux test/build installs also use `--only-binary :all:`.
 
 ### PR Tests (`.github/workflows/pr_tests.yml`)
 
@@ -340,6 +340,7 @@ Runs the test suite and SonarCloud analysis for pull requests targeting `main`. 
   - Installs system libraries/dev headers (`build-essential`, `python3-dev`, `libsqlcipher-dev`, `libssl-dev`, `libffi-dev`) and Tor.
   - Installs the exact pinned runtime and test dependencies from hashed `requirements-dev.txt` with `--only-binary :all: --require-hashes` (including `pytest`, `pytest-cov`, `coverage`). Tests run against the checked-out source via `PYTHONPATH="$PWD"` rather than an editable install.
   - Runs `python -m pytest tests -v -rs --cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=90`.
+  - Installs hashed `requirements-fuzz.txt` and runs the Atheris fuzz targets `tests/fuzz/fuzz_protocol.py` and `tests/fuzz/fuzz_parsers.py` for 30 seconds each, with a seed corpus for the packet parser.
   - Runs the SonarCloud scan after a green test step (see below). Fork PRs skip the scan because they do not receive the `SONAR_TOKEN` secret.
 
 **Permissions and concurrency:** workflow permissions are `contents: read` and `pull-requests: read`. Concurrency is grouped per PR number (or per commit SHA on `main`/manual runs) with `cancel-in-progress: true`, so superseded runs are cancelled.
@@ -380,7 +381,7 @@ validate
 **Jobs:**
 
 - `validate` (`Validate tag and versions`): checks the tag format (`vMAJOR.MINOR.PATCH[-rc.N]`), confirms the tag is annotated, verifies its SSH signature against the release signing key pinned in the workflow, confirms it points to the checked-out commit, runs `developers/verify_versions.sh` to require `redoubt/__init__.py` and `pyproject.toml` to match the tag version, and exports `version` and `commit` outputs.
-- `test` (`Test suite`, needs `validate`): on `ubuntu-22.04` with Python `3.12.16` x64, installs system libraries + Tor and the same hashed `requirements-dev.txt` runtime/test dependency set as PR Tests, prints the cryptography OpenSSL and SQLCipher versions, and runs the full pytest suite with:
+- `test` (`Test suite`, needs `validate`): on `ubuntu-22.04` with Python `3.12.16` x64, installs system libraries + Tor and the same hashed `requirements-dev.txt` runtime/test dependency set as PR Tests, runs the same Atheris parser fuzzers, prints the cryptography OpenSSL and SQLCipher versions, and runs the full pytest suite with:
   - `--cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml`
   - `--cov-fail-under=90`
   - `--junitxml=junit.xml`

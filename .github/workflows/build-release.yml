@@ -166,6 +166,18 @@ jobs:
             --cov-fail-under=90 \
             --junitxml=junit.xml
 
+      - name: Install fuzzing tools
+        run: |
+          pip install --only-binary :all: --require-hashes -r requirements-fuzz.txt
+
+      - name: Fuzz parsers
+        run: |
+          rm -rf "$RUNNER_TEMP/corpus-protocol"
+          cp -a tests/fuzz/corpus/protocol "$RUNNER_TEMP/corpus-protocol"
+          PYTHONPATH="$PWD" python tests/fuzz/fuzz_protocol.py \
+            "$RUNNER_TEMP/corpus-protocol" -max_total_time=30
+          PYTHONPATH="$PWD" python tests/fuzz/fuzz_parsers.py -max_total_time=30
+
       - name: SonarCloud Scan
         # Runs only after a green test step. Release tags are built from main,
         # so analyze them on the main branch with the coverage report.
