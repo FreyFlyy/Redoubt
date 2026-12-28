@@ -13,7 +13,6 @@ already-migrated / partially migrated combinations).
 Also handles Argon2id parameter migration: legacy used time_cost=3, new uses time_cost=4.
 """
 
-import contextlib
 import json
 import os
 import shutil
@@ -365,7 +364,7 @@ def _close_connection_quietly(conn):
     """Close a database connection without letting errors (or an already closed one) escape"""
     if conn is None:
         return
-    with contextlib.suppress(Exception):
+    try:
         conn.close()
     except Exception:  # noqa: BLE001 - best-effort cleanup: never mask the original error
         logger.debug("Ignoring error while closing database connection", exc_info=True)
