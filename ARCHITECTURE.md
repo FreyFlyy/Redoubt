@@ -356,7 +356,7 @@ Runs weekly (`schedule`) and on manual `workflow_dispatch` to detect deprecated 
 
 ### Dependency audit (`.github/workflows/dependency-audit.yml`)
 
-Audits pinned dependencies against known vulnerabilities with `pip-audit`, independently of pull-request and release runs. Workflow permissions are `contents: read`; the `audit` job runs on `ubuntu-22.04` with a 10-minute timeout and Python `3.12`.
+Runs as a separate workflow from `PR Tests` and release builds, and also runs on pull requests that change dependency inputs. It audits pinned dependencies against known vulnerabilities with `pip-audit`. Workflow permissions are `contents: read`; the `audit` job runs on `ubuntu-22.04` with a 10-minute timeout and Python `3.12`.
 
 **Triggers:**
 
