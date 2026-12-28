@@ -295,7 +295,7 @@ A later success never erases this record.
 - [ ] **3.1** After pushing the annotated tag `vX.Y.Z-rc.N` (phase 2), `.github/workflows/build-release.yml` starts automatically for that tag.
 - [ ] **3.2** The workflow runs, in order:
   - `validate`: tag format `vX.Y.Z-rc.N`, annotated and SSH-signed tag (verified against the release signing key pinned in the workflow), peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z-rc.N`;
-  - `test`: complete pytest suite on the tagged commit (same command as phase 1, coverage ≥ 90), Python 3.12.16;
+  - `test`: complete test suite on the tagged commit, identical to PR Tests: Ruff lint/format, pytest with coverage ≥ 90 and JUnit report, Atheris fuzzers, SonarCloud; Python 3.12.16;
   - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt -ll --skip B104`;
   - `build-linux`: AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and hashed requirements) + P2 static checks (glibc ≤ 2.35);
   - `build-windows`: ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, hashed requirements) + P4 structure/hygiene/PE x86_64 checks;
@@ -330,7 +330,7 @@ A later success never erases this record.
   - [ ] The tag format is correct (`vA.B.C-rc.N`), the tag is **annotated and signed**, and its peeled commit is the checked-out commit.
   - [ ] Both version declarations equal the tag version (`X.Y.Z-rc.N`); it fails if they differ.
   - [ ] Required Python dependencies were installed from the pinned hashed requirements file (`--require-hashes`).
-  - [ ] The complete test suite ran on the tagged commit (same command as phase 1, nothing excluded).
+  - [ ] The complete test suite ran on the tagged commit (same pytest suite and coverage threshold as phase 1, plus Ruff, Atheris fuzzers and SonarCloud; nothing excluded).
   - [ ] Security scans (`pip-audit`, `bandit`) passed.
 - [ ] **Stage 2 — build and asset verification.**
   - [ ] The Linux AppImage was built from the tagged commit on Ubuntu 22.04 / Python 3.12.16 and passed P2 (x86_64, extraction, hygiene, glibc ≤ 2.35).
@@ -463,7 +463,7 @@ A later success never erases this record.
 - [ ] **10.1** The push of tag `vX.Y.Z` starts `.github/workflows/build-release.yml` automatically.
 - [ ] **10.2** The workflow runs, in order:
   - `validate`: tag format `vX.Y.Z`, annotated and SSH-signed tag (verified against the release signing key pinned in the workflow), peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z`;
-  - `test`: complete pytest suite on the tagged commit (coverage ≥ 90), Python 3.12.16;
+  - `test`: complete test suite on the tagged commit, identical to PR Tests (Ruff lint/format, pytest with coverage ≥ 90 and JUnit report, Atheris fuzzers, SonarCloud), Python 3.12.16;
   - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt -ll --skip B104`;
   - `build-linux`: stable AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and hashed requirements) + P2 static checks (glibc ≤ 2.35);
   - `build-windows`: stable ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, hashed requirements) + P4 checks (structure `redoubt/Redoubt.exe` + `redoubt/_internal/...`, hygiene, PE x86_64);

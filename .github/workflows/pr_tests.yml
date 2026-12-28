@@ -2,7 +2,8 @@ name: PR Tests
 
 # Runs on pull requests targeting main, and once more when a PR is merged into
 # main (main only accepts changes through PRs).
-# The test job is skipped when the whole PR only touches files in the denylist.
+# The test and security jobs are skipped when the whole PR only touches files
+# in the denylist.
 on:
   push:
     branches:
@@ -95,9 +96,13 @@ jobs:
           python-version: "3.12.16"
           architecture: x64
 
+      - name: Verify exact Python version
+        run: python -c "import sys; assert sys.version_info[:3] == (3, 12, 16), sys.version"
+
       - name: Install Ruff
         run: |
           pip install --only-binary :all: --require-hashes -r requirements-lint.txt
+
       - name: Check coding standards (Ruff)
         run: |
           ruff check .
@@ -109,7 +114,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential python3-dev libsqlcipher-dev libssl-dev libffi-dev tor
           if ! command -v tor >/dev/null 2>&1; then
-            sudo ln -sf /usr/sbin/tor /usr/local/bin/tor
+            for candidate in /usr/sbin/tor /usr/bin/tor; do
+              if [ -x "$candidate" ]; then
+                sudo ln -sf "$candidate" /usr/local/bin/tor
+                break
+              fi
+            done
           fi
           tor --version
 
@@ -120,12 +130,24 @@ jobs:
         run: |
           pip install --only-binary :all: --require-hashes -r requirements-dev.txt
 
+      - name: Show crypto backend
+        run: |
+          python - <<'PY'
+          import cryptography
+          from cryptography.hazmat.backends.openssl.backend import backend
+          from sqlcipher3 import dbapi2 as s
+          print("cryptography", cryptography.__version__, "|", backend.openssl_version_text())
+          c = s.connect(":memory:"); c.execute("PRAGMA key='x'")
+          print("SQLCipher", c.execute("PRAGMA cipher_version").fetchone()[0])
+          PY
+
       - name: Run tests
         run: |
           PYTHONPATH="$PWD" python -m pytest tests -v -rs \
             --cov=redoubt --cov-report=term-missing \
             --cov-report=xml:coverage.xml \
-            --cov-fail-under=90
+            --cov-fail-under=90 \
+            --junitxml=junit.xml
 
       - name: Install fuzzing tools
         run: |
@@ -145,3 +167,46 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports
+          path: |
+            junit.xml
+            coverage.xml
+          retention-days: 7
+
+  security:
+    name: Security scans
+    needs: detect
+    # If detect fails, run the scans anyway
+    if: ${{ !cancelled() && needs.detect.outputs.run-tests != 'false' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history improves SonarCloud blame/new-code detection.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.12.16
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+          architecture: x64
+
+      - name: Install scanners
+        run: |
+          pip install --only-binary :all: --require-hashes -r requirements-security.txt
+
+      - name: Known vulnerabilities in dependencies
+        run: pip-audit -r requirements.txt
+
+      # B104 (bind 0.0.0.0) is intentional: the P2P listener must accept LAN peers.
+      # Only medium+ severity findings fail the job.
+      - name: Static analysis (bandit)
+        run: bandit -r redoubt -ll --skip B104

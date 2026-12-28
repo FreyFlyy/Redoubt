@@ -323,37 +323,41 @@ Repository automation is defined in `.github/workflows/`. Third-party GitHub Act
 
 ### PR Tests (`.github/workflows/pr_tests.yml`)
 
-Runs the test suite and SonarCloud analysis for pull requests targeting `main`. It does not run tests on direct commits to `main`.
+Runs the same `Test suite` and `Security scans` checks as the release workflow for pull requests targeting `main` and for pushes to `main` (via the associated merged PR). Direct pushes with no associated PR still run the checks.
 
 **Triggers:**
 
 - `pull_request` targeting `main` with types `opened`, `synchronize`, `reopened`.
-- `push` to `main`: the `detect` job queries the GitHub API for pull requests associated with the pushed commit and enables the test job only when the commit belongs to a merged PR.
-- `workflow_dispatch`: manual run, always enables the test job.
+- `push` to `main`: the `detect` job queries the GitHub API for the merged PR associated with the pushed commit and applies the same relevance filter.
+- `workflow_dispatch`: manual run, always enables the checks.
 
 **Jobs:**
 
-- `detect` (`Detect PR or merged PR`): evaluates whether the run should execute tests. For `pull_request` and `workflow_dispatch` it sets `run-tests=true`. For `push`, it calls `GET /repos/{repo}/commits/{sha}/pulls` and checks for an associated PR with `merged_at != null`; direct pushes to `main` produce `run-tests=false` and skip the test job.
-- `test` (`Test suite`, needs `detect`, condition `run-tests == 'true'`): runs on `ubuntu-22.04` with Python `3.12.16` x64.
+- `detect` (`Detect relevant changes`): evaluates whether the run should execute checks. For `workflow_dispatch` it sets `run-tests=true`. For `pull_request` and `push` it lists the changed files (including `previous_filename` for renames) and sets `run-tests=false` only when every changed file is in the ignored documentation/asset denylist; a missing associated PR or an error runs the checks.
+- `test` (`Test suite`, needs `detect`, condition `run-tests != 'false'`): runs on `ubuntu-22.04` with Python `3.12.16` x64 and executes the same steps as the `build-release.yml` `Test suite` job:
   - Checks out the repository with `fetch-depth: 0` (full history for SonarCloud blame/new-code detection) and `persist-credentials: false`.
+  - Verifies the exact Python version (`3.12.16`).
   - Installs the hashed `requirements-lint.txt` (`ruff==0.14.10`) and runs `ruff check .` and `ruff format --check .` before installing system libraries or running tests; any lint or formatting violation fails the job.
   - Installs system libraries/dev headers (`build-essential`, `python3-dev`, `libsqlcipher-dev`, `libssl-dev`, `libffi-dev`) and Tor.
   - Installs the exact pinned runtime and test dependencies from hashed `requirements-dev.txt` with `--only-binary :all: --require-hashes` (including `pytest`, `pytest-cov`, `coverage`). Tests run against the checked-out source via `PYTHONPATH="$PWD"` rather than an editable install.
-  - Runs `python -m pytest tests -v -rs --cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=90`.
+  - Prints the cryptography OpenSSL and SQLCipher versions.
+  - Runs `python -m pytest tests -v -rs --cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=90 --junitxml=junit.xml`.
   - Installs hashed `requirements-fuzz.txt` and runs the Atheris fuzz targets `tests/fuzz/fuzz_protocol.py` and `tests/fuzz/fuzz_parsers.py` for 30 seconds each, with a seed corpus for the packet parser.
   - Runs the SonarCloud scan after a green test step (see below). Fork PRs skip the scan because they do not receive the `SONAR_TOKEN` secret.
+  - Uploads `junit.xml` and `coverage.xml` as the `test-reports` artifact (`if: always()`, 7-day retention).
+- `security` (`Security scans`, needs `detect`, condition `run-tests != 'false'`): runs the same `pip-audit` and `bandit` checks as the release workflow (see below).
 
 **Permissions and concurrency:** workflow permissions are `contents: read` and `pull-requests: read`. Concurrency is grouped per PR number (or per commit SHA on `main`/manual runs) with `cancel-in-progress: true`, so superseded runs are cancelled.
 
 ### Ruff linting and formatting
 
 - **Configuration:** `pyproject.toml` defines `[tool.ruff]` with `line-length = 120` and `target-version = "py312"`, `[tool.ruff.lint]` enabling the `E`, `F`, `I`, `UP`, and `B` rule families, and `[tool.ruff.format]` with `quote-style = "double"` and `indent-style = "space"`.
-- **CI enforcement:** the PR Tests `test` job installs hashed `requirements-lint.txt` (`ruff==0.14.10`) and runs before system dependencies and pytest:
+- **CI enforcement:** both `PR Tests` and `build-release` `Test suite` jobs install hashed `requirements-lint.txt` (`ruff==0.14.10`) and run before system dependencies and pytest:
   ```bash
   ruff check .
   ruff format --check .
   ```
-  A lint or formatting failure stops the job before tests and SonarCloud analysis. The release pipeline (`build-release.yml`) does not currently invoke Ruff; release tags are expected to point to commits already checked by PR Tests.
+  A lint or formatting failure stops the job before tests and SonarCloud analysis.
 
 ### Build and publish release assets (`.github/workflows/build-release.yml`)
 
@@ -381,12 +385,8 @@ validate
 **Jobs:**
 
 - `validate` (`Validate tag and versions`): checks the tag format (`vMAJOR.MINOR.PATCH[-rc.N]`), confirms the tag is annotated, verifies its SSH signature against the release signing key pinned in the workflow, confirms it points to the checked-out commit, runs `developers/verify_versions.sh` to require `redoubt/__init__.py` and `pyproject.toml` to match the tag version, and exports `version` and `commit` outputs.
-- `test` (`Test suite`, needs `validate`): on `ubuntu-22.04` with Python `3.12.16` x64, installs system libraries + Tor and the same hashed `requirements-dev.txt` runtime/test dependency set as PR Tests, runs the same Atheris parser fuzzers, prints the cryptography OpenSSL and SQLCipher versions, and runs the full pytest suite with:
-  - `--cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml`
-  - `--cov-fail-under=90`
-  - `--junitxml=junit.xml`
-  - After tests pass it runs the pinned SonarCloud scan with `-Dsonar.branch.name=main` (tag builds are release builds of `main`), then uploads `junit.xml` and `coverage.xml` as the `test-reports` artifact (`if: always()`, 7-day retention).
-- `security` (`Security scans`, needs `validate`): installs hashed `requirements-security.txt` (`pip-audit`, `bandit`, and their dependencies) with `--only-binary :all: --require-hashes`, runs `pip-audit -r requirements.txt` against the fully pinned runtime dependency list, and runs `bandit -r redoubt -ll --skip B104` (medium+ severity findings fail; B104 bind `0.0.0.0` is intentional for the P2P listener).
+- `test` (`Test suite`, needs `validate`): on `ubuntu-22.04` with Python `3.12.16` x64, executes the same steps as the `PR Tests` `Test suite` job: exact Python version assertion; hashed Ruff install with `ruff check .` and `ruff format --check .`; system libraries + Tor; hashed `requirements-dev.txt` runtime/test dependency set; cryptography OpenSSL and SQLCipher version output; full pytest suite with `-v -rs --cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=90 --junitxml=junit.xml`; hashed `requirements-fuzz.txt` Atheris parser fuzzers for 30 seconds each; pinned SonarCloud scan with `-Dsonar.branch.name=main` (tag builds are release builds of `main`); and `junit.xml`/`coverage.xml` upload as the `test-reports` artifact (`if: always()`, 7-day retention).
+- `security` (`Security scans`, needs `validate`): installs hashed `requirements-security.txt` (`pip-audit`, `bandit`, and their dependencies) with `--only-binary :all: --require-hashes`, runs `pip-audit -r requirements.txt` against the fully pinned runtime dependency list, and runs `bandit -r redoubt -ll --skip B104` (medium+ severity findings fail; B104 bind `0.0.0.0` is intentional for the P2P listener). The `PR Tests` `security` job runs the same commands.
 - `build-linux` (`Build Linux AppImage`, needs `validate`, `test`, `security`): on `ubuntu-22.04` with Python `3.12.16` x64, installs build/AppImage system packages, downloads and checksum-verifies pinned `appimagetool` `1.9.1`, runs `packaging/build-appimage.sh` which installs hashed `packaging/constraints-linux.txt` with `--only-binary :all: --require-hashes`, then installs the project itself with `--no-deps --no-build-isolation`, verifies the AppImage with `developers/p2_appimage.sh` (glibc ceiling `2.35`), and uploads `Redoubt-<version>-x86_64.AppImage` as the `linux-appimage` artifact (14-day retention).
 - `build-windows` (`Build Windows ZIP`, needs `validate`, `test`, `security`): on `windows-2022` with Python `3.12.10` x64, runs `packaging/build-windows.ps1` which installs hashed `packaging/constraints-windows.txt` with `--require-hashes`, then installs the project itself with `--no-deps --no-build-isolation`, verifies ZIP structure (`redoubt/Redoubt.exe`, `redoubt/_internal/...`), hygiene (no `__pycache__`, `*.pyc`, `*.pyo`, `.pytest_cache`) and x86_64 PE architecture, and uploads `Redoubt-<version>-windows-x86_64.zip` as the `windows-zip` artifact (14-day retention).
 - `package` (`Assemble release assets`, needs `validate`, `build-linux`, `build-windows`): downloads both artifacts, verifies there are exactly the two expected files, re-checks the Windows ZIP from Linux, generates `SHA256SUMS`, validates it with `developers/p1_checksums.sh` and `sha256sum -c`, and uploads the AppImage, ZIP and `SHA256SUMS` as the `release-assets` artifact.
