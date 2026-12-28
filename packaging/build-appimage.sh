@@ -37,6 +37,9 @@ python -m venv "$VENV"
 . "$VENV/bin/activate"
 
 python -m pip install --only-binary :all: --require-hashes -r "$REQUIREMENTS"
+# Install the project itself after the hashed dependencies. Build dependencies
+# (setuptools, wheel) and runtime dependencies are already installed above.
+python -m pip install --no-deps --no-build-isolation .
 python -m pip freeze
 
 # Single source of truth for the version: pyproject.toml (override with VERSION=... if needed)

@@ -357,9 +357,10 @@ The build script automatically:
 
 1. Creates an isolated Python virtual environment.
 2. Installs the exact build/runtime dependencies from `packaging/constraints-linux.txt` in binary-only mode with `--require-hashes`.
-3. Generates a standalone executable.
-4. Creates the AppDir structure.
-5. Packages the application using `appimagetool`.
+3. Installs the project itself without resolving dependencies (`--no-deps --no-build-isolation`).
+4. Generates a standalone executable.
+5. Creates the AppDir structure.
+6. Packages the application using `appimagetool`.
 
 The resulting AppImage is placed in the repository root.
 
@@ -407,9 +408,10 @@ The build script automatically:
 
 1. Creates an isolated Python virtual environment (`.build-venv-win`).
 2. Installs the exact build/runtime dependencies from `packaging\constraints-windows.txt` with `--require-hashes`.
-3. Generates a standalone executable with PyInstaller (`--onedir`, `--console`).
-4. Checks the output for cache files (`__pycache__`, `.pytest_cache`, `.pyc`, `.pyo`) and removes or rejects them.
-5. Creates and validates the distribution archive.
+3. Installs the project itself without resolving dependencies (`--no-deps --no-build-isolation`).
+4. Generates a standalone executable with PyInstaller (`--onedir`, `--console`).
+5. Checks the output for cache files (`__pycache__`, `.pytest_cache`, `.pyc`, `.pyo`) and removes or rejects them.
+6. Creates and validates the distribution archive.
 
 The resulting archive is placed in the repository root:
 

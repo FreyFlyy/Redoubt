@@ -96,7 +96,8 @@ jobs:
           architecture: x64
 
       - name: Install Ruff
-        run: pip install --only-binary :all: --require-hashes -r requirements-lint.txt
+        run: |
+          pip install --only-binary :all: --require-hashes -r requirements-lint.txt
       - name: Check coding standards (Ruff)
         run: |
           ruff check .

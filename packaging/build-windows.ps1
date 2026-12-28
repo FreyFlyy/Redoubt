@@ -36,6 +36,11 @@ if (-not (Test-Path $Py -PathType Leaf)) {
 & $Py -m pip install --require-hashes -r $Requirements
 if ($LASTEXITCODE -ne 0) { throw "Failed to install pinned build dependencies" }
 
+# Install the project itself after the hashed dependencies. Build dependencies
+# (setuptools, wheel) and runtime dependencies are already installed above.
+& $Py -m pip install --no-deps --no-build-isolation .
+if ($LASTEXITCODE -ne 0) { throw "Failed to install the project" }
+
 Write-Host "Installed dependency versions:"
 & $Py -m pip freeze
 if ($LASTEXITCODE -ne 0) { throw "pip freeze failed" }
