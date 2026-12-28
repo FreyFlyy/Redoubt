@@ -1,7 +1,7 @@
 name: PR Tests
 
 # Runs on pull requests targeting main, and once more when a PR is merged into
-# main. Direct pushes to main (not associated with a merged PR) are ignored.
+# main (main only accepts changes through PRs).
 # The test job is skipped when the whole PR only touches files in the denylist.
 on:
   push:
@@ -26,7 +26,7 @@ env:
 
 jobs:
   detect:
-    name: Detect PR or merged PR
+    name: Detect relevant changes
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:
@@ -55,7 +55,7 @@ jobs:
             *) PRS="$(gh api "repos/$REPO/commits/$SHA/pulls" \
                  --jq '.[] | select(.merged_at != null) | .number')" ;;
           esac
-          [[ -n "$PRS" ]] || finish false
+          [[ -n "$PRS" ]] || finish true  # no PR found: cannot filter, run
 
           # previous_filename: a rename from code to an ignored path still counts
           FILES="$(for n in $PRS; do
