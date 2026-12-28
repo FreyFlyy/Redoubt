@@ -3,7 +3,7 @@ name: Dependency audit
 # Weekly check of pinned dependencies against known vulnerabilities.
 on:
   schedule:
-    - cron: "17 6 * * 1"
+    - cron: "10 7 * * 2"
   pull_request:
     paths:
       - requirements*.txt
