@@ -2,6 +2,7 @@ name: PR Tests
 
 # Runs on pull requests targeting main, and once more when a PR is merged into
 # main. Direct pushes to main (not associated with a merged PR) are ignored.
+# The test job is skipped when the whole PR only touches files in the denylist.
 on:
   push:
     branches:
@@ -31,31 +32,48 @@ jobs:
     outputs:
       run-tests: ${{ steps.check.outputs.run }}
     steps:
-      - name: Check whether this event is a PR or a merged PR landing on main
+      - name: Check whether tests are needed
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          # Root *.md and *.png, docs/index.md, app icons and desktop entry,
+          # fonts/, LICENSE, .gitignore
+          IGNORED: '^([^/]+\.(md|png)|docs/index\.md|packaging/redoubt\.(ico|png|desktop)|fonts/.*|LICENSE|\.gitignore)$'
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          shopt -s inherit_errexit
+
+          finish() { echo "run=$1" >> "$GITHUB_OUTPUT"; exit 0; }
+
+          case "$EVENT_NAME" in
+            workflow_dispatch) finish true ;;
+            pull_request) PRS="$PR_NUMBER" ;;
+            *) PRS="$(gh api "repos/$REPO/commits/$SHA/pulls" \
+                 --jq '.[] | select(.merged_at != null) | .number')" ;;
+          esac
+          [[ -n "$PRS" ]] || finish false
+
+          # previous_filename: a rename from code to an ignored path still counts
+          FILES="$(for n in $PRS; do
+            gh api --paginate "repos/$REPO/pulls/$n/files" \
+              --jq '.[] | .filename, (.previous_filename // empty)'
+          done)"
+
+          # Run if at least one file is NOT in the denylist
+          if grep -qvE "$IGNORED" <<<"$FILES"; then
+            finish true
           fi
-          MERGED_PRS="$(gh api "repos/$REPO/commits/$SHA/pulls" \
-            --jq '[.[] | select(.merged_at != null)] | length')"
-          if [[ "$MERGED_PRS" -gt 0 ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
+          finish false
 
   test:
     name: Test suite
     needs: detect
-    if: needs.detect.outputs.run-tests == 'true'
+    # If detect fails, run the tests anyway
+    if: ${{ !cancelled() && needs.detect.outputs.run-tests != 'false' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
