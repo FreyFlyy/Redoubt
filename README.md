@@ -157,6 +157,8 @@ For the complete analysis, consult [ARCHITECTURE.md](./ARCHITECTURE.md).
 
 ## Installation
 
+> **New here?** Follow the step-by-step [Quick Start](./QUICK_START.md) to install Redoubt, create your identity, add a contact, and send your first encrypted message.
+
 > ⚠️ **Experimental and unaudited.** Redoubt uses a custom protocol and a
 > hand-assembled cryptographic design that no third party has reviewed.
 > Do not use it for data whose exposure would cause harm.
@@ -491,6 +493,7 @@ The same contact operations are still available from the command line:
 For additional implementation details, governance, and policies, see:
 
 - [docs/INDEX.md](./docs/INDEX.md): Documentation index across user, security, governance, and release guides.
+- [QUICK_START.md](./QUICK_START.md): Step-by-step first-run guide (install, identity, contact pairing, first message).
 - [ARCHITECTURE.md](./ARCHITECTURE.md): System design, cryptographic primitives, wire protocol, threat limits, and CI pipelines.
 - [SECURITY.md](./SECURITY.md): Supported versions and private vulnerability reporting process.
 - [GOVERNANCE.md](./GOVERNANCE.md): Single-maintainer governance model, roles, and decision-making process.
