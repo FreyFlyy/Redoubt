@@ -125,6 +125,15 @@ jobs:
       - name: Verify exact Python version
         run: python -c "import sys; assert sys.version_info[:3] == (3, 12, 16), sys.version"
 
+      - name: Install Ruff
+        run: |
+          pip install --only-binary :all: --require-hashes -r requirements-lint.txt
+
+      - name: Check coding standards (Ruff)
+        run: |
+          ruff check .
+          ruff format --check .
+
       - name: System libraries and Tor
         run: |
           sudo apt-get update
@@ -160,7 +169,7 @@ jobs:
 
       - name: Run tests
         run: |
-          PYTHONPATH="$PWD" python -m pytest tests -v \
+          PYTHONPATH="$PWD" python -m pytest tests -v -rs \
             --cov=redoubt --cov-report=term-missing \
             --cov-report=xml:coverage.xml \
             --cov-fail-under=90 \

@@ -7,7 +7,7 @@ This release candidate is a code-quality, CI and release-process update on top o
 ### Code quality and linting
 
 - Added Ruff configuration to `pyproject.toml`: line length 120, target Python 3.12, lint rule families `E`, `F`, `I`, `UP` and `B`, with double quotes and space indentation for formatting.
-- PR Tests now install pinned `ruff==0.14.10` and run `ruff check .` and `ruff format --check .` before installing system libraries or running tests. Any lint or formatting violation fails the job before tests and SonarCloud analysis. The release workflow (`build-release.yml`) does not invoke Ruff; release tags are expected to point to commits already checked by PR Tests.
+- PR Tests and the release workflow (`build-release.yml`) now run the same `Test suite` checks: pinned `ruff==0.14.10` with `ruff check .` and `ruff format --check .`, exact Python version verification, crypto backend output, pytest with coverage ≥ 90 and JUnit XML, Atheris fuzzers, SonarCloud (when credentials are available), and `junit.xml`/`coverage.xml` report upload. Any lint or formatting violation fails the job before tests. PR Tests also runs the same `Security scans` job as releases (`pip-audit -r requirements.txt` and `bandit -r redoubt -ll --skip B104`).
 - Reformatted the Python source, tests and `scripts/llm_pr_review.py` to the Ruff style and cleaned them to comply with the selected rules: sorted imports, modern Python 3.12 syntax (`X | None` annotations, `removesuffix`, `yield from`), removed unused imports and redundant `pass` statements, added `ClassVar` annotations for class-level Textual bindings and themes, and collapsed nested conditions.
 - Exception handling is cleaner: `raise ... from` chaining is used consistently, base64 validation in the protocol and contact PubKey loading catches only `TypeError`/`ValueError`, and `logger.exception` messages no longer repeat the exception text (the traceback is still logged).
 - `ARCHITECTURE.md` now documents the Ruff configuration and CI enforcement.
@@ -22,7 +22,7 @@ This release candidate is a code-quality, CI and release-process update on top o
 ## Testing
 
 - Full test suite: **900 passed** (same count as v2.3.5-rc.2). No test was added or removed; existing tests were reformatted and cleaned to satisfy Ruff.
-- No runtime or build dependency changes. Ruff `0.14.10` is installed only in the PR Tests workflow.
+- No runtime or build dependency changes. Ruff `0.14.10` is installed in the PR Tests and release workflows.
 
 ## Compatibility
 
