@@ -352,7 +352,7 @@ Runs the same `Test suite` and `Security scans` checks as the release workflow f
 
 ### Deprecation check (`.github/workflows/deprecation-check.yml`)
 
-Runs weekly (`schedule`) and on manual `workflow_dispatch` to detect deprecated Python and dependency APIs without waiting for a PR or release. It uses Python `3.12.16`, installs the same system libraries/Tor and hashed `requirements-dev.txt` as PR Tests, then runs the full pytest suite with `DeprecationWarning` and `PendingDeprecationWarning` treated as errors (`python -W error::DeprecationWarning -W error::PendingDeprecationWarning -m pytest ...`). Workflow permissions are `contents: read`.
+Runs weekly (`schedule`) and on manual `workflow_dispatch` to detect deprecated Python and dependency APIs without waiting for a PR or release. It uses Python `3.12.16`, installs the same system libraries/Tor and hashed `requirements-dev.txt` as PR Tests, then runs the full pytest suite with `DeprecationWarning` and `PendingDeprecationWarning` treated as errors (`python -m pytest -W error::DeprecationWarning -W error::PendingDeprecationWarning ...`; the filters are passed to pytest itself so they are applied per test item). Workflow permissions are `contents: read`.
 
 ### Ruff linting and formatting
 

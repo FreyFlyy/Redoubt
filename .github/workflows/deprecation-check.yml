@@ -58,9 +58,9 @@ jobs:
 
       - name: Run tests with deprecation warnings as errors
         run: |
-          PYTHONPATH="$PWD" python \
+          PYTHONPATH="$PWD" python -m pytest \
             -W error::DeprecationWarning \
             -W error::PendingDeprecationWarning \
-            -m pytest tests -v -rs \
+            tests -v -rs \
             --cov=redoubt --cov-report=term-missing \
             --cov-fail-under=90
