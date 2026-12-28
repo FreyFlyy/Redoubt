@@ -297,8 +297,8 @@ A later success never erases this record.
   - `validate`: tag format `vX.Y.Z-rc.N`, annotated and SSH-signed tag (verified against the release signing key pinned in the workflow), peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z-rc.N`;
   - `test`: complete pytest suite on the tagged commit (same command as phase 1, coverage ≥ 90), Python 3.12.16;
   - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt -ll --skip B104`;
-  - `build-linux`: AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and constraints) + P2 static checks (glibc ≤ 2.35);
-  - `build-windows`: ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, constraints) + P4 structure/hygiene/PE x86_64 checks;
+  - `build-linux`: AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and hashed requirements) + P2 static checks (glibc ≤ 2.35);
+  - `build-windows`: ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, hashed requirements) + P4 structure/hygiene/PE x86_64 checks;
   - `package`: downloads both artifacts, verifies ZIP structure and PE architecture, writes `SHA256SUMS`, runs P1;
   - `publish`: creates the GitHub Pre-release on the existing tag (title = tag, notes = `RELEASE_NOTES.md`, assets = AppImage, ZIP, `SHA256SUMS`, `--prerelease`). It refuses if a Release for the tag already exists.
 - [ ] **3.3** Candidate artifacts are:
@@ -329,7 +329,7 @@ A later success never erases this record.
 - [ ] **Stage 1 — validation gate.** The workflow validated, in this order:
   - [ ] The tag format is correct (`vA.B.C-rc.N`), the tag is **annotated and signed**, and its peeled commit is the checked-out commit.
   - [ ] Both version declarations equal the tag version (`X.Y.Z-rc.N`); it fails if they differ.
-  - [ ] Required Python dependencies were installed from the pinned constraints file.
+  - [ ] Required Python dependencies were installed from the pinned hashed requirements file (`--require-hashes`).
   - [ ] The complete test suite ran on the tagged commit (same command as phase 1, nothing excluded).
   - [ ] Security scans (`pip-audit`, `bandit`) passed.
 - [ ] **Stage 2 — build and asset verification.**
@@ -465,8 +465,8 @@ A later success never erases this record.
   - `validate`: tag format `vX.Y.Z`, annotated and SSH-signed tag (verified against the release signing key pinned in the workflow), peeled tag commit = checked-out commit, both version declarations equal `X.Y.Z`;
   - `test`: complete pytest suite on the tagged commit (coverage ≥ 90), Python 3.12.16;
   - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt -ll --skip B104`;
-  - `build-linux`: stable AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and constraints) + P2 static checks (glibc ≤ 2.35);
-  - `build-windows`: stable ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, constraints) + P4 checks (structure `redoubt/Redoubt.exe` + `redoubt/_internal/...`, hygiene, PE x86_64);
+  - `build-linux`: stable AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and hashed requirements) + P2 static checks (glibc ≤ 2.35);
+  - `build-windows`: stable ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, hashed requirements) + P4 checks (structure `redoubt/Redoubt.exe` + `redoubt/_internal/...`, hygiene, PE x86_64);
   - `package`: verifies the ZIP from Linux, writes `SHA256SUMS`, runs P1.
   - Stable artifacts: `Redoubt-X.Y.Z-x86_64.AppImage`, `Redoubt-X.Y.Z-windows-x86_64.zip`, `SHA256SUMS`; **no `-rc` anywhere**; the checkout is the stable tag.
 - [ ] **10.3** If any job before `publish` fails, no Release is created → **F2**. The tag is already pushed and immutable; `X.Y.Z` stays consumed.
@@ -773,8 +773,8 @@ These are defined once so the phases do not repeat them. The commands are sugges
 *This procedure describes what `.github/workflows/build-release.yml` does after a tag push. It uses GitHub-hosted runners, not the maintainer's machines. Manual smoke tests P3/P5 are performed after publication in phases 6 and 13.*
 
 - [ ] **P7.1 Exact tag checkout and validation**: `validate` checks that `<TAG>` is annotated and SSH-signed (signature verified against the release signing key pinned in the workflow), that its peeled commit equals the checked-out commit, and that both version declarations equal `<VER>` (tag without leading `v`).
-- [ ] **P7.2 Linux build**: `build-linux` runs on Ubuntu 22.04 x86_64 (glibc 2.35) with Python exactly 3.12.16 and `packaging/constraints-linux.txt`. It installs pinned appimagetool 1.9.1, runs `packaging/build-appimage.sh`, and produces `Redoubt-<VER>-x86_64.AppImage`.
-- [ ] **P7.3 Windows build**: `build-windows` runs on GitHub-hosted `windows-2022` (Windows Server 2022; for exact Windows 10 22H2 a self-hosted runner is required) with Python exactly 3.12.10 and `packaging/constraints-windows.txt`. It runs `packaging/build-windows.ps1` with PyInstaller `--onedir` and produces `Redoubt-<VER>-windows-x86_64.zip` containing `redoubt/Redoubt.exe` and `redoubt/_internal/...`.
+- [ ] **P7.2 Linux build**: `build-linux` runs on Ubuntu 22.04 x86_64 (glibc 2.35) with Python exactly 3.12.16 and hashed `packaging/constraints-linux.txt`. It installs pinned appimagetool 1.9.1, runs `packaging/build-appimage.sh`, and produces `Redoubt-<VER>-x86_64.AppImage`.
+- [ ] **P7.3 Windows build**: `build-windows` runs on GitHub-hosted `windows-2022` (Windows Server 2022; for exact Windows 10 22H2 a self-hosted runner is required) with Python exactly 3.12.10 and hashed `packaging/constraints-windows.txt`. It runs `packaging/build-windows.ps1` with PyInstaller `--onedir` and produces `Redoubt-<VER>-windows-x86_64.zip` containing `redoubt/Redoubt.exe` and `redoubt/_internal/...`.
 - [ ] **P7.4 Embedded build info** *(proposed; not implemented)*: artifacts do not currently embed a build-info file; the workflow run log and `pip freeze` output provide the toolchain/dependency traceability.
 - [ ] **P7.5 Static checks**: `build-linux` runs `developers/p2_appimage.sh` (x86_64, extraction, hygiene, glibc ceiling 2.35); `build-windows` checks ZIP structure, hygiene and PE x86_64; `package` re-checks the ZIP from Linux.
 - [ ] **P7.6 `SHA256SUMS`**: `package` computes `sha256sum` for the AppImage and ZIP, writes `SHA256SUMS`, verifies it with `developers/p1_checksums.sh`, and uploads the `release-assets` workflow artifact. `publish` attaches exactly the AppImage, ZIP and `SHA256SUMS` to the Release.

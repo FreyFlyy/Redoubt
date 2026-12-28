@@ -43,10 +43,10 @@ source .venv/bin/activate
 ### Install dependencies
 
 ```bash
-python -m pip install -r requirements.txt
-# Test tools used by CI (pytest-cov pulls in coverage/pluggy/iniconfig):
-python -m pip install pytest==9.2.0 pytest-cov==7.1.0 coverage==7.18.0
+python -m pip install --require-hashes -r requirements-dev.txt
 ```
+
+`requirements-dev.txt` pins both runtime dependencies and the test tools used by CI with SHA-256 hashes.
 
 ## 2. Making Changes
 
