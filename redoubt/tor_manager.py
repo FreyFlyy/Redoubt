@@ -319,9 +319,8 @@ def run_install_plan(plan: InstallPlan) -> bool:
     """Run the plan's commands in the foreground, in order, attached to the terminal (the user sees every output line
     and types the sudo password there). Returns True if every command exited with 0"""
     for cmd in plan.commands:
-        env = _subprocess_env()
         try:
-            result = subprocess.run(cmd, env=env, check=False)  # nosec B603 # fixed argv, no shell
+            result = subprocess.run(cmd, env=_subprocess_env(), check=False)  # nosec B603 # fixed argv, no shell
         except OSError as e:
             logger.warning(f"Install command failed to start: {cmd[0]}: {e}")
             return False
