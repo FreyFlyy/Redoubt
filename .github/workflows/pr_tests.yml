@@ -56,10 +56,15 @@ jobs:
           case "$EVENT_NAME" in
             workflow_dispatch) finish true ;;
             pull_request) PRS="$PR_NUMBER" ;;
-            *) PRS="$(gh api "repos/$REPO/commits/$SHA/pulls" \
-                 --jq '.[] | select(.merged_at != null) | .number')" ;;
+            push)
+              PRS="$(gh api "repos/$REPO/commits/$SHA/pulls" \
+                   --jq '.[] | select(.merged_at != null) | .number')"
+              ;;
+            *) finish true ;;
           esac
-          [[ -n "$PRS" ]] || finish true  # no PR found: cannot filter, run
+          # No associated merged PR (e.g. a direct push to main): cannot filter,
+          # so run all checks.
+          [[ -n "$PRS" ]] || finish true
 
           # previous_filename: a rename from code to an ignored path still counts
           FILES="$(for n in $PRS; do
