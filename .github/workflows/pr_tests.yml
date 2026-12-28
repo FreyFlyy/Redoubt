@@ -34,6 +34,8 @@ jobs:
     steps:
       - name: Check whether tests are needed
         id: check
+        # On error no output is written, so the test job runs and the job stays green
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
@@ -64,10 +66,13 @@ jobs:
           done)"
 
           # Run if at least one file is NOT in the denylist
-          if grep -qvE "$IGNORED" <<<"$FILES"; then
-            finish true
+          # grep: 0 = relevant file found, 1 = all ignored, other = error
+          rc=0
+          grep -qvE "$IGNORED" <<<"$FILES" || rc=$?
+          if [[ "$rc" -eq 1 ]]; then
+            finish false
           fi
-          finish false
+          finish true
 
   test:
     name: Test suite
