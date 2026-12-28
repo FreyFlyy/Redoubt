@@ -1,8 +1,12 @@
 version: 2
 updates:
+  # Disable routine version-update PRs; keep Dependabot alerts/security updates enabled
+  # in repository settings. No deprecation filter exists in Dependabot.
   - package-ecosystem: pip
     directories: ["/", "/packaging"]
     schedule: { interval: weekly }
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: "/"
     schedule: { interval: weekly }
+    open-pull-requests-limit: 0
