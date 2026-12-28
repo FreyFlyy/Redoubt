@@ -1,9 +1,10 @@
 name: PR Tests
 
-# Runs on pull requests targeting main, and once more when a PR is merged into
-# main (main only accepts changes through PRs).
-# The test and security jobs are skipped when the whole PR only touches files
-# in the denylist.
+# Runs on pull requests targeting main and on pushes to main. On a push, the
+# detect job filters by the associated merged PR when one exists; a direct push
+# with no associated PR still runs all checks.
+# The test and security jobs are skipped when the whole PR (or merged PR) only
+# touches files in the denylist.
 on:
   push:
     branches:
@@ -78,7 +79,8 @@ jobs:
   test:
     name: Test suite
     needs: detect
-    # If detect fails, run the tests anyway
+    # Fail-open: if detect fails or is skipped its output is empty, so
+    # '' != 'false' and the tests run anyway.
     if: ${{ !cancelled() && needs.detect.outputs.run-tests != 'false' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -181,7 +183,8 @@ jobs:
   security:
     name: Security scans
     needs: detect
-    # If detect fails, run the scans anyway
+    # Fail-open: if detect fails or is skipped its output is empty, so
+    # '' != 'false' and the scans run anyway.
     if: ${{ !cancelled() && needs.detect.outputs.run-tests != 'false' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 10
