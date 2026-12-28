@@ -60,6 +60,7 @@ jobs:
               PRS="$(gh api "repos/$REPO/commits/$SHA/pulls" \
                    --jq '.[] | select(.merged_at != null) | .number')"
               ;;
+            # Unknown event: fail open and run all checks.
             *) finish true ;;
           esac
           # No associated merged PR (e.g. a direct push to main): cannot filter,
@@ -193,6 +194,8 @@ jobs:
     if: ${{ !cancelled() && needs.detect.outputs.run-tests != 'false' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 10
+    # pip-audit resolves the pinned requirements.txt itself and bandit performs
+    # static analysis, so neither needs the runtime dependencies installed.
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
