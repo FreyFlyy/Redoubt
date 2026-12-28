@@ -458,7 +458,7 @@ class NetworkManager:
             return True  # a live session: presence is just a write
         now = time.monotonic()
         last = self._onion_last_attempt.get(cid)
-        if last is not None and now - last < ONION_RETRY_INTERVAL:  # noqa: SIM103 - early return is clearer
+        if last is not None and now - last < ONION_RETRY_INTERVAL:  # early return is clearer
             return False
         return True
 
@@ -624,7 +624,7 @@ class NetworkManager:
                 data = AESGCM(wk).decrypt(nonce, ciphertext, None)
                 packet = json.loads(data.decode("utf-8"))
                 proto.validate_packet(packet)
-            except Exception:  # noqa: BLE001, S112 - wrong candidate, not an error, no logging
+            except Exception:  # noqa: BLE001 # nosec B112 # wrong candidate, not an error, no logging
                 continue
             return packet, kx, fp  # found
 
@@ -661,16 +661,16 @@ class NetworkManager:
 
         their_eph_pub = crypto.public_key_from_raw(their_eph_raw)
 
-        # Calculation of 1st shared secret (MyEphPriv × TheirEphPub)
+        # Calculation of 1st shared secret (MyEphPriv x TheirEphPub)
         dh_ee = crypto.x25519_shared_secret(eph_priv, their_eph_pub)
 
-        # Calculation of 2nd shared secret (MyStaticPriv × TheirEphPub)
+        # Calculation of 2nd shared secret (MyStaticPriv x TheirEphPub)
         dh_se = crypto.x25519_shared_secret(self.identity.private_key, their_eph_pub)
 
         # Get TheirPubKey
         peer_static_pub = crypto.public_key_from_raw(candidate_static_pub_raw)
 
-        # Calculation of 3rd shared secret (MyEphPriv × TheirStaticPub)
+        # Calculation of 3rd shared secret (MyEphPriv x TheirStaticPub)
         dh_es = crypto.x25519_shared_secret(eph_priv, peer_static_pub)
 
         # Deterministic ordering
@@ -728,7 +728,10 @@ class NetworkManager:
         if self.storage.get_contact(contact_id or ack["fingerprint"]) is None:
             raise PeerMismatch(f"Peer is not in the contact list: {ack['fingerprint'][:16]}...")
 
-        return self._finalize_handshake(ack, nonce_mine, kx, is_initiator=True, contact_id=contact_id) + (wire_key,)
+        return (
+            *self._finalize_handshake(ack, nonce_mine, kx, is_initiator=True, contact_id=contact_id),
+            wire_key,
+        )
 
     def _do_handshake_inbound(self, sock, addr, onion=False):
         """Prepare to receive handshake. From an IP the candidates are the contacts saved with that IP; from the
@@ -792,7 +795,10 @@ class NetworkManager:
         )
         sock.sendall(proto.frame(proto.add_padding(ack), wire_key))
 
-        return self._finalize_handshake(hello, nonce_mine, kx, is_initiator=False, contact_id=contact_id) + (wire_key,)
+        return (
+            *self._finalize_handshake(hello, nonce_mine, kx, is_initiator=False, contact_id=contact_id),
+            wire_key,
+        )
 
     def _finalize_handshake(
         self,

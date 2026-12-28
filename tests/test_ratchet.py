@@ -88,9 +88,7 @@ def state_bytes(r):
     parts = [bytes(r._rk), r._dhs_pub or b"", r._dhr or b""]
     if r._dhs is not None:
         parts.append(crypto.private_key_to_raw(r._dhs))
-    for ck in (r._cks, r._ckr):
-        if ck is not None:
-            parts.append(bytes(ck))
+    parts.extend(bytes(ck) for ck in (r._cks, r._ckr) if ck is not None)
     parts.extend(bytes(v) for v in r._skipped.values())
     return b"".join(parts)
 

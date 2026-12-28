@@ -89,7 +89,7 @@ class Peer:
         self.net.stop()
         try:
             self.storage.close()
-        except Exception:  # noqa: BLE001, S110 - cleanup must not mask the test result
+        except Exception:  # noqa: BLE001 - cleanup must not mask the test result
             pass
 
 
@@ -897,7 +897,7 @@ def test_simultaneous_connect_converges_to_a_working_session(tmp_path, fast_kdf,
             barrier.wait()
             try:
                 p.net._get_or_connect(p.contact_of(q))
-            except Exception:  # noqa: BLE001, S110 - tie-break race: one dial may fail
+            except Exception:  # noqa: BLE001 - tie-break race: one dial may fail
                 pass
 
         ts = [

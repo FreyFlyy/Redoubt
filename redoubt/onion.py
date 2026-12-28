@@ -80,7 +80,7 @@ def parse_onion_address(text) -> bytes:
     """Validate a v3 onion address (with or without '.onion') and return the 32-byte service public key.
     Raises ValueError with a user-presentable message"""
     if not isinstance(text, str):
-        raise ValueError("Not a valid onion address.")  # noqa: TRY004 - public API raises ValueError
+        raise ValueError("Not a valid onion address.")  # public API raises ValueError
     s = text.strip().lower()
     s = s.removesuffix(ONION_SUFFIX)
     if "." in s or ":" in s or "/" in s:

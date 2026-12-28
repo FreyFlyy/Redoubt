@@ -285,7 +285,7 @@ def test_session_tie_break_uses_real_fingerprints_for_onion_contacts(duo):
     t.start()
     try:
         dial(alice, bob)
-    except Exception:  # noqa: BLE001, S110 - tie-break race: one dial may fail
+    except Exception:  # noqa: BLE001 - tie-break race: one dial may fail
         pass
     t.join(15)
     assert wait_for(lambda: len(alice.net.sessions) == 1 and len(bob.net.sessions) == 1)

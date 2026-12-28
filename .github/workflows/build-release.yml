@@ -167,6 +167,9 @@ jobs:
           print("SQLCipher", c.execute("PRAGMA cipher_version").fetchone()[0])
           PY
 
+      - name: Compile with warnings as errors
+        run: python -W error -m compileall -q -f redoubt tests scripts launcher.py
+
       - name: Run tests
         run: |
           PYTHONPATH="$PWD" python -m pytest tests -v -rs \
@@ -236,9 +239,9 @@ jobs:
         run: pip-audit -r requirements.txt
 
       # B104 (bind 0.0.0.0) is intentional: the P2P listener must accept LAN peers.
-      # Only medium+ severity findings fail the job.
+      # All other findings, including low severity, fail the job.
       - name: Static analysis (bandit)
-        run: bandit -r redoubt -ll --skip B104
+        run: bandit -r redoubt --skip B104
 
   # ---------------------------------------------------------------------------
   # 4. Linux: AppImage (Ubuntu 22.04, glibc 2.35, Python 3.12.16)
