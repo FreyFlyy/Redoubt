@@ -42,7 +42,7 @@ python -m pip install --only-binary :all: --require-hashes -r "$REQUIREMENTS"
 WHEEL_DIR="$(mktemp -d)"
 trap 'rm -rf "$WHEEL_DIR"' EXIT
 python -m pip wheel --no-deps --no-build-isolation -w "$WHEEL_DIR" .
-python -m pip install --no-deps "$WHEEL_DIR"/*.whl
+(cd "$WHEEL_DIR" && python -m pip install --no-deps ./*.whl)
 python -m pip freeze
 
 # Single source of truth for the version: pyproject.toml (override with VERSION=... if needed)
