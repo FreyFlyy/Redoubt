@@ -39,7 +39,10 @@ python -m venv "$VENV"
 python -m pip install --only-binary :all: --require-hashes -r "$REQUIREMENTS"
 # Install the project itself after the hashed dependencies. Build dependencies
 # (setuptools, wheel) and runtime dependencies are already installed above.
-python -m pip install --no-deps --no-build-isolation .
+WHEEL_DIR="$(mktemp -d)"
+trap 'rm -rf "$WHEEL_DIR"' EXIT
+python -m pip wheel --no-deps --no-build-isolation -w "$WHEEL_DIR" .
+python -m pip install --no-deps "$WHEEL_DIR"/*.whl
 python -m pip freeze
 
 # Single source of truth for the version: pyproject.toml (override with VERSION=... if needed)
