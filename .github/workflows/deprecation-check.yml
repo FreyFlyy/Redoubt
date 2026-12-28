@@ -1,0 +1,66 @@
+name: Weekly deprecation check
+
+# Once a week, run the full test suite with Python deprecation warnings treated
+# as errors, so obsolete APIs are detected even when no PR or release runs.
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deprecation-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  deprecation:
+    name: Deprecation-strict test suite
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12.16
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+          architecture: x64
+
+      - name: Verify exact Python version
+        run: python -c "import sys; assert sys.version_info[:3] == (3, 12, 16), sys.version"
+
+      - name: System libraries and Tor
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3-dev libsqlcipher-dev libssl-dev libffi-dev tor
+          if ! command -v tor >/dev/null 2>&1; then
+            for candidate in /usr/sbin/tor /usr/bin/tor; do
+              if [ -x "$candidate" ]; then
+                sudo ln -sf "$candidate" /usr/local/bin/tor
+                break
+              fi
+            done
+          fi
+          tor --version
+
+      - name: Install dependencies and test tools
+        run: |
+          pip install --only-binary :all: --require-hashes -r requirements-dev.txt
+
+      - name: Run tests with deprecation warnings as errors
+        run: |
+          PYTHONPATH="$PWD" python -m pytest \
+            -W error::DeprecationWarning \
+            -W error::PendingDeprecationWarning \
+            tests -v -rs \
+            --cov=redoubt --cov-report=term-missing \
+            --cov-fail-under=90

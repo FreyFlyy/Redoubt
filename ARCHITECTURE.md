@@ -323,18 +323,18 @@ Repository automation is defined in `.github/workflows/`. Third-party GitHub Act
 
 ### PR Tests (`.github/workflows/pr_tests.yml`)
 
-Runs the same `Test suite` and `Security scans` checks as the release workflow for pull requests targeting `main` and for pushes to `main` (via the associated merged PR). Direct pushes with no associated PR still run the checks.
+Runs the same `Test suite` and `Security scans` checks as the release workflow for pull requests targeting `main` and for pushes to `main`. On a push, the `detect` job applies the file relevance filter only when the pushed commit belongs to a merged PR; direct pushes with no associated merged PR are not filtered and still run all checks.
 
 **Triggers:**
 
 - `pull_request` targeting `main` with types `opened`, `synchronize`, `reopened`.
-- `push` to `main`: the `detect` job queries the GitHub API for the merged PR associated with the pushed commit and applies the same relevance filter.
+- `push` to `main`: the `detect` job queries the GitHub API for the merged PR associated with the pushed commit, applies the same relevance filter when one is found, and runs all checks when none is found (direct push).
 - `workflow_dispatch`: manual run, always enables the checks.
 
 **Jobs:**
 
-- `detect` (`Detect relevant changes`): evaluates whether the run should execute checks. For `workflow_dispatch` it sets `run-tests=true`. For `pull_request` and `push` it lists the changed files (including `previous_filename` for renames) and sets `run-tests=false` only when every changed file is in the ignored documentation/asset denylist; a missing associated PR or an error runs the checks.
-- `test` (`Test suite`, needs `detect`, condition `run-tests != 'false'`): runs on `ubuntu-22.04` with Python `3.12.16` x64 and executes the same steps as the `build-release.yml` `Test suite` job:
+- `detect` (`Detect relevant changes`): evaluates whether the run should execute checks. For `workflow_dispatch` it sets `run-tests=true`. For `pull_request` and `push` it lists the changed files (including `previous_filename` for renames) and sets `run-tests=false` only when every changed file is in the ignored documentation/asset denylist. On `push` only merged PRs associated with the commit are considered; if there is no merged PR (for example a direct push) `run-tests` remains `true`. An error leaves `run-tests` empty, which also runs the checks.
+- `test` (`Test suite`, needs `detect`, condition `!cancelled() && run-tests != 'false'`): runs on `ubuntu-22.04` with Python `3.12.16` x64 and executes the same steps as the `build-release.yml` `Test suite` job. Because the condition is fail-open, a failed or skipped `detect` leaves the output empty and the tests still run:
   - Checks out the repository with `fetch-depth: 0` (full history for SonarCloud blame/new-code detection) and `persist-credentials: false`.
   - Verifies the exact Python version (`3.12.16`).
   - Installs the hashed `requirements-lint.txt` (`ruff==0.14.10`) and runs `ruff check .` and `ruff format --check .` before installing system libraries or running tests; any lint or formatting violation fails the job.
@@ -346,9 +346,13 @@ Runs the same `Test suite` and `Security scans` checks as the release workflow f
   - Installs hashed `requirements-fuzz.txt` and runs the Atheris fuzz targets `tests/fuzz/fuzz_protocol.py` and `tests/fuzz/fuzz_parsers.py` for 30 seconds each, with a seed corpus for the packet parser.
   - Runs the SonarCloud scan after a green test step (see below). Fork PRs skip the scan because they do not receive the `SONAR_TOKEN` secret.
   - Uploads `junit.xml` and `coverage.xml` as the `test-reports` artifact (`if: always()`, 7-day retention).
-- `security` (`Security scans`, needs `detect`, condition `run-tests != 'false'`): runs the same `pip-audit` and `bandit` checks as the release workflow (see below).
+- `security` (`Security scans`, needs `detect`, condition `!cancelled() && run-tests != 'false'`): runs the same `pip-audit` and `bandit` checks as the release workflow (see below). It shares the fail-open condition with `test`, so a failed or skipped `detect` still runs the scans.
 
 **Permissions and concurrency:** workflow permissions are `contents: read` and `pull-requests: read`. Concurrency is grouped per PR number (or per commit SHA on `main`/manual runs) with `cancel-in-progress: true`, so superseded runs are cancelled.
+
+### Deprecation check (`.github/workflows/deprecation-check.yml`)
+
+Runs weekly (`schedule`) and on manual `workflow_dispatch` to detect deprecated Python and dependency APIs without waiting for a PR or release. It uses Python `3.12.16`, installs the same system libraries/Tor and hashed `requirements-dev.txt` as PR Tests, then runs the full pytest suite with `DeprecationWarning` and `PendingDeprecationWarning` treated as errors (`python -m pytest -W error::DeprecationWarning -W error::PendingDeprecationWarning ...`; the filters are passed to pytest itself so they are applied per test item). Workflow permissions are `contents: read`.
 
 ### Ruff linting and formatting
 

@@ -148,6 +148,14 @@ def test_run_install_plan_stops_at_the_first_failure(monkeypatch):
     assert tm.run_install_plan(tm.InstallPlan("d", commands=[["a"], ["c"]])) is True
 
 
+def test_run_install_plan_returns_false_when_env_setup_fails(monkeypatch):
+    def fail_env():
+        raise OSError("environment unavailable")
+
+    monkeypatch.setattr(tm, "_subprocess_env", fail_env)
+    assert tm.run_install_plan(tm.InstallPlan("d", commands=[["a"]])) is False
+
+
 def test_child_env_drops_pyinstaller_library_path(monkeypatch):
     monkeypatch.setattr(tm.sys, "frozen", True, raising=False)
     monkeypatch.setenv("LD_LIBRARY_PATH", "/bundle")

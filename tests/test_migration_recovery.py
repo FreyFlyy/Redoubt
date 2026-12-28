@@ -2220,8 +2220,18 @@ def test_journal_delete_failure_logs_and_keeps_journal(tmp_path, monkeypatch, fa
     assert journal_path.exists()
 
 
-def test_close_connection_none_and_required_tables_exception():
+def test_close_connection_none_and_required_tables_exception(monkeypatch):
     migration._close_connection_quietly(None)
+
+    debug_calls = []
+    monkeypatch.setattr(migration.logger, "debug", lambda msg, *args, **kw: debug_calls.append((msg, kw)))
+
+    class _UnclosableConn:
+        def close(self):
+            raise RuntimeError("already closed")
+
+    migration._close_connection_quietly(_UnclosableConn())
+    assert debug_calls and debug_calls[0][1]["exc_info"] is True
 
     class _BrokenConn:
         def execute(self, *args, **kwargs):
