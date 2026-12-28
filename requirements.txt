@@ -1,5 +1,6 @@
 # Runtime dependencies, fully pinned and hashed for --require-hashes.
-# Matches packaging/constraints-*.txt.
+# Runtime version pins match packaging/constraints-*.txt; build-only tools
+# (pip, setuptools, wheel, PyInstaller) are listed only in those constraints.
 
 cffi==2.1.1 \
     --hash=sha256:baed1e86cc735622097354b9d1281406caf42ff42a886d29faa8e8d1630333be \

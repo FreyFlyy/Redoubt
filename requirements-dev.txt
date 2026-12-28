@@ -1,4 +1,7 @@
 # Runtime and test dependencies, fully pinned and hashed for --require-hashes.
+# Runtime version pins match packaging/constraints-*.txt; build-only tools
+# (pip, setuptools, wheel, PyInstaller) are intentionally omitted because
+# tests run from the checkout without installing the project.
 # Used by CONTRIBUTING.md and CI test jobs.
 
 cffi==2.1.1 \
