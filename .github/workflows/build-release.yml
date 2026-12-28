@@ -1,8 +1,8 @@
 name: Build and publish release assets
 
 # On every release tag push, build the Linux AppImage and the Windows ZIP from
-# the tagged commit, verify them, and attach them (plus SHA256SUMS) to the
-# GitHub Release for that tag.
+# the tagged commit, verify them, and attach them (plus SHA256SUMS and SLSA
+# build provenance) to the GitHub Release for that tag.
 on:
   push:
     tags:
@@ -525,12 +525,47 @@ jobs:
           path: release
 
       - name: Attest build provenance
+        id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             release/Redoubt-${{ needs.validate.outputs.version }}-x86_64.AppImage
             release/Redoubt-${{ needs.validate.outputs.version }}-windows-x86_64.zip
             release/SHA256SUMS
+
+      - name: Stage SLSA provenance release asset
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          PROVENANCE="release/Redoubt-${VERSION}-provenance.intoto.jsonl"
+          cp "$BUNDLE_PATH" "$PROVENANCE"
+          python3 - "$PROVENANCE" "$VERSION" <<'PY'
+          import base64
+          import json
+          import pathlib
+          import sys
+
+          provenance = pathlib.Path(sys.argv[1])
+          version = sys.argv[2]
+          lines = [line for line in provenance.read_text(encoding="utf-8").splitlines() if line.strip()]
+          if len(lines) != 1:
+              raise SystemExit(f"expected one provenance bundle line, got {len(lines)}")
+          bundle = json.loads(lines[0])
+          payload = bundle["dsseEnvelope"]["payload"]
+          statement = json.loads(base64.b64decode(payload))
+          if statement.get("predicateType") != "https://slsa.dev/provenance/v1":
+              raise SystemExit(f"unexpected predicate type: {statement.get('predicateType')}")
+          expected = {
+              f"Redoubt-{version}-x86_64.AppImage",
+              f"Redoubt-{version}-windows-x86_64.zip",
+              "SHA256SUMS",
+          }
+          actual = {subject["name"] for subject in statement.get("subject", [])}
+          if actual != expected:
+              raise SystemExit(f"unexpected provenance subjects: {sorted(actual)}")
+          PY
 
       - name: Create GitHub Release and attach assets
         env:
@@ -540,7 +575,8 @@ jobs:
           set -euo pipefail
           APP="Redoubt-${VERSION}-x86_64.AppImage"
           ZIP="Redoubt-${VERSION}-windows-x86_64.zip"
-          for f in "$APP" "$ZIP" SHA256SUMS; do
+          PROVENANCE="Redoubt-${VERSION}-provenance.intoto.jsonl"
+          for f in "$APP" "$ZIP" SHA256SUMS "$PROVENANCE"; do
             [ -f "release/$f" ] || { echo "::error::Missing release/$f"; exit 1; }
           done
 
@@ -549,7 +585,7 @@ jobs:
             exit 1
           fi
 
-          ARGS=(release create "$TAG" "release/$APP" "release/$ZIP" "release/SHA256SUMS"
+          ARGS=(release create "$TAG" "release/$APP" "release/$ZIP" "release/SHA256SUMS" "release/$PROVENANCE"
                 --title "$TAG" --verify-tag --notes-file RELEASE_NOTES.md)
           case "$TAG" in
             *-rc.*) ARGS+=(--prerelease) ;;

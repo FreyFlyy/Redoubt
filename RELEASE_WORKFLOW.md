@@ -37,7 +37,7 @@ PART A — RELEASE CANDIDATE (RC).  Repeat with rc.1, rc.2, ... until one is VAL
   →  2 Tag RC on the merged main (push starts the workflow)
   →  3 CI: validate tag/versions → tests → security scans
         → build Linux AppImage + Windows ZIP → static checks → SHA256SUMS
-        → publish the Pre-release with the three assets automatically
+        → publish the Pre-release with the four assets automatically
   →  4–5 YOU inspect the workflow run and the published Pre-release
   →  6 YOU verify the published files on Linux and Windows
   →  7 YOU declare VALIDATED + freeze
@@ -57,7 +57,7 @@ Why two parts: the RC is the rehearsal. It proves a commit can be built, publish
 ### 0.4. How the CI is started (read this once)
 
 - The release workflow (`.github/workflows/build-release.yml`) runs **automatically on every tag push matching `v*`** (candidate and stable tags alike). It can also be started manually with `workflow_dispatch` by supplying an existing tag.
-- Pushing the tag starts the **whole pipeline**: tag/version validation → test suite → security scans (`pip-audit`, `bandit`) → Linux AppImage build → Windows ZIP build → static checks and `SHA256SUMS` → creation of the GitHub Release with the three assets attached.
+- Pushing the tag starts the **whole pipeline**: tag/version validation → test suite → security scans (`pip-audit`, `bandit`) → Linux AppImage build → Windows ZIP build → static checks and `SHA256SUMS` → creation of the GitHub Release with the four assets attached.
 - If any job fails before the `publish` job, **no Release is created**. If a Release for that tag already exists, the `publish` job refuses to modify or overwrite it.
 - The tag name, the Release title and the project version all coincide:
 
@@ -86,7 +86,7 @@ Why two parts: the RC is the rehearsal. It proves a commit can be built, publish
 | **Workflow / CI** | The automated GitHub Actions pipeline that validates, tests, builds, verifies and publishes a Release when a release tag is pushed |
 | **Pre-release** | A GitHub Release flagged "pre-release". Used for candidates |
 | **Published** | Visible to users on GitHub Releases |
-| **Asset** | A file attached to a GitHub Release (AppImage, ZIP, `SHA256SUMS`) |
+| **Asset** | A file attached to a GitHub Release (AppImage, ZIP, `SHA256SUMS`, SLSA provenance `.intoto.jsonl`) |
 | **SHA-256 checksum** | A fingerprint of a file. If one byte changes, the fingerprint changes |
 | **`SHA256SUMS`** | A text file listing one SHA-256 per distributable binary asset. It never lists itself |
 | **Build record** | Optional summary of the build environment and tool versions; the workflow logs dependency versions (`pip freeze`) and records the run/traceability data in the Actions log |
@@ -290,7 +290,7 @@ A later success never erases this record.
 
 ## Phase 3 — Automated build and Pre-release publication  **[CI]**
 
-*Goal: pushing the tag triggers the workflow, which builds both artifacts, verifies them and publishes the Pre-release with its three assets attached.*
+*Goal: pushing the tag triggers the workflow, which builds both artifacts, verifies them and publishes the Pre-release with its four assets attached.*
 
 - [ ] **3.1** After pushing the annotated tag `vX.Y.Z-rc.N` (phase 2), `.github/workflows/build-release.yml` starts automatically for that tag.
 - [ ] **3.2** The workflow runs, in order:
@@ -300,13 +300,14 @@ A later success never erases this record.
   - `build-linux`: AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and hashed requirements) + P2 static checks (glibc ≤ 2.35);
   - `build-windows`: ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, hashed requirements) + P4 structure/hygiene/PE x86_64 checks;
   - `package`: downloads both artifacts, verifies ZIP structure and PE architecture, writes `SHA256SUMS`, runs P1;
-  - `publish`: creates the GitHub Pre-release on the existing tag (title = tag, notes = `RELEASE_NOTES.md`, assets = AppImage, ZIP, `SHA256SUMS`, `--prerelease`). It refuses if a Release for the tag already exists.
+  - `publish`: creates a signed SLSA v1 build provenance attestation for the AppImage, ZIP and `SHA256SUMS`, stages it as `Redoubt-X.Y.Z-rc.N-provenance.intoto.jsonl`, then creates the GitHub Pre-release on the existing tag (title = tag, notes = `RELEASE_NOTES.md`, assets = AppImage, ZIP, `SHA256SUMS`, provenance, `--prerelease`). It refuses if a Release for the tag already exists.
 - [ ] **3.3** Candidate artifacts are:
   - `Redoubt-X.Y.Z-rc.N-x86_64.AppImage`
   - `Redoubt-X.Y.Z-rc.N-windows-x86_64.zip`
   - `SHA256SUMS`
+  - `Redoubt-X.Y.Z-rc.N-provenance.intoto.jsonl`
 - [ ] **3.4** If any job before `publish` fails, no Release is created → the tag is already pushed → **F1**. Record the failure, abandon this RC, fix through a PR into `main`, and create the next `rc.N`.
-- [ ] **3.5** If all jobs pass, the Pre-release is public automatically with the three assets attached. Never add, replace or remove assets afterwards.
+- [ ] **3.5** If all jobs pass, the Pre-release is public automatically with the four assets attached. Never add, replace or remove assets afterwards.
 
 ## Phase 4 — Watch the workflow and read its report  **[YOU]**
 
@@ -338,7 +339,7 @@ A later success never erases this record.
   - [ ] `SHA256SUMS` has one entry per binary asset, none for itself, and every listed checksum matches (P1).
 - [ ] **Stage 3 — publication.**
   - [ ] The Release exists on the exact tag, title equals the tag, marked **pre-release**, not draft.
-  - [ ] Exactly the three expected assets are attached: `Redoubt-X.Y.Z-rc.N-x86_64.AppImage`, `Redoubt-X.Y.Z-rc.N-windows-x86_64.zip`, `SHA256SUMS`.
+  - [ ] Exactly the four expected assets are attached: `Redoubt-X.Y.Z-rc.N-x86_64.AppImage`, `Redoubt-X.Y.Z-rc.N-windows-x86_64.zip`, `SHA256SUMS`, `Redoubt-X.Y.Z-rc.N-provenance.intoto.jsonl`.
 - [ ] **Traceability** is recorded in the workflow log: tag, commit hash, workflow run id, asset file names and SHA-256, dependency versions (`pip freeze`). The workflow does not perform manual smoke tests; those are phase 6.
 - [ ] If any mandatory job failed before `publish`, no Release exists → **F1** (record in the tag issue). If the Pre-release exists and a check failed → **F1** (mark the Pre-release abandoned).
 
@@ -346,7 +347,7 @@ A later success never erases this record.
 
 *Goal: prove that what users can download works. The workflow's static checks are not enough: use the published assets.*
 
-- [ ] **6.1 Download** the Linux asset, the Windows asset and `SHA256SUMS` from the Pre-release into one empty folder (browser, or `gh release download vX.Y.Z-rc.N --dir ./dl`).
+- [ ] **6.1 Download** the Linux asset, the Windows asset, `SHA256SUMS` and `Redoubt-X.Y.Z-rc.N-provenance.intoto.jsonl` from the Pre-release into one empty folder (browser, or `gh release download vX.Y.Z-rc.N --dir ./dl`).
 - [ ] **6.2 Run Procedure P1** (checksums). Must pass **before** you launch anything. -> **Automation:** `./developers/p1_checksums.sh SHA256SUMS Redoubt-X.Y.Z-rc.N-x86_64.AppImage Redoubt-X.Y.Z-rc.N-windows-x86_64.zip` (exits `0` if all checksums match).
 - [ ] **6.3** The published checksums match the `SHA256SUMS` attached to the Pre-release and the `release-assets` workflow artifact of the same run, if downloaded. A difference means the files changed: failed check.
 - [ ] **6.4 Run Procedure P2** (static checks on the AppImage) and **P3** (run it on glibc 2.35 and record the result). -> **Automation P2:** `./developers/p2_appimage.sh Redoubt-X.Y.Z-rc.N-x86_64.AppImage [MAX_GLIBC]` (checks x86_64 arch, hygiene, and that the highest `GLIBC_*` symbol is ≤ `MAX_GLIBC`, default `2.35`; exits `0` if OK).
@@ -362,7 +363,7 @@ A later success never erases this record.
 - [ ] **7.1 Confirm all conditions are true:**
   - [ ] The automated workflow (`validate`, `test`, `security`, `build-linux`, `build-windows`, `package`, `publish`) succeeded for the exact candidate tag and commit.
   - [ ] Phase 5 Stage 1–3 checks passed.
-  - [ ] The Pre-release contains exactly the three required assets attached by the workflow and unchanged since.
+  - [ ] The Pre-release contains exactly the four required assets attached by the workflow and unchanged since.
   - [ ] Published checksums match the published `SHA256SUMS`.
   - [ ] You completed every check of phase 6 on Linux and Windows.
   - [ ] No unresolved mandatory failure.
@@ -400,7 +401,7 @@ A later success never erases this record.
 - [ ] **8.1 Identify the validated candidate.**
   - [ ] Same `X.Y.Z` as the stable you are preparing.
   - [ ] Its state is `VALIDATED` (no other state is acceptable).
-  - [ ] The Pre-release exists, is a pre-release (not a draft), contains exactly the three required assets, and its tag and assets are unchanged.
+  - [ ] The Pre-release exists, is a pre-release (not a draft), contains exactly the four required assets, and its tag and assets are unchanged.
   - [ ] You choose this candidate **explicitly**. It is never picked automatically as "the highest rc".
 - [ ] **8.2 Create the branch and edit the release files** (the stable tag must not point to the candidate commit, because the version files must change):
   ```bash
@@ -468,17 +469,18 @@ A later success never erases this record.
   - `build-linux`: stable AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and hashed requirements) + P2 static checks (glibc ≤ 2.35);
   - `build-windows`: stable ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, hashed requirements) + P4 checks (structure `redoubt/Redoubt.exe` + `redoubt/_internal/...`, hygiene, PE x86_64);
   - `package`: verifies the ZIP from Linux, writes `SHA256SUMS`, runs P1.
-  - Stable artifacts: `Redoubt-X.Y.Z-x86_64.AppImage`, `Redoubt-X.Y.Z-windows-x86_64.zip`, `SHA256SUMS`; **no `-rc` anywhere**; the checkout is the stable tag.
+  - `publish`: creates the signed SLSA provenance asset and attaches it with the other assets.
+  - Stable artifacts: `Redoubt-X.Y.Z-x86_64.AppImage`, `Redoubt-X.Y.Z-windows-x86_64.zip`, `SHA256SUMS`, `Redoubt-X.Y.Z-provenance.intoto.jsonl`; **no `-rc` anywhere**; the checkout is the stable tag.
 - [ ] **10.3** If any job before `publish` fails, no Release is created → **F2**. The tag is already pushed and immutable; `X.Y.Z` stays consumed.
 
 ## Phase 11 — Automatic stable Release publication  **[CI]**
 
-*Goal: the workflow publishes the stable Release on the existing tag with its three assets attached.*
+*Goal: the workflow publishes the stable Release on the existing tag with its four assets attached.*
 
 - [ ] **11.1** When all previous jobs pass, the `publish` job creates the GitHub Release automatically:
   - [ ] tag `vX.Y.Z`, title exactly `vX.Y.Z`;
   - [ ] description read from `RELEASE_NOTES.md` on the tagged commit;
-  - [ ] exactly three assets attached by the workflow: AppImage, ZIP, `SHA256SUMS`;
+  - [ ] exactly four assets attached by the workflow: AppImage, ZIP, `SHA256SUMS`, `Redoubt-X.Y.Z-provenance.intoto.jsonl`;
   - [ ] not a pre-release, not a draft;
   - [ ] marked as **latest** by the workflow (`--latest`).
 - [ ] **11.2** If a Release for `vX.Y.Z` already exists, the `publish` job fails and refuses to modify or re-upload assets. Never add, replace or remove assets manually.
@@ -493,7 +495,7 @@ A later success never erases this record.
 - [ ] Tag format valid and tag **annotated and signed**; both version files equal `X.Y.Z`.
 - [ ] The complete automated test suite passed on the stable tag's commit; security scans passed.
 - [ ] Automated asset checks passed: stable names with no `-rc`, x86_64, `redoubt/Redoubt.exe` + `redoubt/_internal/...`, hygiene, glibc ceiling ≤ 2.35, `SHA256SUMS` valid.
-- [ ] The Release is consistent with the tag: title equals the tag; **not** a pre-release; not a draft; exactly the three expected assets.
+- [ ] The Release is consistent with the tag: title equals the tag; **not** a pre-release; not a draft; exactly the four expected assets.
 - [ ] Traceability is recorded in the workflow log: tag, commit hash, run id, asset names/SHA-256, dependency versions (`pip freeze`).
 - [ ] The workflow does not automatically verify the association with the validated RC or the one-commit diff; those remain maintainer checks in phase 8 / phase 13.
 - [ ] If any mandatory job failed: if no Release exists, do not create one and follow **F2.2**; if the Release exists, it is already public → **F2**.
@@ -503,7 +505,7 @@ A later success never erases this record.
 *The final proof. The stable Release has been public since phase 11; nothing it contains is VERIFIED until this phase passes.*
 
 - [ ] **13.1** The Release shows the right tag, title, final release notes, and all expected assets with correct names and versions. No candidate assets, no unintended files.
-- [ ] **13.2** Download the **published** AppImage, ZIP and `SHA256SUMS` into a fresh empty folder.
+- [ ] **13.2** Download the **published** AppImage, ZIP, `SHA256SUMS` and `Redoubt-X.Y.Z-provenance.intoto.jsonl` into a fresh empty folder.
 - [ ] **13.3 Run P1.** -> **Automation:** `./developers/p1_checksums.sh SHA256SUMS Redoubt-X.Y.Z-x86_64.AppImage Redoubt-X.Y.Z-windows-x86_64.zip` (exits `0` if all checksums match).
 - [ ] **13.4** The published checksums match the `SHA256SUMS` attached to the Release and, if downloaded, the `release-assets` workflow artifact of the same run. A difference means the files changed: failed check.
 - [ ] **13.5** Asset names and versions are correct (no `-rc`); the assets correspond to the stable tag and the workflow run.
@@ -511,7 +513,7 @@ A later success never erases this record.
   - [ ] **Automation for P2:** `./developers/p2_appimage.sh Redoubt-X.Y.Z-x86_64.AppImage` (checks x86_64 arch, hygiene, and glibc ceiling ≤ 2.35; exits `0` if OK).
   - Automated workflow checks (phase 10/12) never substitute these post-publication checks.
 - [ ] **13.7 Verdict.**
-  - [ ] **All passed → record `VERIFIED`**, only if every condition holds: stable tag valid and immutable; the Release was created by the workflow from that tag with the three assets attached; the stable workflow passed; you downloaded the exact published assets; checksums match `SHA256SUMS`; post-publication checks passed; no unresolved mandatory failure.
+  - [ ] **All passed → record `VERIFIED`**, only if every condition holds: stable tag valid and immutable; the Release was created by the workflow from that tag with the four assets attached; the stable workflow passed; you downloaded the exact published assets; checksums match `SHA256SUMS`; post-publication checks passed; no unresolved mandatory failure.
   - Never call it VERIFIED before this step is completed.
   - [ ] **Even one mandatory check failed → F2 immediately.**
   - [ ] The workflow already marks the stable Release as latest. Do not touch the tag, assets or title afterwards.
@@ -695,7 +697,7 @@ These are defined once so the phases do not repeat them. The commands are sugges
 
 ## P1 — Verify checksums (always before launching anything)
 
-- [ ] Put the AppImage, the ZIP and `SHA256SUMS` in the same folder, with their original names.
+- [ ] Put the AppImage, the ZIP, `SHA256SUMS` and `Redoubt-<version>-provenance.intoto.jsonl` in the same folder, with their original names.
 - [ ] Confirm `SHA256SUMS` lists every published binary asset and does not list itself.
 - [ ] **Linux:**
   ```bash
@@ -777,7 +779,7 @@ These are defined once so the phases do not repeat them. The commands are sugges
 - [ ] **P7.3 Windows build**: `build-windows` runs on GitHub-hosted `windows-2022` (Windows Server 2022; for exact Windows 10 22H2 a self-hosted runner is required) with Python exactly 3.12.10 and hashed `packaging/constraints-windows.txt`. It runs `packaging/build-windows.ps1` with PyInstaller `--onedir` and produces `Redoubt-<VER>-windows-x86_64.zip` containing `redoubt/Redoubt.exe` and `redoubt/_internal/...`.
 - [ ] **P7.4 Embedded build info** *(proposed; not implemented)*: artifacts do not currently embed a build-info file; the workflow run log and `pip freeze` output provide the toolchain/dependency traceability.
 - [ ] **P7.5 Static checks**: `build-linux` runs `developers/p2_appimage.sh` (x86_64, extraction, hygiene, glibc ceiling 2.35); `build-windows` checks ZIP structure, hygiene and PE x86_64; `package` re-checks the ZIP from Linux.
-- [ ] **P7.6 `SHA256SUMS`**: `package` computes `sha256sum` for the AppImage and ZIP, writes `SHA256SUMS`, verifies it with `developers/p1_checksums.sh`, and uploads the `release-assets` workflow artifact. `publish` attaches exactly the AppImage, ZIP and `SHA256SUMS` to the Release.
+- [ ] **P7.6 `SHA256SUMS` and provenance**: `package` computes `sha256sum` for the AppImage and ZIP, writes `SHA256SUMS`, verifies it with `developers/p1_checksums.sh`, and uploads the `release-assets` workflow artifact. `publish` generates the signed SLSA v1 provenance attestation via `actions/attest-build-provenance`, stages it as `Redoubt-<version>-provenance.intoto.jsonl`, and attaches exactly the AppImage, ZIP, `SHA256SUMS` and provenance to the Release.
 - [ ] **P7.7 Manual smoke tests**: the workflow does **not** run S1–S7. Run **P3** (AppImage on glibc 2.35) and **P5** (Windows ZIP) on the published files in phase 6 (RC) or phase 13 (stable).
 - [ ] **P7.8 Build record** *(optional)*: the workflow records tag, commit, run id, runner OS, Python versions and dependency versions in its logs. If you want a summary in the Release description, add it manually without touching tag or assets.
 - [ ] **P7.9 Failure**: any job failing before `publish` means no Release is created → **F1** (candidate) or **F2** (stable), depending on tag type. A failed check is not repeated until it passes (rule 2); the only retry allowed is the infrastructure retry of F2.3.
@@ -790,10 +792,10 @@ Releasing `2.3.0`:
 
 1. `rc.1`: phases 1–2 done (local validation, release PR merged, signed annotated tag `v2.3.0-rc.1` pushed). The tag push starts the workflow; it builds and publishes the Pre-release, but phase 6 smoke test fails → **F1**. `v2.3.0-rc.1` = ABANDONED, marked in its Pre-release description. The tag stays forever. You fix it through a PR into `main`.
 2. `rc.2`: on `prepare/v2.3.0-rc.2` set both files and the notes, validate locally, open and merge the release PR, tag and push `v2.3.0-rc.2`. The workflow fails at `test` before `publish` → no Release is created → **F1**. `v2.3.0-rc.2` = ABANDONED, recorded in a GitHub issue for the tag. Fix the cause.
-3. `rc.3`: after its release PR is merged, tag and push `v2.3.0-rc.3`; the workflow passes all jobs and publishes the Pre-release with the three assets. Phase 6 on the downloaded files passes. `rc.3` = VALIDATED, frozen.
+3. `rc.3`: after its release PR is merged, tag and push `v2.3.0-rc.3`; the workflow passes all jobs and publishes the Pre-release with the four assets. Phase 6 on the downloaded files passes. `rc.3` = VALIDATED, frozen.
 4. Phase 8: on `prepare/v2.3.0` set versions `2.3.0` and the final notes, run `./developers/PR_a_release.sh 2.3.0`, squash merge.
 5. Phase 9: run `./developers/promote_rc_to_stable.sh v2.3.0-rc.3`. It checks the merged commit, then creates and pushes the signed annotated tag `v2.3.0` with `Validated-RC: v2.3.0-rc.3`.
-6. Phases 10–11: the tag push starts the workflow, which tests, scans, builds both stable artifacts, writes and verifies `SHA256SUMS`, and publishes the stable Release `v2.3.0` (not pre-release, marked latest) with the three assets.
+6. Phases 10–11: the tag push starts the workflow, which tests, scans, builds both stable artifacts, writes and verifies `SHA256SUMS`, and publishes the stable Release `v2.3.0` (not pre-release, marked latest) with the four assets.
 7. Phase 12: you inspect the workflow run and the published Release.
 8. Phase 13: you download the published files, run P1/P2/P3/P4/P5; all pass → `VERIFIED`.
 9. Optional phase 14: after `VERIFIED`, compliant non-core documentation commits may be made under the allowlist. The tag and published assets remain unchanged.
