@@ -123,6 +123,7 @@ def test_message_timestamp_is_capped(timestamp, valid):
     [
         "not a dict",
         {"type": "NOPE"},
+        {"type": []},
         {},
         _msg(timestamp=True),
         _msg(timestamp=-1),

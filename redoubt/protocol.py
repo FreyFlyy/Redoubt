@@ -182,7 +182,7 @@ def validate_packet(packet: dict):
         raise InvalidPacket("Packet is not a valid JSON")
 
     t = packet.get("type")
-    if t not in VALID_TYPES:
+    if not isinstance(t, str) or t not in VALID_TYPES:
         raise InvalidPacket(f"Not valid packet type: {t}")
 
     if t in ("HELLO", "HELLO_ACK"):

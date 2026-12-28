@@ -127,6 +127,18 @@ jobs:
             --cov-report=xml:coverage.xml \
             --cov-fail-under=90
 
+      - name: Install fuzzing tools
+        run: |
+          pip install --only-binary :all: --require-hashes -r requirements-fuzz.txt
+
+      - name: Fuzz parsers
+        run: |
+          rm -rf "$RUNNER_TEMP/corpus-protocol"
+          cp -a tests/fuzz/corpus/protocol "$RUNNER_TEMP/corpus-protocol"
+          PYTHONPATH="$PWD" python tests/fuzz/fuzz_protocol.py \
+            "$RUNNER_TEMP/corpus-protocol" -max_total_time=30
+          PYTHONPATH="$PWD" python tests/fuzz/fuzz_parsers.py -max_total_time=30
+
       - name: SonarCloud Scan
         # Fork PRs do not receive repository secrets.
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
