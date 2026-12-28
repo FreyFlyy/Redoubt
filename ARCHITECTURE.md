@@ -354,6 +354,18 @@ Runs the same `Test suite` and `Security scans` checks as the release workflow f
 
 Runs weekly (`schedule`) and on manual `workflow_dispatch` to detect deprecated Python and dependency APIs without waiting for a PR or release. It uses Python `3.12.16`, installs the same system libraries/Tor and hashed `requirements-dev.txt` as PR Tests, then runs the full pytest suite with `DeprecationWarning` and `PendingDeprecationWarning` treated as errors (`python -m pytest -W error::DeprecationWarning -W error::PendingDeprecationWarning ...`; the filters are passed to pytest itself so they are applied per test item). Workflow permissions are `contents: read`.
 
+### Dependency audit (`.github/workflows/dependency-audit.yml`)
+
+Audits pinned dependencies against known vulnerabilities with `pip-audit`, independently of pull-request and release runs. Workflow permissions are `contents: read`; the `audit` job runs on `ubuntu-22.04` with a 10-minute timeout and Python `3.12`.
+
+**Triggers:**
+
+- `schedule`: weekly on Tuesdays at 07:10 UTC (`cron: "10 7 * * 2"`).
+- `pull_request`: runs when a pull request changes dependency inputs matching `requirements*.txt`, `pyproject.toml`, or `packaging/constraints-*.txt`.
+- `workflow_dispatch`: manual run.
+
+**Executed commands:** after checking out the repository with `persist-credentials: false`, it installs the pinned scanners from hashed `requirements-security.txt` with `pip install --only-binary :all: --require-hashes`, then runs `pip-audit -r` against `requirements.txt`, `packaging/constraints-linux.txt`, and `packaging/constraints-windows.txt`, followed by `pip-audit .` to audit the version ranges declared in `pyproject.toml` as resolved today. Every audit is attempted even if an earlier one fails, and the job exits non-zero if any audit reported findings.
+
 ### Ruff linting and formatting
 
 - **Configuration:** `pyproject.toml` defines `[tool.ruff]` with `line-length = 120` and `target-version = "py312"`, `[tool.ruff.lint]` enabling the `E`, `F`, `I`, `UP`, `B`, `BLE`, `C4`, `PIE`, `PERF`, and `RUF` rule families, and `[tool.ruff.format]` with `quote-style = "double"` and `indent-style = "space"`.
@@ -411,5 +423,5 @@ validate
 
 - **Selection:** Direct runtime dependencies (`cryptography`, `sqlcipher3`, `textual`, `rich`) are kept minimal and restricted to established, actively maintained FLOSS libraries (`pyproject.toml`).
 - **Acquisition & Pinning:** All direct and transitive build/runtime dependencies are pinned to exact versions with SHA-256 hashes in `requirements.txt`, `requirements-dev.txt`, `requirements-lint.txt`, `requirements-security.txt`, `packaging/constraints-linux.txt`, and `packaging/constraints-windows.txt`, and installed with `--require-hashes` (build/Linux installs also use `--only-binary :all:`) over HTTPS.
-- **Tracking & Auditing:** Dependencies are audited automatically before every release using `pip-audit` (`.github/workflows/build-release.yml`) and updated deliberately after reviewing upstream changelogs and running the full test suite.
+- **Tracking & Auditing:** Dependencies are audited with `pip-audit` weekly, on dependency changes, and manually via `.github/workflows/dependency-audit.yml` (covering `requirements.txt`, `packaging/constraints-linux.txt`, `packaging/constraints-windows.txt`, and `pyproject.toml`), and automatically before every release via the `security` job in `.github/workflows/build-release.yml`. Dependencies are updated deliberately after reviewing upstream changelogs and running the full test suite. This matches the dependency monitoring policy in `SECURITY.md`.
 - **Update automation:** `.github/dependabot.yml` disables routine version-update PRs with `open-pull-requests-limit: 0` while Dependabot alerts and security updates remain enabled in repository settings. Security-update PRs must include regenerated requirement hashes and pass the full CI suite before merge. Dependabot does not provide a deprecation filter; deprecated dependencies are handled manually when upstream announces them.
