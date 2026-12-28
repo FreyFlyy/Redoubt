@@ -11,7 +11,7 @@ export SOURCE_DATE_EPOCH PYTHONHASHSEED=0
 ARCH="${ARCH:-x86_64}"
 APPDIR="$ROOT/Redoubt.AppDir"
 VENV="$ROOT/.build-venv"
-CONSTRAINTS="${CONSTRAINTS:-$ROOT/packaging/constraints-linux.txt}"
+REQUIREMENTS="${REQUIREMENTS:-$ROOT/packaging/constraints-linux.txt}"
 
 # PyInstaller cannot cross-compile: ARCH must match the build host
 if [[ "$ARCH" != "$(uname -m)" ]]; then
@@ -36,12 +36,10 @@ done
 python -m venv "$VENV"
 . "$VENV/bin/activate"
 
-if [[ -z "${PIP_CONSTRAINT:-}" && -f "$CONSTRAINTS" ]]; then
-    export PIP_CONSTRAINT="$CONSTRAINTS"
-fi
-
-python -m pip install --only-binary :all: --upgrade pip
-python -m pip install --only-binary :all: -e . pyinstaller
+python -m pip install --only-binary :all: --require-hashes -r "$REQUIREMENTS"
+# Install the project itself after the hashed dependencies. Build dependencies
+# (setuptools, wheel) and runtime dependencies are already installed above.
+python -m pip install --no-deps --no-build-isolation .
 python -m pip freeze
 
 # Single source of truth for the version: pyproject.toml (override with VERSION=... if needed)

@@ -319,7 +319,7 @@ Secure memory reduces exposure to offline forensics and accidental core dumps. I
 
 ## CI/CD workflows
 
-Repository automation is defined in `.github/workflows/`. Third-party GitHub Actions are pinned to full commit SHAs. Python dependencies are pinned to exact versions in the workflow or committed constraints files (`packaging/constraints-linux.txt`, `packaging/constraints-windows.txt`); Linux test/build installs use `--only-binary :all:` and `PIP_CONSTRAINT`, while the Windows build script relies on `PIP_CONSTRAINT` without forcing wheels.
+Repository automation is defined in `.github/workflows/`. Third-party GitHub Actions are pinned to full commit SHAs. Python dependencies are pinned to exact versions and SHA-256 hashes in the committed requirements files (`requirements-dev.txt`, `requirements-lint.txt`, `requirements-security.txt`, `packaging/constraints-linux.txt`, `packaging/constraints-windows.txt`) and installed with `--require-hashes`; Linux test/build installs also use `--only-binary :all:`.
 
 ### PR Tests (`.github/workflows/pr_tests.yml`)
 
@@ -336,9 +336,9 @@ Runs the test suite and SonarCloud analysis for pull requests targeting `main`. 
 - `detect` (`Detect PR or merged PR`): evaluates whether the run should execute tests. For `pull_request` and `workflow_dispatch` it sets `run-tests=true`. For `push`, it calls `GET /repos/{repo}/commits/{sha}/pulls` and checks for an associated PR with `merged_at != null`; direct pushes to `main` produce `run-tests=false` and skip the test job.
 - `test` (`Test suite`, needs `detect`, condition `run-tests == 'true'`): runs on `ubuntu-22.04` with Python `3.12.16` x64.
   - Checks out the repository with `fetch-depth: 0` (full history for SonarCloud blame/new-code detection) and `persist-credentials: false`.
-  - Installs pinned `ruff==0.14.10` and runs `ruff check .` and `ruff format --check .` before installing system libraries or running tests; any lint or formatting violation fails the job.
+  - Installs the hashed `requirements-lint.txt` (`ruff==0.14.10`) and runs `ruff check .` and `ruff format --check .` before installing system libraries or running tests; any lint or formatting violation fails the job.
   - Installs system libraries/dev headers (`build-essential`, `python3-dev`, `libsqlcipher-dev`, `libssl-dev`, `libffi-dev`) and Tor.
-  - Installs exact pinned runtime and test dependencies in `--only-binary :all: --no-deps` mode (including `pytest`, `pytest-cov`, `coverage`), with `PIP_CONSTRAINT="$PWD/packaging/constraints-linux.txt"` acting as a consistency check for the runtime/build packages; test tools are pinned inline in the workflow because they are not listed in the constraints file. Tests run against the checked-out source via `PYTHONPATH="$PWD"` rather than an editable install.
+  - Installs the exact pinned runtime and test dependencies from hashed `requirements-dev.txt` with `--only-binary :all: --require-hashes` (including `pytest`, `pytest-cov`, `coverage`). Tests run against the checked-out source via `PYTHONPATH="$PWD"` rather than an editable install.
   - Runs `python -m pytest tests -v -rs --cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=90`.
   - Runs the SonarCloud scan after a green test step (see below). Fork PRs skip the scan because they do not receive the `SONAR_TOKEN` secret.
 
@@ -347,7 +347,7 @@ Runs the test suite and SonarCloud analysis for pull requests targeting `main`. 
 ### Ruff linting and formatting
 
 - **Configuration:** `pyproject.toml` defines `[tool.ruff]` with `line-length = 120` and `target-version = "py312"`, `[tool.ruff.lint]` enabling the `E`, `F`, `I`, `UP`, and `B` rule families, and `[tool.ruff.format]` with `quote-style = "double"` and `indent-style = "space"`.
-- **CI enforcement:** the PR Tests `test` job installs pinned `ruff==0.14.10` and runs before system dependencies and pytest:
+- **CI enforcement:** the PR Tests `test` job installs hashed `requirements-lint.txt` (`ruff==0.14.10`) and runs before system dependencies and pytest:
   ```bash
   ruff check .
   ruff format --check .
@@ -380,14 +380,14 @@ validate
 **Jobs:**
 
 - `validate` (`Validate tag and versions`): checks the tag format (`vMAJOR.MINOR.PATCH[-rc.N]`), confirms the tag is annotated, verifies its SSH signature against the release signing key pinned in the workflow, confirms it points to the checked-out commit, runs `developers/verify_versions.sh` to require `redoubt/__init__.py` and `pyproject.toml` to match the tag version, and exports `version` and `commit` outputs.
-- `test` (`Test suite`, needs `validate`): on `ubuntu-22.04` with Python `3.12.16` x64, installs system libraries + Tor and the same exact pinned runtime/test dependency set as PR Tests, prints the cryptography OpenSSL and SQLCipher versions, and runs the full pytest suite with:
+- `test` (`Test suite`, needs `validate`): on `ubuntu-22.04` with Python `3.12.16` x64, installs system libraries + Tor and the same hashed `requirements-dev.txt` runtime/test dependency set as PR Tests, prints the cryptography OpenSSL and SQLCipher versions, and runs the full pytest suite with:
   - `--cov=redoubt --cov-report=term-missing --cov-report=xml:coverage.xml`
   - `--cov-fail-under=90`
   - `--junitxml=junit.xml`
   - After tests pass it runs the pinned SonarCloud scan with `-Dsonar.branch.name=main` (tag builds are release builds of `main`), then uploads `junit.xml` and `coverage.xml` as the `test-reports` artifact (`if: always()`, 7-day retention).
-- `security` (`Security scans`, needs `validate`): installs pinned `pip-audit==2.10.1` and `bandit==1.9.4` with `--only-binary :all:`, runs `pip-audit -r requirements.txt` against the fully pinned runtime dependency list, and runs `bandit -r redoubt -ll --skip B104` (medium+ severity findings fail; B104 bind `0.0.0.0` is intentional for the P2P listener).
-- `build-linux` (`Build Linux AppImage`, needs `validate`, `test`, `security`): on `ubuntu-22.04` with Python `3.12.16` x64, installs build/AppImage system packages, downloads and checksum-verifies pinned `appimagetool` `1.9.1`, runs `packaging/build-appimage.sh` with `PIP_CONSTRAINT` pointing at `packaging/constraints-linux.txt`, verifies the AppImage with `developers/p2_appimage.sh` (glibc ceiling `2.35`), and uploads `Redoubt-<version>-x86_64.AppImage` as the `linux-appimage` artifact (14-day retention).
-- `build-windows` (`Build Windows ZIP`, needs `validate`, `test`, `security`): on `windows-2022` with Python `3.12.10` x64, runs `packaging/build-windows.ps1` with `PIP_CONSTRAINT` pointing at `packaging/constraints-windows.txt`, verifies ZIP structure (`redoubt/Redoubt.exe`, `redoubt/_internal/...`), hygiene (no `__pycache__`, `*.pyc`, `*.pyo`, `.pytest_cache`) and x86_64 PE architecture, and uploads `Redoubt-<version>-windows-x86_64.zip` as the `windows-zip` artifact (14-day retention).
+- `security` (`Security scans`, needs `validate`): installs hashed `requirements-security.txt` (`pip-audit`, `bandit`, and their dependencies) with `--only-binary :all: --require-hashes`, runs `pip-audit -r requirements.txt` against the fully pinned runtime dependency list, and runs `bandit -r redoubt -ll --skip B104` (medium+ severity findings fail; B104 bind `0.0.0.0` is intentional for the P2P listener).
+- `build-linux` (`Build Linux AppImage`, needs `validate`, `test`, `security`): on `ubuntu-22.04` with Python `3.12.16` x64, installs build/AppImage system packages, downloads and checksum-verifies pinned `appimagetool` `1.9.1`, runs `packaging/build-appimage.sh` which installs hashed `packaging/constraints-linux.txt` with `--only-binary :all: --require-hashes`, then installs the project itself with `--no-deps --no-build-isolation`, verifies the AppImage with `developers/p2_appimage.sh` (glibc ceiling `2.35`), and uploads `Redoubt-<version>-x86_64.AppImage` as the `linux-appimage` artifact (14-day retention).
+- `build-windows` (`Build Windows ZIP`, needs `validate`, `test`, `security`): on `windows-2022` with Python `3.12.10` x64, runs `packaging/build-windows.ps1` which installs hashed `packaging/constraints-windows.txt` with `--require-hashes`, then installs the project itself with `--no-deps --no-build-isolation`, verifies ZIP structure (`redoubt/Redoubt.exe`, `redoubt/_internal/...`), hygiene (no `__pycache__`, `*.pyc`, `*.pyo`, `.pytest_cache`) and x86_64 PE architecture, and uploads `Redoubt-<version>-windows-x86_64.zip` as the `windows-zip` artifact (14-day retention).
 - `package` (`Assemble release assets`, needs `validate`, `build-linux`, `build-windows`): downloads both artifacts, verifies there are exactly the two expected files, re-checks the Windows ZIP from Linux, generates `SHA256SUMS`, validates it with `developers/p1_checksums.sh` and `sha256sum -c`, and uploads the AppImage, ZIP and `SHA256SUMS` as the `release-assets` artifact.
 - `publish` (`Publish GitHub Release`, needs `validate`, `package`): has `contents: write` (the only workflow job with write permission), refuses if a GitHub Release for the tag already exists, creates the Release with `RELEASE_NOTES.md` as its description and the AppImage, Windows ZIP and `SHA256SUMS` attached, and marks `-rc.*` tags as pre-releases and other tags as latest.
 
@@ -404,5 +404,6 @@ validate
 ## Dependency Management
 
 - **Selection:** Direct runtime dependencies (`cryptography`, `sqlcipher3`, `textual`, `rich`) are kept minimal and restricted to established, actively maintained FLOSS libraries (`pyproject.toml`).
-- **Acquisition & Pinning:** All direct and transitive build/runtime dependencies are pinned to exact versions in `requirements.txt`, `packaging/constraints-linux.txt`, and `packaging/constraints-windows.txt`, and installed exclusively in binary-only mode (`--only-binary :all:`) over HTTPS.
+- **Acquisition & Pinning:** All direct and transitive build/runtime dependencies are pinned to exact versions with SHA-256 hashes in `requirements.txt`, `requirements-dev.txt`, `requirements-lint.txt`, `requirements-security.txt`, `packaging/constraints-linux.txt`, and `packaging/constraints-windows.txt`, and installed with `--require-hashes` (build/Linux installs also use `--only-binary :all:`) over HTTPS.
 - **Tracking & Auditing:** Dependencies are audited automatically before every release using `pip-audit` (`.github/workflows/build-release.yml`) and updated deliberately after reviewing upstream changelogs and running the full test suite.
+- **Update automation:** `.github/dependabot.yml` enables weekly Dependabot version updates for pip manifests in `/` and `/packaging` and for GitHub Actions in `/`. Dependabot PRs must include regenerated requirement hashes and pass the full CI suite before merge.

@@ -97,7 +97,7 @@ Do not test against other people's Redoubt instances without their explicit cons
 
 ## Dependency monitoring
 
-Pinned dependencies are audited with pip-audit weekly, on dependency changes and on every release, and Dependabot alerts are enabled. Exploitable vulnerabilities are fixed by updating the affected dependency; findings considered unexploitable are documented with a justification.
+Pinned dependencies are audited with pip-audit weekly, on dependency changes and on every release. Dependabot alerts are enabled, and `.github/dependabot.yml` opens weekly version-update PRs for pip dependencies in `/` and `/packaging` and for GitHub Actions in `/`; dependency updates must regenerate the pinned SHA-256 hashes and pass CI. Exploitable vulnerabilities are fixed by updating the affected dependency; findings considered unexploitable are documented with a justification.
 
 ---
 

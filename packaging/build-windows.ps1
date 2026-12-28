@@ -4,17 +4,16 @@
 #   redoubt/_internal/...
 #
 # The project version is read from pyproject.toml (single source of truth).
-# Dependency versions are pinned by packaging/constraints-windows.txt.
+# Dependency versions and hashes are pinned by packaging/constraints-windows.txt.
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $Root
 
-$Constraints = Join-Path $Root "packaging\constraints-windows.txt"
-if (-not (Test-Path $Constraints -PathType Leaf)) {
-    throw "Constraints file not found: $Constraints"
+$Requirements = Join-Path $Root "packaging\constraints-windows.txt"
+if (-not (Test-Path $Requirements -PathType Leaf)) {
+    throw "Requirements file not found: $Requirements"
 }
-$env:PIP_CONSTRAINT = $Constraints
 
 $Version = (& python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])").Trim()
 if ($LASTEXITCODE -ne 0 -or -not $Version) {
@@ -34,11 +33,13 @@ if (-not (Test-Path $Py -PathType Leaf)) {
     throw "Python not found in build virtualenv: $Py"
 }
 
-& $Py -m pip install --upgrade pip
-if ($LASTEXITCODE -ne 0) { throw "Failed to upgrade pip" }
+& $Py -m pip install --require-hashes -r $Requirements
+if ($LASTEXITCODE -ne 0) { throw "Failed to install pinned build dependencies" }
 
-& $Py -m pip install -e . pyinstaller
-if ($LASTEXITCODE -ne 0) { throw "Failed to install project dependencies" }
+# Install the project itself after the hashed dependencies. Build dependencies
+# (setuptools, wheel) and runtime dependencies are already installed above.
+& $Py -m pip install --no-deps --no-build-isolation .
+if ($LASTEXITCODE -ne 0) { throw "Failed to install the project" }
 
 Write-Host "Installed dependency versions:"
 & $Py -m pip freeze
