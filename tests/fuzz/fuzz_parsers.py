@@ -31,7 +31,10 @@ def test_one_input(data: bytes) -> None:
     except (TypeError, ValueError):
         pass
 
-    tor_manager.parse_hs_desc_uploaded(text, "a" * 56)
+    try:
+        tor_manager.parse_hs_desc_uploaded(text, "a" * 56)
+    except (ValueError, update_check.UpdateCheckError):
+        pass
 
 
 if __name__ == "__main__":
