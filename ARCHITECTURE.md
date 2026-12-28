@@ -345,6 +345,10 @@ Runs the test suite and SonarCloud analysis for pull requests targeting `main`. 
 
 **Permissions and concurrency:** workflow permissions are `contents: read` and `pull-requests: read`. Concurrency is grouped per PR number (or per commit SHA on `main`/manual runs) with `cancel-in-progress: true`, so superseded runs are cancelled.
 
+### Deprecation check (`.github/workflows/deprecation-check.yml`)
+
+Runs weekly (`schedule`) and on manual `workflow_dispatch` to detect deprecated Python and dependency APIs without waiting for a PR or release. It uses Python `3.12.16`, installs the same system libraries/Tor and hashed `requirements-dev.txt` as PR Tests, then runs the full pytest suite with `DeprecationWarning` and `PendingDeprecationWarning` treated as errors (`python -W error::DeprecationWarning -W error::PendingDeprecationWarning -m pytest ...`). Workflow permissions are `contents: read`.
+
 ### Ruff linting and formatting
 
 - **Configuration:** `pyproject.toml` defines `[tool.ruff]` with `line-length = 120` and `target-version = "py312"`, `[tool.ruff.lint]` enabling the `E`, `F`, `I`, `UP`, and `B` rule families, and `[tool.ruff.format]` with `quote-style = "double"` and `indent-style = "space"`.

@@ -11,6 +11,7 @@ This release candidate is a code-quality, CI and release-process update on top o
 - Reformatted the Python source, tests and `scripts/llm_pr_review.py` to the Ruff style and cleaned them to comply with the selected rules: sorted imports, modern Python 3.12 syntax (`X | None` annotations, `removesuffix`, `yield from`), removed unused imports and redundant `pass` statements, added `ClassVar` annotations for class-level Textual bindings and themes, and collapsed nested conditions.
 - Exception handling is cleaner: `raise ... from` chaining is used consistently, base64 validation in the protocol and contact PubKey loading catches only `TypeError`/`ValueError`, and `logger.exception` messages no longer repeat the exception text (the traceback is still logged).
 - `ARCHITECTURE.md` now documents the Ruff configuration and CI enforcement.
+- Added a weekly `.github/workflows/deprecation-check.yml` workflow that runs the full test suite with `DeprecationWarning` and `PendingDeprecationWarning` treated as errors, so deprecated Python/dependency APIs are detected even without a pull request.
 
 ### Release tooling and process documentation
 
