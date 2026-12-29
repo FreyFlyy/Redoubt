@@ -151,6 +151,22 @@ Pull Requests should include:
 
 Keep Pull Requests focused, reasonably sized, and easy to review.
 
+### 4.1. Pull Request Templates
+
+The repository provides multiple Pull Request templates:
+
+- `add_feature.md` — new features and improvements.
+- `bug_fix.md` — bug fixes.
+- `documentation_update.md` — documentation updates.
+
+GitHub does not automatically select a template when multiple templates are available. Add the `template` query parameter to the compare URL when opening the Pull Request, for example:
+
+```text
+https://github.com/FreyFlyy/Redoubt/compare/main...YOUR_BRANCH?expand=1&template=bug_fix.md
+```
+
+For Pull Requests from a fork, use `USERNAME:BRANCH` instead of `YOUR_BRANCH`. Replace `bug_fix.md` with `add_feature.md` or `documentation_update.md` as appropriate. The template is applied only when the Pull Request is created.
+
 ## 5. Code Review and Maintainer Decisions
 
 All contributions are subject to review.
