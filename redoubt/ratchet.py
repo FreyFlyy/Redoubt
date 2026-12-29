@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 
 """
 Double Ratchet module for Redoubt (Signal-style: symmetric KDF chains + Diffie-Hellman ratchet)

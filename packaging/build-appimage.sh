@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

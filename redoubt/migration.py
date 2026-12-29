@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 
 """
 Migration module for Redoubt v2.1.1+ key separation.

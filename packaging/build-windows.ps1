@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 # Build Redoubt for Windows with PyInstaller --onedir and package it as
 # Redoubt-<version>-windows-x86_64.zip containing:
 #   redoubt/Redoubt.exe

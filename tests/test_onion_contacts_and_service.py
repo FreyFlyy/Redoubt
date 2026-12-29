@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 """Onion contacts in storage/validation/CLI, and the OnionService orchestrator (with a fake Tor)."""
 
 from typing import ClassVar

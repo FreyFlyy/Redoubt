@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 """Review a PR using only the final PR diff (base...head)."""
 
 import json

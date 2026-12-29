@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 """Onion contacts end to end: two real NetworkManagers talking through a fake Tor (a SOCKS5 proxy that forwards
 .onion names to loopback listeners)."""
 

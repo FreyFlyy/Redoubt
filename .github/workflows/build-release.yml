@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 name: Build and publish release assets
 
 # On every release tag push, build the Linux AppImage and the Windows ZIP from

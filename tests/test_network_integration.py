@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 """
 End-to-end test: two real NetworkManager instances talking over localhost
 (authenticated wire key -> handshake -> ratchet -> MESSAGE/MESSAGE_ACK -> outbox cleanup).

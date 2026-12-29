@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 # Phase 1.2 — Version consistency: redoubt/__init__.py == pyproject.toml == tag.
 #
 # Usage: ./verify_versions.sh [EXPECTED_VERSION]

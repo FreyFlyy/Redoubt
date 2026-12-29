@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 
 """
 Contact input validation for Redoubt (shared by the CLI and the UI form,

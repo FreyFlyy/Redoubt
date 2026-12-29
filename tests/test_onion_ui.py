@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 """Textual UI for the onion feature, driven headless with the real widgets."""
 
 import asyncio

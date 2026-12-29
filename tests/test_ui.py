@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 """Coverage and edge-case tests for redoubt/ui.py (real widgets driven headless)."""
 
 import asyncio

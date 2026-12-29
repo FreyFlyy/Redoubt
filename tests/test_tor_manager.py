@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 """Tor manager: discovery, install plans, control protocol, SAFECOOKIE, and a real tor when one is installed."""
 
 import hashlib
