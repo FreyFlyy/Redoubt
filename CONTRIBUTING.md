@@ -63,6 +63,8 @@ You are welcome to work on:
 - Documentation.
 - Tests and test coverage.
 
+Looking for a small task to get started? Browse the open issues labeled [`good first issue`](https://github.com/FreyFlyy/Redoubt/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+
 Keep changes focused and avoid introducing unrelated modifications.
 
 ## 2.1. Coding Style Standards
@@ -148,6 +150,22 @@ Pull Requests should include:
 - Screenshots or additional information when relevant.
 
 Keep Pull Requests focused, reasonably sized, and easy to review.
+
+### 4.1. Pull Request Templates
+
+The repository provides multiple Pull Request templates:
+
+- `add_feature.md` — new features and improvements.
+- `bug_fix.md` — bug fixes.
+- `documentation_update.md` — documentation updates.
+
+GitHub does not automatically select a template when multiple templates are available. Add the `template` query parameter to the compare URL when opening the Pull Request, for example:
+
+```text
+https://github.com/FreyFlyy/Redoubt/compare/main...YOUR_BRANCH?expand=1&template=bug_fix.md
+```
+
+For Pull Requests from a fork, use `USERNAME:BRANCH` instead of `YOUR_BRANCH`. Replace `bug_fix.md` with `add_feature.md` or `documentation_update.md` as appropriate. The template is applied only when the Pull Request is created.
 
 ## 5. Code Review and Maintainer Decisions
 
