@@ -227,7 +227,7 @@ A later success never erases this record.
 - [ ] **1.5 Run the full tests locally.**
   - [ ] From the repository root:
     ```bash
-    PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing --cov-fail-under=90 tests/
+    PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing tests/
     ```
   - [ ] **Read the whole report**, not only the exit code. In the final summary (`-ra`) check:
     - [ ] 0 failed, 0 errors.

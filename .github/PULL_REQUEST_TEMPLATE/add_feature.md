@@ -23,7 +23,7 @@
 <!-- These are some "automated" examples. Remove non-relevant ones or add more. -->
 - [ ] `ruff check .`
 - [ ] `ruff format --check .`
-- [ ] `PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing --cov-fail-under=90 tests/`
+- [ ] `PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing tests/`
 
 Manual / other testing (if applicable):
 

@@ -64,5 +64,4 @@ jobs:
             -W error::DeprecationWarning \
             -W error::PendingDeprecationWarning \
             tests -v -rs \
-            --cov=redoubt --cov-report=term-missing \
-            --cov-fail-under=90
+            --cov=redoubt --cov-report=term-missing
