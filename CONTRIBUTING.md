@@ -128,7 +128,7 @@ Run the complete test suite from the repository root:
 PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing --cov-fail-under=90 tests/
 ```
 
-Pull requests must not introduce unexpected test failures, errors, or regressions.
+Coverage is collected with branch coverage enabled (`branch = true` in `pyproject.toml`). Pull Requests must maintain at least 90% statement coverage and at least 80% branch coverage, and must not introduce unexpected test failures, errors, or regressions.
 
 ## 4. Pull Requests
 
@@ -174,7 +174,7 @@ All contributions are subject to review.
 ## 5.1. How Code Review Is Conducted
 
 - All code and documentation changes must be submitted as Pull Requests targeting `main`; direct pushes of unreviewed changes are not allowed.
-- Automated CI checks run on relevant Pull Requests, including Ruff lint and format checks, Python compilation checks, the pytest suite with the 90% coverage gate, fuzzing checks where applicable, and SonarCloud analysis. An automated AI-assisted review workflow may also provide additional comments on Pull Requests; it is advisory and does not replace maintainer review nor institute an obligation to accept its changes.
+- Automated CI checks run on relevant Pull Requests, including Ruff lint and format checks, Python compilation checks, the pytest suite with the 90% statement and 80% branch coverage gates, fuzzing checks where applicable, and SonarCloud analysis. An automated AI-assisted review workflow may also provide additional comments on Pull Requests; it is advisory and does not replace maintainer review nor institute an obligation to accept its changes.
 - The project maintainer, or a reviewer authorized by the maintainer, reviews the Pull Request description, full diff, test results, and CI output directly in the GitHub Pull Request review interface. Final acceptance remains with the project maintainer (see section 5.4).
 - Reviewers may leave inline comments, suggestions, or change requests. Contributors should address all comments and push follow-up commits; material changes are re-reviewed.
 - Review discussions and decisions are recorded in the Pull Request. Security vulnerabilities must be reported privately through the process in `SECURITY.md`, not discussed in a public Pull Request.
@@ -185,7 +185,7 @@ Reviewers must verify, as applicable to the change:
 
 - **Scope and description:** the Pull Request is focused, follows the selected Pull Request template, explains the change and its reason, references related issues, and contains no unrelated modifications.
 - **Correctness and behavior:** the implementation solves the stated problem, handles relevant edge cases, respects the concurrency and locking rules in section 2.1.6, and introduces no regressions.
-- **Tests:** behavior changes include appropriate tests; the test suite passes with coverage of at least 90%; manual or platform testing is documented when relevant.
+- **Tests:** behavior changes include appropriate tests; the test suite passes with at least 90% statement coverage and at least 80% branch coverage; manual or platform testing is documented when relevant.
 - **Coding standards:** the change complies with section 2.1 (layout, naming, type hints, docstrings, comments, error handling, logging, security, and concurrency).
 - **Security and privacy:** the change follows the security helpers and rules in section 2.1.5, validates untrusted input, avoids exposing secrets in logs, tests, or reports, and does not disclose an unreported vulnerability.
 - **Architecture and documentation:** the change is consistent with `ARCHITECTURE.md`, user or contributor documentation is updated when needed, and links or commands remain accurate.
@@ -197,7 +197,7 @@ Reviewers must verify, as applicable to the change:
 A Pull Request is acceptable for merge only when:
 
 - it is focused, clearly described, and addresses the linked issue or stated problem;
-- all required CI checks pass, including Ruff checks, compilation, tests with the 90% coverage gate, and other configured checks;
+- all required CI checks pass, including Ruff checks, compilation, tests with the 90% statement and 80% branch coverage gates, and other configured checks;
 - tests have been added or updated for behavior changes, and testing performed is documented;
 - the change complies with the coding, security, concurrency, architecture, and documentation requirements in this document;
 - no secrets, private keys, passphrases, or private message contents are included, and no unreported security vulnerability is disclosed;
