@@ -28,11 +28,17 @@
     <a href="https://www.bestpractices.dev/projects/18878">
         <img src="https://www.bestpractices.dev/projects/18878/baseline" alt="OpenSSF Baseline">
     </a>
+    <a href="https://scorecard.dev/viewer/?uri=github.com/FreyFlyy/Redoubt">
+        <img src="https://api.scorecard.dev/projects/github.com/FreyFlyy/Redoubt/badge" alt="OpenSSF Scorecard">
+    </a>
 </p>
 
 <p align="center">
     <a href="https://github.com/sponsors/FreyFlyy">
         <img src="https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors" alt="Sponsor">
+    </a>
+    <a href="CONTRIBUTING.md">
+        <img src="https://img.shields.io/badge/Requesting-Contributors!-green" alt="Requesting Contributors!">
     </a>
 </p>
 
