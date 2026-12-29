@@ -1,3 +1,5 @@
+> **Do not disclose security vulnerabilities in a public pull request.** Follow [SECURITY.md](https://github.com/FreyFlyy/Redoubt/blob/main/SECURITY.md) and report them privately.
+
 ## Summary
 
 <!-- Briefly describe the bug fixed by this PR. -->

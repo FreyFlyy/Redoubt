@@ -9,6 +9,8 @@ body:
     attributes:
       value: |
         Thanks for suggesting an improvement to Redoubt.
+
+        **Do not report security vulnerabilities in public issues.** Follow [SECURITY.md](https://github.com/FreyFlyy/Redoubt/blob/main/SECURITY.md) and report them privately.
   - type: textarea
     id: summary
     attributes:
