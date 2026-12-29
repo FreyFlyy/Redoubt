@@ -40,6 +40,9 @@
     <a href="CONTRIBUTING.md">
         <img src="https://img.shields.io/badge/Requesting-Contributors!-green" alt="Requesting Contributors!">
     </a>
+    <a href="https://github.com/FreyFlyy/Redoubt/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22">
+        <img src="https://img.shields.io/badge/Issues-Start_here-blue" alt="Issues Start here">
+    </a>
 </p>
 
 <p align="center">

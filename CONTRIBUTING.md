@@ -63,6 +63,8 @@ You are welcome to work on:
 - Documentation.
 - Tests and test coverage.
 
+Looking for a small task to get started? Browse the open issues labeled [`good first issue`](https://github.com/FreyFlyy/Redoubt/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+
 Keep changes focused and avoid introducing unrelated modifications.
 
 ## 2.1. Coding Style Standards
