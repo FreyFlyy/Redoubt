@@ -61,6 +61,7 @@ Hardening:
 **Compatible with v2.3.4 data:**
 
 - Existing identities, databases, settings and contacts continue to work. No database schema or wire-format change.
-- New outbox entries record `created_at` in milliseconds instead of seconds.
+- New outbox entries record `created_at` in milliseconds instead of seconds. Existing rows are left unchanged and need no migration: the column is only used for ordering, and older second-based values still sort before newer ones.
+- Downgrade caveat: if v2.3.4 queues messages while millisecond-based entries are still pending, it sends the new messages before the older ones for that contact.
 - The minimum `textual` version in `pyproject.toml` is now `8.2.8` (previously `0.60.0`).
 - Release artifacts: `Redoubt-2.3.5-x86_64.AppImage` (x86_64, glibc baseline 2.35) and `Redoubt-2.3.5-windows-x86_64.zip` (`redoubt/Redoubt.exe` + `redoubt/_internal/...`), with `SHA256SUMS` and `Redoubt-2.3.5-provenance.intoto.jsonl`.
