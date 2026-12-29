@@ -33,6 +33,7 @@ xfail_strict = true
 
 [tool.coverage.run]
 relative_files = true
+branch = true
 
 [tool.ruff]
 line-length = 120

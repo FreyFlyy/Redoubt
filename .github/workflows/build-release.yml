@@ -175,10 +175,13 @@ jobs:
       - name: Run tests
         run: |
           PYTHONPATH="$PWD" python -m pytest tests -v -rs \
-            --cov=redoubt --cov-report=term-missing \
+            --cov=redoubt --cov-branch --cov-report=term-missing \
             --cov-report=xml:coverage.xml \
-            --cov-fail-under=90 \
+            --cov-report=json:coverage.json \
             --junitxml=junit.xml
+
+      - name: Enforce coverage thresholds
+        run: python scripts/check_coverage.py coverage.json
 
       - name: Install fuzzing tools
         run: |
@@ -209,6 +212,7 @@ jobs:
           path: |
             junit.xml
             coverage.xml
+            coverage.json
           retention-days: 7
 
   # ---------------------------------------------------------------------------
