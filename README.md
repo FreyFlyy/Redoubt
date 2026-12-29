@@ -86,7 +86,7 @@ The application uses a terminal-based interface powered by Textual and a modular
 | Central messaging server | **Not required** | *Mandatory; operated by Meta* | *Required* | **Not required by the protocol** |
 | Infrastructure ownership | **No messaging infrastructure controlled by a provider** | *Entirely controlled by Meta* | *Signal Foundation-controlled* | Homeserver operator-controlled |
 | Identity model | **User-generated cryptographic identity; no real-world identity binding** | *Phone-number-based account managed by Meta* | *Phone-number-based account* | Homeserver-based account |
-| Peer authentication | **Static public-key authentication with out-of-band fingerprint verification for guaranteed confidentiality** | *Service-managed identity; users rely on Meta's account and key-management infrastructure* | Safety numbers and identity keys | Device and user identity verification |
+| Peer authentication | **Static public-key authentication with out-of-band fingerprint verification for confidentiality** | *Service-managed identity; users rely on Meta's account and key-management infrastructure* | Safety numbers and identity keys | Device and user identity verification |
 | End-to-end encryption | Yes | Yes, using the Signal Protocol | Yes, using the Signal Protocol | Yes, for supported encrypted conversations |
 | Network metadata | **Only IP addresses and communication patterns may be exposed** | *Metadata is processed by Meta; users must trust its handling and retention practices* | Designed to minimize retained metadata | Depends on homeserver operators and federation |
 | Traffic padding | **Fixed 4096-byte padded packets to reduce information leaked through packet lengths** | Implementation-dependent | Protocol-dependent | Not a general protocol guarantee |
@@ -322,13 +322,23 @@ python --version
 `appimagetool` is required to package the generated AppDir into an AppImage.
 
 ```bash
-sudo wget -O /usr/local/bin/appimagetool \
-    https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+# x86_64
+tmp="$(mktemp)"
+wget -O "$tmp" \
+    https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage \
+    && echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tmp" \
+        | sha256sum -c - \
+    && sudo install -m 0755 "$tmp" /usr/local/bin/appimagetool
+rm -f "$tmp"
 
-echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  /usr/local/bin/appimagetool" \
-    | sha256sum -c -
-
-sudo chmod +x /usr/local/bin/appimagetool
+# aarch64
+tmp="$(mktemp)"
+wget -O "$tmp" \
+    https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage \
+    && echo "f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158  $tmp" \
+        | sha256sum -c - \
+    && sudo install -m 0755 "$tmp" /usr/local/bin/appimagetool
+rm -f "$tmp"
 ```
 
 This is the same pinned `1.9.1` release and checksum used by the release workflow.
