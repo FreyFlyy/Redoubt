@@ -9,3 +9,7 @@ When applicable, include explicit references to the relevant code, functions, fi
 <!-- Describe the documentation change or addition made by this PR. -->
 
 When applicable, include explicit references to the updated documentation sections and to the code, functions, files, configuration, or behavior they document.
+
+## Notes
+
+<!-- Add any other relevant information if needed. -->

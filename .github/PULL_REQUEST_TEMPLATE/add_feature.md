@@ -26,3 +26,7 @@
 Manual / other testing (if applicable):
 
 <!-- Add manual test steps, platform checks, screenshots, etc. -->
+
+## Notes
+
+<!-- Add any other relevant information if needed. -->

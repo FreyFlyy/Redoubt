@@ -68,3 +68,10 @@ body:
           required: true
         - label: I removed private keys, passphrases, secrets, and private message contents from this report.
           required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Add any other relevant information if needed.
+    validations:
+      required: false
