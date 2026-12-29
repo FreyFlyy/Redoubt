@@ -1,0 +1,58 @@
+# Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Feature request
+description: Suggest an improvement or new feature for Redoubt
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement to Redoubt.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Briefly describe the feature or improvement.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: If applicable, describe the problem or limitation this feature addresses.
+    validations:
+      required: false
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: If applicable, explain why this change is valuable or why the current behavior is insufficient.
+    validations:
+      required: false
+  - type: textarea
+    id: implementation
+    attributes:
+      label: Suggested implementation
+      description: Describe how you think this feature should work or be implemented.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria
+      description: List the conditions that must be met for this feature to be considered complete.
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find an existing request.
+          required: true
+        - label: I removed private keys, passphrases, secrets, and private message contents from this report.
+          required: true
