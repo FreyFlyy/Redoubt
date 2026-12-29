@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 name: PR Tests
 
 # Runs on pull requests targeting main and on pushes to main. On a push, the

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 # Orchestrator: runs bundles of release verification steps.
 # Implements read-only checks only; nothing is published, tagged or modified.
 #

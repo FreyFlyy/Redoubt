@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 # P6 — Verify a git tag: annotated, SSH-signed, remote object exists, peeled commit == local intent.
 # Implements RELEASE_WORKFLOW.md procedure P6 (verify a tag).
 #

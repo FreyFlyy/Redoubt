@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 """
 Double Ratchet: functional behaviour, robustness against hostile/lossy input, key hygiene,
 and the actual security properties (forward secrecy, post-compromise security).

@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 """Rollback of a failed legacy migration: the user must never be locked out by a half-migrated vault."""
 
 import json

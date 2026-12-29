@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 """Atheris fuzz target for text-based parsers."""
 
 import sys

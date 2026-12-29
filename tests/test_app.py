@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 """CLI helpers and the entry point of app.py (the Textual UI itself is replaced by a stub)."""
 
 import os

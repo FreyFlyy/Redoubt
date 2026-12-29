@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 
 """
 Onion helpers for Redoubt (pure functions, no Tor process involved):

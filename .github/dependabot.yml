@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 version: 2
 updates:
   # Disable routine version-update PRs; keep Dependabot alerts/security updates enabled

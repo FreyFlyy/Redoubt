@@ -1,4 +1,5 @@
 # Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
 """Onion helpers: v3 address validation, service keys, SOCKS5 client."""
 
 import base64
