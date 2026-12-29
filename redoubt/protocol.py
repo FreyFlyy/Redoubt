@@ -1,4 +1,4 @@
-### protocol.py
+# Copyright the Redoubt contributors.
 
 """
 Protocol module for Redoubt

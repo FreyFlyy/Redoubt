@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright the Redoubt contributors.
 # Phase 1.2 — Version consistency: redoubt/__init__.py == pyproject.toml == tag.
 #
 # Usage: ./verify_versions.sh [EXPECTED_VERSION]

@@ -1,4 +1,4 @@
-### onion_service.py
+# Copyright the Redoubt contributors.
 
 """
 Onion service orchestration for Redoubt: everything the "Use Tor/Onion network" switch turns on and off.

@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 # Build Redoubt for Windows with PyInstaller --onedir and package it as
 # Redoubt-<version>-windows-x86_64.zip containing:
 #   redoubt/Redoubt.exe

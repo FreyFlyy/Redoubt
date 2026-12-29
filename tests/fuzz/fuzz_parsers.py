@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """Atheris fuzz target for text-based parsers."""
 
 import sys

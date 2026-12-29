@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 import logging
 import os
 import subprocess

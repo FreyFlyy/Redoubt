@@ -1,4 +1,4 @@
-### storage.py
+# Copyright the Redoubt contributors.
 
 """
 Storage module for Redoubt

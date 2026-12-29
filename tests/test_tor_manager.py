@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """Tor manager: discovery, install plans, control protocol, SAFECOOKIE, and a real tor when one is installed."""
 
 import hashlib

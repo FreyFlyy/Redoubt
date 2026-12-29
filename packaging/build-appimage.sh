@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright the Redoubt contributors.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

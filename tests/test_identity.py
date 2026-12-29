@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 import os
 import stat
 

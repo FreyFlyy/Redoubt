@@ -1,4 +1,4 @@
-### identity.py
+# Copyright the Redoubt contributors.
 
 """
 Identity management module for Redoubt

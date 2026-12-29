@@ -1,4 +1,4 @@
-### logger.py
+# Copyright the Redoubt contributors.
 
 """
 Logging module for Redoubt

@@ -1,4 +1,4 @@
-### contact_validation.py
+# Copyright the Redoubt contributors.
 
 """
 Contact input validation for Redoubt (shared by the CLI and the UI form,

@@ -1,4 +1,4 @@
-### crypto.py
+# Copyright the Redoubt contributors.
 
 """
 Cryptography module for Redoubt

@@ -1,4 +1,4 @@
-### migration.py
+# Copyright the Redoubt contributors.
 
 """
 Migration module for Redoubt v2.1.1+ key separation.

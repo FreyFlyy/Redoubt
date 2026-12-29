@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """
 Shared test setup for Redoubt.
 

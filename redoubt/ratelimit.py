@@ -1,4 +1,4 @@
-### ratelimit.py
+# Copyright the Redoubt contributors.
 
 """
 Rate-limiting module for Redoubt

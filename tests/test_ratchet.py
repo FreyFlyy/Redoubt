@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """
 Double Ratchet: functional behaviour, robustness against hostile/lossy input, key hygiene,
 and the actual security properties (forward secrecy, post-compromise security).

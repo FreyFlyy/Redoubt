@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-### launcher.py
+# Copyright the Redoubt contributors.
 
 import os
 import sys

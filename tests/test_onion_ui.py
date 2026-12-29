@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """Textual UI for the onion feature, driven headless with the real widgets."""
 
 import asyncio

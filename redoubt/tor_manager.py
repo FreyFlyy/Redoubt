@@ -1,4 +1,4 @@
-### tor_manager.py
+# Copyright the Redoubt contributors.
 
 """
 Tor manager for Redoubt.

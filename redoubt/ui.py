@@ -1,4 +1,4 @@
-### ui.py
+# Copyright the Redoubt contributors.
 
 """
 UI module for Redoubt

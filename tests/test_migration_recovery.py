@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """Rollback of a failed legacy migration: the user must never be locked out by a half-migrated vault."""
 
 import json

@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """CLI helpers and the entry point of app.py (the Textual UI itself is replaced by a stub)."""
 
 import os

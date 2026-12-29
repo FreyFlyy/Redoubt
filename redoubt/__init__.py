@@ -1,4 +1,4 @@
-### init.py
+# Copyright the Redoubt contributors.
 
 """A peer-to-peer messaging app with end-to-end message encryption and best-effort hardened client runtime"""
 

@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 name: PR Tests
 
 # Runs on pull requests targeting main and on pushes to main. On a push, the

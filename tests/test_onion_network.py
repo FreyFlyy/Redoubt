@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """Onion contacts end to end: two real NetworkManagers talking through a fake Tor (a SOCKS5 proxy that forwards
 .onion names to loopback listeners)."""
 

@@ -1,4 +1,5 @@
 #!/bin/sh
+# Copyright the Redoubt contributors.
 set -eu
 
 REPO="FreyFlyy/Redoubt"

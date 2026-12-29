@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """Review a PR using only the final PR diff (base...head)."""
 
 import json

@@ -1,4 +1,4 @@
-### onion.py
+# Copyright the Redoubt contributors.
 
 """
 Onion helpers for Redoubt (pure functions, no Tor process involved):

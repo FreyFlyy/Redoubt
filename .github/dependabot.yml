@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 version: 2
 updates:
   # Disable routine version-update PRs; keep Dependabot alerts/security updates enabled
