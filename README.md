@@ -323,18 +323,22 @@ python --version
 
 ```bash
 # x86_64
-sudo wget -O /usr/local/bin/appimagetool \
-    https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
-echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  /usr/local/bin/appimagetool" \
-    | sha256sum -c -
-sudo chmod +x /usr/local/bin/appimagetool
+tmp="$(mktemp)"
+wget -O "$tmp" \
+    https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage \
+    && echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tmp" \
+        | sha256sum -c - \
+    && sudo install -m 0755 "$tmp" /usr/local/bin/appimagetool
+rm -f "$tmp"
 
 # aarch64
-sudo wget -O /usr/local/bin/appimagetool \
-    https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage
-echo "f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158  /usr/local/bin/appimagetool" \
-    | sha256sum -c -
-sudo chmod +x /usr/local/bin/appimagetool
+tmp="$(mktemp)"
+wget -O "$tmp" \
+    https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage \
+    && echo "f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158  $tmp" \
+        | sha256sum -c - \
+    && sudo install -m 0755 "$tmp" /usr/local/bin/appimagetool
+rm -f "$tmp"
 ```
 
 This is the same pinned `1.9.1` release and checksum used by the release workflow.
