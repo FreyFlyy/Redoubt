@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """Atheris fuzz target for the JSON packet parser and validator."""
 
 import json

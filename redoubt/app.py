@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """
 Entry point CLI of Redoubt
 """

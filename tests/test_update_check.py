@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 import io
 import json
 import urllib.error

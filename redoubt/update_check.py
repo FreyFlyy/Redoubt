@@ -1,4 +1,4 @@
-### update_check.py
+# Copyright the Redoubt contributors.
 
 """
 Optional check of the installed version against the latest GitHub release

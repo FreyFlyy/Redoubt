@@ -1,4 +1,4 @@
-### ratchet.py
+# Copyright the Redoubt contributors.
 
 """
 Double Ratchet module for Redoubt (Signal-style: symmetric KDF chains + Diffie-Hellman ratchet)

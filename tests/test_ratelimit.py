@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 import types
 
 import pytest

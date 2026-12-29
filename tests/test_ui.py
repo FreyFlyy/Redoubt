@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """Coverage and edge-case tests for redoubt/ui.py (real widgets driven headless)."""
 
 import asyncio

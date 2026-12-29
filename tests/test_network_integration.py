@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """
 End-to-end test: two real NetworkManager instances talking over localhost
 (authenticated wire key -> handshake -> ratchet -> MESSAGE/MESSAGE_ACK -> outbox cleanup).

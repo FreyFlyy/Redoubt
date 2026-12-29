@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 [build-system]
 requires = [
     "setuptools>=77",

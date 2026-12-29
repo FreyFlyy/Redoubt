@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 name: Build and publish release assets
 
 # On every release tag push, build the Linux AppImage and the Windows ZIP from

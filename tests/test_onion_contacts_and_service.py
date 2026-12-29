@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """Onion contacts in storage/validation/CLI, and the OnionService orchestrator (with a fake Tor)."""
 
 from typing import ClassVar

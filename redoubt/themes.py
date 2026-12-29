@@ -1,4 +1,4 @@
-### themes.py
+# Copyright the Redoubt contributors.
 
 """
 Themes module for Redoubt

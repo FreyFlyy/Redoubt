@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 import glob
 import json
 import os

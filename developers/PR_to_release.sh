@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright the Redoubt contributors.
 # Usage: ./developers/PR_a_release.sh X.Y.Z[-rc.N]
 # Requires: tests already run, current branch prepare/vX.Y.Z[-rc.N], clean tree
 # except the three release files. Does NOT merge and does NOT tag.

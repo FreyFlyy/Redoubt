@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright the Redoubt contributors.
 # Tag the stable release after its PR has been squash-merged into main.
 # Usage: ./developers/promote_rc_to_stable.sh vX.Y.Z-rc.N   (the VALIDATED RC)
 # Creates and pushes only the annotated, SSH-signed tag; never commits or pushes main.

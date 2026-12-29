@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 name: Dependency audit
 
 # Weekly check of pinned dependencies against known vulnerabilities.

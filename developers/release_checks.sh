@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright the Redoubt contributors.
 # Orchestrator: runs bundles of release verification steps.
 # Implements read-only checks only; nothing is published, tagged or modified.
 #

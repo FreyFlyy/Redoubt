@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """
 install.sh against a fake `curl` (no network): latest-release resolution, assets taken from the release tag,
 SHA-256 verification of the AppImage and its failure modes.

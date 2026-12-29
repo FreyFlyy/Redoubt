@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 """Onion helpers: v3 address validation, service keys, SOCKS5 client."""
 
 import base64

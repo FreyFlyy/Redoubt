@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# Copyright the Redoubt contributors.
 # P1 — Verify SHA-256 checksums of release assets against SHA256SUMS.
 # Implements RELEASE_WORKFLOW.md procedure P1 (checksums, always before launching anything).
 #

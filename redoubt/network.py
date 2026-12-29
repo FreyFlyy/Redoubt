@@ -1,4 +1,4 @@
-### network.py
+# Copyright the Redoubt contributors.
 
 """
 Network module for Redoubt

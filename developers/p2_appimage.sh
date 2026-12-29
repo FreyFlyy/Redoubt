@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright the Redoubt contributors.
 # P2 — Static checks on a Linux AppImage.
 # Implements RELEASE_WORKFLOW.md procedure P2 (static checks on the Linux AppImage).
 #

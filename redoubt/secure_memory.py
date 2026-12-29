@@ -1,4 +1,4 @@
-### secure_memory.py
+# Copyright the Redoubt contributors.
 
 """
 Secure memory module for Redoubt

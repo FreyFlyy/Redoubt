@@ -1,3 +1,4 @@
+# Copyright the Redoubt contributors.
 name: Weekly deprecation check
 
 # Once a week, run the full test suite with Python deprecation warnings treated
