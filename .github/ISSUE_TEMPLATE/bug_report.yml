@@ -1,0 +1,77 @@
+# Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Bug report
+description: Report a reproducible problem in Redoubt
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug.
+
+        **Do not report security vulnerabilities in public issues.** Follow [SECURITY.md](https://github.com/FreyFlyy/Redoubt/blob/main/SECURITY.md) and report them privately.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Briefly describe the bug in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Describe what happens, what you expected to happen, and any relevant context.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      description: |
+        Show that this is a real, reproducible problem.
+        Include Redoubt version, platform, exact reproduction steps, and logs or screenshots if available.
+      placeholder: |
+        Redoubt version:
+        Platform:
+        Steps to reproduce:
+        1. ...
+        2. ...
+        3. ...
+        Observed result:
+    validations:
+      required: true
+  - type: textarea
+    id: suggested_fix
+    attributes:
+      label: Suggested Fix
+      description: If applicable, describe a possible fix or root cause.
+    validations:
+      required: false
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria
+      description: List the conditions that must be met for this bug to be considered fixed.
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find an existing report.
+          required: true
+        - label: I removed private keys, passphrases, secrets, and private message contents from this report.
+          required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Add any other relevant information if needed.
+    validations:
+      required: false

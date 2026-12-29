@@ -1,0 +1,49 @@
+# Copyright the Redoubt contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Documentation update
+description: Report outdated, incorrect, missing, or unclear documentation
+title: "[Docs]: "
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Redoubt's documentation.
+
+        **Do not report security vulnerabilities in public issues.** Follow [SECURITY.md](https://github.com/FreyFlyy/Redoubt/blob/main/SECURITY.md) and report them privately.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: |
+        Describe the documentation problem and where it is located.
+        For example: misalignment with current behavior, missing documentation, outdated or incorrect information, or unclear wording.
+        When applicable, include explicit references to the relevant code, functions, files, configuration, behavior, or other sources that the documentation describes or that require the change (for example: file paths, symbol names, line references, or links).
+      placeholder: "e.g. README.md#installation is missing the Windows setup steps implemented in packaging/install.ps1."
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: Fix
+      description: |
+        Describe the documentation change or addition that should be made.
+        When applicable, include explicit references to the documentation sections to update and to the code, functions, files, configuration, or behavior they should document.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find an existing report.
+          required: true
+        - label: I removed private keys, passphrases, secrets, and private message contents from this report.
+          required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Add any other relevant information if needed.
+    validations:
+      required: false
