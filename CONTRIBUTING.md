@@ -125,7 +125,8 @@ New functionality and major changes to existing functionality must include appro
 Run the complete test suite from the repository root:
 
 ```bash
-PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing tests/
+PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing --cov-report=json:coverage.json tests/
+python scripts/check_coverage.py coverage.json
 ```
 
 Coverage is collected with branch coverage enabled (`branch = true` in `pyproject.toml`). Pull Requests must maintain at least 90% statement coverage and at least 80% branch coverage, and must not introduce unexpected test failures, errors, or regressions.

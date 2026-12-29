@@ -181,24 +181,7 @@ jobs:
             --junitxml=junit.xml
 
       - name: Enforce coverage thresholds
-        run: |
-          python - <<'PY'
-          import json
-          with open("coverage.json", encoding="utf-8") as f:
-              totals = json.load(f)["totals"]
-          statements_total = totals["num_statements"]
-          statements_covered = totals["covered_lines"]
-          statements = 100.0 if statements_total == 0 else statements_covered / statements_total * 100.0
-          branches_total = totals["num_branches"]
-          branches_covered = totals["covered_branches"]
-          branches = 100.0 if branches_total == 0 else branches_covered / branches_total * 100.0
-          print(f"Statement coverage: {statements:.2f}% ({statements_covered}/{statements_total})")
-          print(f"Branch coverage: {branches:.2f}% ({branches_covered}/{branches_total})")
-          if statements < 90:
-              raise SystemExit(f"Statement coverage {statements:.2f}% is below the required 90%")
-          if branches < 80:
-              raise SystemExit(f"Branch coverage {branches:.2f}% is below the required 80%")
-          PY
+        run: python scripts/check_coverage.py coverage.json
 
       - name: Install fuzzing tools
         run: |

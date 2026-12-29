@@ -23,7 +23,8 @@
 <!-- These are some "automated" examples. Remove non-relevant ones or add more. -->
 - [ ] `ruff check .`
 - [ ] `ruff format --check .`
-- [ ] `PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing tests/`
+- [ ] `PYTHONPATH=. python -m pytest -v -ra --cov=redoubt --cov-report=term-missing --cov-report=json:coverage.json tests/`
+- [ ] `python scripts/check_coverage.py coverage.json`
 
 Manual / other testing (if applicable):
 
