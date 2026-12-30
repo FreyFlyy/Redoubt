@@ -30,7 +30,7 @@ release signing key. It complements [`SECURITY.md`](./SECURITY.md) and
 | `LLM_API_KEY` | Authentication to the external AI review provider | GitHub Actions repository secret | Only the AI review step in `.github/workflows/LLM_PR_review.yml` |
 | `LLM_BASE_URL`, `LLM_MODEL` | Endpoint and model selection for the AI review provider | GitHub Actions repository secrets (referenced via `secrets.*`) | Only the AI review step in `.github/workflows/LLM_PR_review.yml` |
 | Release signing private key (`~/.ssh/redoubt_sign`) | SSH-sign release tags | Maintainer-controlled offline key file, never stored in GitHub or the repository | Project Maintainer only; the matching public key is committed at [`docs/release-signing-key.pub`](./docs/release-signing-key.pub) and pinned in `build-release.yml` and `developers/p6_verify_tag.sh` |
-| `GITHUB_TOKEN` | Workflow authentication to GitHub | Ephemeral, issued per workflow run by GitHub Actions | Workflow jobs only, restricted by explicit `permissions` blocks in each workflow |
+| `GITHUB_TOKEN` | Workflow authentication to GitHub | Ephemeral, issued per workflow run by GitHub Actions | Workflow jobs only, restricted by an explicit top-level `permissions` block in every workflow, with per-job elevation only where required |
 | PyPI publishing | Publish stable Python distributions | No stored secret: OIDC Trusted Publishing via the `pypi` GitHub environment | Only the `publish-pypi` job in `build-release.yml` |
 
 Runtime application secrets (the user's vault passphrase, identity private key,
