@@ -337,7 +337,12 @@ jobs:
         run: |
           set -euo pipefail
           SBOM="Redoubt-${VERSION}-x86_64.AppImage.sbom.cdx.json"
-          syft scan "dir:Redoubt.AppDir" -o "cyclonedx-json=${SBOM}"
+          APPIMAGE="$PWD/Redoubt-${VERSION}-x86_64.AppImage"
+          EXTRACT="$(mktemp -d)"
+          trap 'rm -rf "$EXTRACT"' EXIT
+          chmod +x "$APPIMAGE"
+          (cd "$EXTRACT" && "$APPIMAGE" --appimage-extract >/dev/null)
+          syft scan "dir:$EXTRACT/squashfs-root" -o "cyclonedx-json=${SBOM}"
           python3 - "$SBOM" <<'PY'
           import json
           import sys
@@ -472,8 +477,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $Zip = "Redoubt-$env:VERSION-windows-x86_64.zip"
           $Sbom = "Redoubt-$env:VERSION-windows-x86_64.zip.sbom.cdx.json"
-          syft scan "dir:dist\Redoubt" -o "cyclonedx-json=$Sbom"
+          $Extract = Join-Path $env:RUNNER_TEMP "redoubt-sbom"
+          Remove-Item $Extract -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -Path $Zip -DestinationPath $Extract -Force
+          syft scan "dir:$Extract" -o "cyclonedx-json=$Sbom"
           if ($LASTEXITCODE -ne 0) { throw "SBOM generation failed" }
           $Doc = Get-Content -Raw -Path $Sbom | ConvertFrom-Json
           if ($Doc.bomFormat -ne "CycloneDX" -or -not $Doc.specVersion) {
