@@ -130,7 +130,7 @@ git -c gpg.ssh.allowedSignersFile=/tmp/redoubt_allowed_signers verify-tag vX.Y.Z
 
 A valid tag prints `Good "git" signature for francesco.scolz@gmail.com`. The release workflow rejects unsigned or wrongly signed tags, and `developers/p6_verify_tag.sh` performs the same verification locally.
 
-Every Release also attaches a signed SLSA v1 build provenance bundle named `Redoubt-<version>-provenance.intoto.jsonl`, covering the AppImage, Windows ZIP and `SHA256SUMS`. Verify a downloaded artifact against GitHub's attestation store, or against the bundle attached to the Release (local bundle verification):
+Every Release also attaches a signed SLSA v1 build provenance bundle named `Redoubt-<version>-provenance.intoto.jsonl`, covering the AppImage, its CycloneDX SBOM, the Windows ZIP, its CycloneDX SBOM and `SHA256SUMS`. Each compiled asset (AppImage and Windows ZIP) is delivered with a CycloneDX SBOM generated at build time by pinned Syft: `Redoubt-<version>-x86_64.AppImage.sbom.cdx.json` and `Redoubt-<version>-windows-x86_64.zip.sbom.cdx.json`. Verify a downloaded artifact against GitHub's attestation store, or against the bundle attached to the Release (local bundle verification):
 
 ```bash
 gh attestation verify Redoubt-X.Y.Z-x86_64.AppImage --repo FreyFlyy/Redoubt

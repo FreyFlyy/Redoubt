@@ -489,7 +489,7 @@ The same contact operations are still available from the command line:
 
 ### V2.x (Current maintenance & hardening — 2026–2027)
 
-- Continued bug fixes, regression testing, and supply-chain hardening (`pip-audit`, `bandit`, SonarCloud, SBOM/attestations).
+- Continued bug fixes, regression testing, and supply-chain hardening (`pip-audit`, `bandit`, SonarCloud, SLSA attestations, CycloneDX SBOMs).
 - Property-based fuzzing for wire packet parsing and protocol validation.
 
 ### V3.0.0: System-level improvements (Planned)
