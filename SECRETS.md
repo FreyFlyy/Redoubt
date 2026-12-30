@@ -25,10 +25,10 @@ release signing key. It complements [`SECURITY.md`](./SECURITY.md) and
 
 | Secret / credential | Purpose | Storage | Access scope |
 |---|---|---|---|
-| `SONAR_TOKEN` | SonarCloud static analysis upload | GitHub Actions repository secret | Only the SonarCloud scan step in `pr_tests.yml` and `build-release.yml`; skipped on fork Pull Requests |
-| `REVIEW_APP_ID`, `REVIEW_APP_PRIVATE_KEY` | Create a short-lived GitHub App token for the advisory AI review workflow | GitHub Actions repository secrets | Only `.github/workflows/LLM_PR_review.yml` on non-draft Pull Requests from this repository |
+| `SONAR_TOKEN` | SonarCloud static analysis upload | GitHub Actions repository secret | Only the SonarCloud scan step in `pr_tests.yml` (skipped on fork Pull Requests by the `if:` condition) and `build-release.yml` (release tag pushes and `workflow_dispatch` only) |
+| `REVIEW_APP_ID`, `REVIEW_APP_PRIVATE_KEY` | Create a short-lived GitHub App token for the advisory AI review workflow | GitHub Actions repository secrets | Only `.github/workflows/LLM_PR_review.yml`, which runs on `pull_request` events and whose job is gated to non-draft Pull Requests from this repository |
 | `LLM_API_KEY` | Authentication to the external AI review provider | GitHub Actions repository secret | Only the AI review step in `.github/workflows/LLM_PR_review.yml` |
-| `LLM_BASE_URL`, `LLM_MODEL` | Endpoint and model selection for the AI review provider | GitHub Actions repository variables/secrets | Only the AI review step in `.github/workflows/LLM_PR_review.yml` |
+| `LLM_BASE_URL`, `LLM_MODEL` | Endpoint and model selection for the AI review provider | GitHub Actions repository secrets (referenced via `secrets.*`) | Only the AI review step in `.github/workflows/LLM_PR_review.yml` |
 | Release signing private key (`~/.ssh/redoubt_sign`) | SSH-sign release tags | Maintainer-controlled offline key file, never stored in GitHub or the repository | Project Maintainer only; the matching public key is committed at [`docs/release-signing-key.pub`](./docs/release-signing-key.pub) and pinned in `build-release.yml` and `developers/p6_verify_tag.sh` |
 | `GITHUB_TOKEN` | Workflow authentication to GitHub | Ephemeral, issued per workflow run by GitHub Actions | Workflow jobs only, restricted by explicit `permissions` blocks in each workflow |
 | PyPI publishing | Publish stable Python distributions | No stored secret: OIDC Trusted Publishing via the `pypi` GitHub environment | Only the `publish-pypi` job in `build-release.yml` |
