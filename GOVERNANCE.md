@@ -19,6 +19,18 @@ The identity of the Continuity Delegate is intentionally kept confidential for p
 
 External contributors who submit Pull Requests or Issues without repository write or administrative privileges do not have access to privileged resources and are therefore not listed in this registry. The handling, access rules, and rotation of secrets and credentials are defined in [`SECRETS.md`](./SECRETS.md).
 
+## Granting Privileged Access
+
+No collaborator is granted escalated permissions to sensitive resources (such as write or administrative repository access, merge approval, CI/CD secrets, release publishing, or security advisory access) without prior review and explicit approval by the **Project Maintainer**.
+
+Before granting access, the maintainer MUST:
+
+- Review the collaborator's contribution history and conduct in the project;
+- Verify the collaborator's identity;
+- Document the justification, approved scope, and least-privilege access level in the Privileged Access Registry
+
+Privileged access MUST be reviewed periodically and revoked promptly when it is no longer needed or when the collaborator leaves the project. Emergency succession access for the Continuity Delegate follows the procedure in this document and is subject to the same review and least-privilege requirements once the emergency is resolved. 
+
 ## Decision-Making Process
 
 - **Day-to-day changes and bug fixes:** Proposed through Pull Requests against `main`. Changes must pass the project's automated CI checks, including `pytest` tests, the ≥90% coverage gate, and SonarCloud static analysis. Pull Requests are reviewed and merged by the Project Maintainer.
