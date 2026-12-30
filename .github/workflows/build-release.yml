@@ -3,8 +3,9 @@
 name: Build and publish release assets
 
 # On every release tag push, build the Linux AppImage and the Windows ZIP from
-# the tagged commit, verify them, and attach them (plus SHA256SUMS and SLSA
-# build provenance) to the GitHub Release for that tag.
+# the tagged commit, verify them, generate CycloneDX SBOMs for both compiled
+# assets, attach them (plus SHA256SUMS and SLSA build provenance) to the GitHub
+# Release for that tag, and publish stable tags to PyPI with Trusted Publishing.
 on:
   push:
     tags:
@@ -320,11 +321,42 @@ jobs:
           chmod +x "$APPIMAGE"
           ./developers/p2_appimage.sh "$APPIMAGE" 2.35
 
+      - name: Install pinned Syft 1.58.0
+        run: |
+          set -euo pipefail
+          TOOL="$RUNNER_TEMP/syft_1.58.0_linux_amd64.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$TOOL" \
+            "https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz"
+          echo "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8  $TOOL" | sha256sum -c -
+          tar -xzf "$TOOL" -C "$RUNNER_TEMP" syft
+          sudo mv "$RUNNER_TEMP/syft" /usr/local/bin/syft
+          sudo chmod +x /usr/local/bin/syft
+          syft version
+
+      - name: Generate CycloneDX SBOM (Linux)
+        run: |
+          set -euo pipefail
+          SBOM="Redoubt-${VERSION}-x86_64.AppImage.sbom.cdx.json"
+          syft scan "dir:Redoubt.AppDir" -o "cyclonedx-json=${SBOM}"
+          python3 - "$SBOM" <<'PY'
+          import json
+          import sys
+
+          sbom = json.load(open(sys.argv[1], encoding="utf-8"))
+          if sbom.get("bomFormat") != "CycloneDX" or not sbom.get("specVersion"):
+              raise SystemExit("invalid CycloneDX SBOM")
+          if not isinstance(sbom.get("components"), list):
+              raise SystemExit("SBOM components missing")
+          print(f"SBOM OK: {len(sbom['components'])} components")
+          PY
+
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-appimage
-          path: Redoubt-${{ needs.validate.outputs.version }}-x86_64.AppImage
+          path: |
+            Redoubt-${{ needs.validate.outputs.version }}-x86_64.AppImage
+            Redoubt-${{ needs.validate.outputs.version }}-x86_64.AppImage.sbom.cdx.json
           if-no-files-found: error
           retention-days: 14
 
@@ -417,11 +449,46 @@ jobs:
           }
           Write-Host "ZIP structure OK; Redoubt.exe is x86_64"
 
+      - name: Install pinned Syft 1.58.0
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Tool = Join-Path $env:RUNNER_TEMP "syft_1.58.0_windows_amd64.zip"
+          Invoke-WebRequest -Uri "https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_windows_amd64.zip" -OutFile $Tool
+          $Hash = (Get-FileHash -Path $Tool -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($Hash -ne "ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f") {
+            throw "Syft archive checksum mismatch: $Hash"
+          }
+          $Dir = Join-Path $env:RUNNER_TEMP "syft"
+          Remove-Item $Dir -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -Path $Tool -DestinationPath $Dir -Force
+          $Exe = Join-Path $Dir "syft.exe"
+          if (-not (Test-Path $Exe -PathType Leaf)) { throw "syft.exe missing from archive" }
+          & $Exe version
+          if ($LASTEXITCODE -ne 0) { throw "Syft version check failed" }
+          Add-Content -Path $env:GITHUB_PATH -Value $Dir
+
+      - name: Generate CycloneDX SBOM (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Sbom = "Redoubt-$env:VERSION-windows-x86_64.zip.sbom.cdx.json"
+          syft scan "dir:dist\Redoubt" -o "cyclonedx-json=$Sbom"
+          if ($LASTEXITCODE -ne 0) { throw "SBOM generation failed" }
+          $Doc = Get-Content -Raw -Path $Sbom | ConvertFrom-Json
+          if ($Doc.bomFormat -ne "CycloneDX" -or -not $Doc.specVersion) {
+            throw "Invalid CycloneDX SBOM"
+          }
+          if ($null -eq $Doc.components) { throw "SBOM components missing" }
+          Write-Host "SBOM OK: $($Doc.components.Count) components"
+
       - name: Upload Windows ZIP artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-zip
-          path: Redoubt-${{ needs.validate.outputs.version }}-windows-x86_64.zip
+          path: |
+            Redoubt-${{ needs.validate.outputs.version }}-windows-x86_64.zip
+            Redoubt-${{ needs.validate.outputs.version }}-windows-x86_64.zip.sbom.cdx.json
           if-no-files-found: error
           retention-days: 14
 
@@ -460,15 +527,30 @@ jobs:
           set -euo pipefail
           APP="Redoubt-${VERSION}-x86_64.AppImage"
           ZIP="Redoubt-${VERSION}-windows-x86_64.zip"
+          APP_SBOM="${APP}.sbom.cdx.json"
+          ZIP_SBOM="${ZIP}.sbom.cdx.json"
           cd dist
-          [ -f "$APP" ] || { echo "::error::Missing $APP"; exit 1; }
-          [ -f "$ZIP" ] || { echo "::error::Missing $ZIP"; exit 1; }
+          for f in "$APP" "$ZIP" "$APP_SBOM" "$ZIP_SBOM"; do
+            [ -f "$f" ] || { echo "::error::Missing $f"; exit 1; }
+          done
           COUNT="$(find . -maxdepth 1 -type f | wc -l)"
-          if [ "$COUNT" -ne 2 ]; then
-            echo "::error::Expected exactly 2 downloaded artifacts, found $COUNT"
+          if [ "$COUNT" -ne 4 ]; then
+            echo "::error::Expected exactly 4 downloaded artifacts, found $COUNT"
             ls -la
             exit 1
           fi
+          python3 - "$APP_SBOM" "$ZIP_SBOM" <<'PY'
+          import json
+          import sys
+
+          for path in sys.argv[1:]:
+              sbom = json.load(open(path, encoding="utf-8"))
+              if sbom.get("bomFormat") != "CycloneDX" or not sbom.get("specVersion"):
+                  raise SystemExit(f"invalid CycloneDX SBOM: {path}")
+              if not isinstance(sbom.get("components"), list):
+                  raise SystemExit(f"SBOM components missing: {path}")
+              print(f"SBOM OK: {path} ({len(sbom['components'])} components)")
+          PY
 
           # Static inspection of the Windows ZIP (P4) from Linux as well.
           # Materialize the listing once: `unzip -Z1 | grep -q` can make grep exit
@@ -487,8 +569,8 @@ jobs:
           file "$TMP_EXE" | grep -Eq 'PE32\+.*x86-64'
           rm -f "$TMP_EXE"
 
-          sha256sum "$APP" "$ZIP" > SHA256SUMS
-          ../developers/p1_checksums.sh SHA256SUMS "$APP" "$ZIP"
+          sha256sum "$APP" "$ZIP" "$APP_SBOM" "$ZIP_SBOM" > SHA256SUMS
+          ../developers/p1_checksums.sh SHA256SUMS "$APP" "$ZIP" "$APP_SBOM" "$ZIP_SBOM"
           sha256sum -c SHA256SUMS
 
       - name: Upload release assets
@@ -497,7 +579,9 @@ jobs:
           name: release-assets
           path: |
             dist/Redoubt-${{ needs.validate.outputs.version }}-x86_64.AppImage
+            dist/Redoubt-${{ needs.validate.outputs.version }}-x86_64.AppImage.sbom.cdx.json
             dist/Redoubt-${{ needs.validate.outputs.version }}-windows-x86_64.zip
+            dist/Redoubt-${{ needs.validate.outputs.version }}-windows-x86_64.zip.sbom.cdx.json
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
@@ -547,7 +631,9 @@ jobs:
         with:
           subject-path: |
             release/Redoubt-${{ needs.validate.outputs.version }}-x86_64.AppImage
+            release/Redoubt-${{ needs.validate.outputs.version }}-x86_64.AppImage.sbom.cdx.json
             release/Redoubt-${{ needs.validate.outputs.version }}-windows-x86_64.zip
+            release/Redoubt-${{ needs.validate.outputs.version }}-windows-x86_64.zip.sbom.cdx.json
             release/SHA256SUMS
 
       - name: Stage SLSA provenance release asset
@@ -588,7 +674,9 @@ jobs:
               raise SystemExit(f"unexpected predicate type: {statement.get('predicateType')}")
           expected = {
               f"Redoubt-{version}-x86_64.AppImage",
+              f"Redoubt-{version}-x86_64.AppImage.sbom.cdx.json",
               f"Redoubt-{version}-windows-x86_64.zip",
+              f"Redoubt-{version}-windows-x86_64.zip.sbom.cdx.json",
               "SHA256SUMS",
           }
           actual = {subject["name"] for subject in statement.get("subject", [])}
@@ -604,8 +692,10 @@ jobs:
           set -euo pipefail
           APP="Redoubt-${VERSION}-x86_64.AppImage"
           ZIP="Redoubt-${VERSION}-windows-x86_64.zip"
+          APP_SBOM="${APP}.sbom.cdx.json"
+          ZIP_SBOM="${ZIP}.sbom.cdx.json"
           PROVENANCE="Redoubt-${VERSION}-provenance.intoto.jsonl"
-          for f in "$APP" "$ZIP" SHA256SUMS "$PROVENANCE"; do
+          for f in "$APP" "$ZIP" "$APP_SBOM" "$ZIP_SBOM" SHA256SUMS "$PROVENANCE"; do
             [ -f "release/$f" ] || { echo "::error::Missing release/$f"; exit 1; }
           done
 
@@ -614,7 +704,7 @@ jobs:
             exit 1
           fi
 
-          ARGS=(release create "$TAG" "release/$APP" "release/$ZIP" "release/SHA256SUMS" "release/$PROVENANCE"
+          ARGS=(release create "$TAG" "release/$APP" "release/$APP_SBOM" "release/$ZIP" "release/$ZIP_SBOM" "release/SHA256SUMS" "release/$PROVENANCE"
                 --title "$TAG" --verify-tag --notes-file RELEASE_NOTES.md)
           case "$TAG" in
             *-rc.*) ARGS+=(--prerelease) ;;
