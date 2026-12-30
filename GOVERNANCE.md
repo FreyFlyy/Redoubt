@@ -17,7 +17,7 @@ The following table identifies project members with privileged access to sensiti
 
 The identity of the Continuity Delegate is intentionally kept confidential for privacy and security reasons. Their designation, authorization, and access arrangements are maintained privately.
 
-External contributors who submit Pull Requests or Issues without repository write or administrative privileges do not have access to privileged resources and are therefore not listed in this registry.
+External contributors who submit Pull Requests or Issues without repository write or administrative privileges do not have access to privileged resources and are therefore not listed in this registry. The handling, access rules, and rotation of secrets and credentials are defined in [`SECRETS.md`](./SECRETS.md).
 
 ## Decision-Making Process
 
