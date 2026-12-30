@@ -487,13 +487,8 @@ The same contact operations are still available from the command line:
 
 ## Roadmap
 
-### V2.x (Current maintenance & hardening — 2026–2027)
-
-- Continued bug fixes, regression testing, and supply-chain hardening (`pip-audit`, `bandit`, SonarCloud, SLSA attestations, CycloneDX SBOMs).
+- Continuing bug fixes, regression testing, and supply-chain hardening (`pip-audit`, `bandit`, SonarCloud, SLSA attestations, CycloneDX SBOMs).
 - Property-based fuzzing for wire packet parsing and protocol validation.
-
-### V3.0.0: System-level improvements (Planned)
-
 - Rewrite security-critical components in a memory-safe language (e.g., Rust).
 - Migration to post-quantum cryptographic algorithms.
 - Improved protection of sensitive material in RAM.
