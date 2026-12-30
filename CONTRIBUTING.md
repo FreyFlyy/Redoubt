@@ -254,7 +254,7 @@ Signed-off-by: Your Name <your.email@example.com>
 
 Security vulnerabilities **must not** be disclosed through public GitHub issues or Pull Requests before being responsibly reported.
 
-Please follow the instructions in [SECURITY.md](SECURITY.md) when reporting security vulnerabilities.
+Please follow the instructions in [SECURITY.md](SECURITY.md) when reporting security vulnerabilities. Project secrets and credentials must be handled according to [SECRETS.md](SECRETS.md).
 
 ## 7. Development and Release Policy
 

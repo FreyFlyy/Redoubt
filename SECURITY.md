@@ -95,6 +95,12 @@ Do not test against other people's Redoubt instances without their explicit cons
 
 ---
 
+## Secrets and credentials
+
+How project secrets, CI/CD credentials, and the release signing key are stored, accessed, and rotated is defined in [`SECRETS.md`](./SECRETS.md).
+
+---
+
 ## Dependency monitoring
 
 Pinned dependencies are audited with pip-audit weekly, on dependency changes and on every release. Dependabot alerts and security updates are enabled; routine version-update PRs are disabled in `.github/dependabot.yml` with `open-pull-requests-limit: 0`. Security-update PRs must regenerate the pinned SHA-256 hashes and pass CI. Exploitable vulnerabilities are fixed by updating the affected dependency; findings considered unexploitable are documented with a justification. Dependabot has no deprecation filter; deprecated dependencies are reviewed manually when upstream announces them.

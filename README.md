@@ -517,6 +517,7 @@ For additional implementation details, governance, and policies, see:
 - [QUICK_START.md](./QUICK_START.md): Step-by-step first-run guide (install, identity, contact pairing, first message).
 - [ARCHITECTURE.md](./ARCHITECTURE.md): System design, cryptographic primitives, wire protocol, threat limits, and CI pipelines.
 - [SECURITY.md](./SECURITY.md): Supported versions and private vulnerability reporting process.
+- [SECRETS.md](./SECRETS.md): Policy for storing, accessing, and rotating project secrets and credentials.
 - [GOVERNANCE.md](./GOVERNANCE.md): Single-maintainer governance model, roles, and decision-making process.
 - [CONTRIBUTING.md](./CONTRIBUTING.md): Development setup, testing rules, DCO, and Pull Request workflow.
 - [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md): Community standards and enforcement policy.
