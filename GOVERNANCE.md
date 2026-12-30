@@ -11,13 +11,32 @@ Redoubt operates under a **single-maintainer (Benevolent Dictator) governance mo
 
 The following table identifies project members with privileged access to sensitive repository resources, including repository administration, branch protection, CI/CD secrets, release management, and private security advisories.
 
-| GitHub Handle | Name | Role | Access Scope |
-|---|---|---|---|
-| `@FreyFlyy` | Francesco Scolz | Project Maintainer | Full administrative access, CI/CD secrets, release publishing, and security advisories |
+| GitHub Handle | Name | Role | Access Scope | Approved by | Approval date / reference | Review date / outcome |
+|---|---|---|---|---|---|---|
+| `@FreyFlyy` | Francesco Scolz | Project Maintainer (Founding Owner) | Full administrative access, CI/CD secrets, release publishing, and security advisories | Founding maintainer (self) | 2026-10-30 (initial commit `3f404a4`) | No expiration (founding owner); first annual review due 2027-10-30 |
 
-The identity of the Continuity Delegate is intentionally kept confidential for privacy and security reasons. Their designation, authorization, and access arrangements are maintained privately.
+The identity of the Continuity Delegate is intentionally kept confidential for privacy and security reasons. Their designation, authorization, and access arrangements are maintained privately. Emergency succession is exempt from prior approval as described under "Granting Privileged Access"; the delegate's pre-designation and the succession event, its trigger, justification, and resulting access MUST be recorded as required in this document.
 
 External contributors who submit Pull Requests or Issues without repository write or administrative privileges do not have access to privileged resources and are therefore not listed in this registry. The handling, access rules, and rotation of secrets and credentials are defined in [`SECRETS.md`](./SECRETS.md).
+
+## Granting Privileged Access
+
+No collaborator is granted escalated permissions to sensitive resources (such as write or administrative repository access, merge approval, CI/CD secrets, release publishing, or security advisory access) without prior review and explicit approval by the **Project Maintainer**.
+
+Before granting access, the maintainer MUST:
+
+- Review the collaborator's contribution history and conduct in the project;
+- Verify the collaborator's identity;
+- Document the justification, approved scope, approver, approval date or a link to the approval, and least-privilege access level in the Privileged Access Registry; and
+- Grant only the minimum permissions required for the approved role.
+
+Privileged access MUST be reviewed at least once every 12 months, and whenever the collaborator's role changes, access is no longer needed, or the collaborator leaves the project; access MUST be revoked promptly when it is no longer needed or when the collaborator leaves the project. The Project Maintainer reviews contributors' access. The Project Maintainer's own access MUST also be reviewed at the same cadence; this review MAY be self-reviewed or performed by an independent reviewer named in the private continuity record. The review date, reviewer, and outcome MUST be recorded in the Privileged Access Registry (or in the private continuity record where confidentiality requires it). The founding Project Maintainer's (`@FreyFlyy`) Owner access does not expire because it is the founding owner role; the annual review records the outcome but does not terminate or expire that ownership access.
+
+Emergency succession access for the Continuity Delegate **is** exempt from prior approval, as the original maintainer, in a case of emergency succession, is unable to work and, for this reason, the Continuity Delegate will be given full power and access to the repository as **Owner**.
+
+This exemption is based on a prior private agreement between the original maintainer and the Continuity Delegate, under which the delegate is pre-designated and pre-authorized to assume ownership and full access if the maintainer becomes unable to act.
+
+Before activating emergency succession access, the Continuity Delegate MUST verify the trigger: either verifiable evidence of the maintainer's death or incapacitation, or the maintainer's inability to act confirmed by documented attempts to contact them through all designated private channels for at least 14 consecutive days. The verification MUST be documented with a witness named in the private continuity record. Within 7 days of activation, the Continuity Delegate MUST record the succession event, its trigger and verification, justification, and the resulting access in the Privileged Access Registry (or in the private continuity record where confidentiality requires it). After the emergency ends, the succession event and resulting access MUST be reviewed within 30 days, with the review date and outcome recorded in the same location.
 
 ## Decision-Making Process
 
