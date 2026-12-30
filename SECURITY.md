@@ -11,7 +11,7 @@ For what the project does and does not protect against, read the [Security model
 Redoubt supports the latest major release line (currently v2.x.x), including its minor and patch releases.
 
 - **Scope of support:** security fixes, bug fixes, compatibility fixes, and documentation corrections for supported releases.
-- **Duration of support:** each major release line (`vX.y.z`) is guaranteed support until the next major stable OR pre-release is published, or for 3 months from its publication if no new major stable OR pre-release is published, whichever comes first. Pre-releases (`vX.Y.Z-rc.N`) are preview releases and are supported only until the corresponding stable release is published, or for 3 months from its publication if no stable release is published.
+- **Duration of support:** each major release line (`vX.y.z`) is guaranteed support until the next major (stable OR pre-release, either) is published, or for 3 months from its publication if no new major (stable OR pre-release, either) is published, whichever comes first. Pre-releases (`vX.Y.Z-rc.N`) are preview releases and are supported only until the corresponding stable release is published, or for 3 months from its publication if no stable release is published.
 - **Obtaining support:** general questions, bug reports, and feature requests can be submitted through [GitHub Issues](https://github.com/FreyFlyy/Redoubt/issues); security vulnerabilities must be reported privately as described below. Support is provided on a best-effort basis by the project maintainer, without a guaranteed response time or SLA. 
 
 ---
