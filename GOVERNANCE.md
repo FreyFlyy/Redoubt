@@ -11,11 +11,11 @@ Redoubt operates under a **single-maintainer (Benevolent Dictator) governance mo
 
 The following table identifies project members with privileged access to sensitive repository resources, including repository administration, branch protection, CI/CD secrets, release management, and private security advisories.
 
-| GitHub Handle | Name | Role | Access Scope |
-|---|---|---|---|
-| `@FreyFlyy` | Francesco Scolz | Project Maintainer | Full administrative access, CI/CD secrets, release publishing, and security advisories |
+| GitHub Handle | Name | Role | Access Scope | Approved by | Approval date / reference |
+|---|---|---|---|---|---|
+| `@FreyFlyy` | Francesco Scolz | Project Maintainer | Full administrative access, CI/CD secrets, release publishing, and security advisories | Founding maintainer (self) | 2026-10-30 (initial commit `3f404a4`) |
 
-The identity of the Continuity Delegate is intentionally kept confidential for privacy and security reasons. Their designation, authorization, and access arrangements are maintained privately.
+The identity of the Continuity Delegate is intentionally kept confidential for privacy and security reasons. Their designation, authorization, approval, and access arrangements are maintained privately, and MUST be recorded before privileged access is provisioned, including the approver, approval date or reference, justification, and approved scope.
 
 External contributors who submit Pull Requests or Issues without repository write or administrative privileges do not have access to privileged resources and are therefore not listed in this registry. The handling, access rules, and rotation of secrets and credentials are defined in [`SECRETS.md`](./SECRETS.md).
 
@@ -27,9 +27,14 @@ Before granting access, the maintainer MUST:
 
 - Review the collaborator's contribution history and conduct in the project;
 - Verify the collaborator's identity;
-- Document the justification, approved scope, and least-privilege access level in the Privileged Access Registry
+- Document the justification, approved scope, approver, approval date or a link to the approval, and least-privilege access level in the Privileged Access Registry; and
+- Grant only the minimum permissions required for the approved role.
 
-Privileged access MUST be reviewed periodically and revoked promptly when it is no longer needed or when the collaborator leaves the project. Emergency succession access for the Continuity Delegate follows the procedure in this document and is subject to the same review and least-privilege requirements once the emergency is resolved. 
+Privileged access MUST be reviewed by the Project Maintainer at least once every 12 months, and whenever the collaborator's role changes, access is no longer needed, or the collaborator leaves the project; access MUST be revoked promptly when it is no longer needed or when the collaborator leaves the project.
+
+Emergency succession access for the Continuity Delegate **is** exempt from prior approval, as the original maintainer, in a case of emergency succession, is unable to work and, for this reason, the Continuity Delegate will be given full power and access to the repository as **Owner**.
+
+This exemption is based on a prior private agreement between the original maintainer and the Continuity Delegate, under which the delegate is pre-designated and pre-authorized to assume ownership and full access if the maintainer becomes unable to act.
 
 ## Decision-Making Process
 
