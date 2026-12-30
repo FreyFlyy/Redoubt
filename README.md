@@ -200,17 +200,19 @@ The installer verifies the latest AppImage against `SHA256SUMS`, installs it and
 
 ### Install with pipx (Linux and Windows)
 
-Requires Python 3.12+, Git and [pipx](https://pipx.pypa.io).
+Requires Python 3.12+ and [pipx](https://pipx.pypa.io).
 
 ```bash
-pipx install "git+https://github.com/FreyFlyy/Redoubt@vX.Y.Z"
+pipx install redoubt-messenger
 redoubt
 ```
+
+The PyPI distribution is named `redoubt-messenger`; the installed command remains `redoubt`. Inside a virtual environment you can also run `pip install redoubt-messenger`.
 
 To uninstall:
 
 ```bash
-pipx uninstall redoubt
+pipx uninstall redoubt-messenger
 ```
 
 Uninstalling keeps your data. To permanently delete your identity, contacts and messages, remove the `.redoubt` folder in your home directory. If you also used the install script, that folder contains the installed program too.

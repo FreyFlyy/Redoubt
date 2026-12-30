@@ -8,7 +8,7 @@ requires = [
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "redoubt"
+name = "redoubt-messenger"
 version = "2.3.5"
 description = "A peer-to-peer messaging app with end-to-end message encryption and hardened client runtime"
 readme = "README.md"
@@ -21,6 +21,12 @@ dependencies = [
     "textual>=8.2.8",
     "rich>=13.0.0"
 ]
+
+[project.urls]
+Homepage = "https://github.com/FreyFlyy/Redoubt"
+Repository = "https://github.com/FreyFlyy/Redoubt"
+Issues = "https://github.com/FreyFlyy/Redoubt/issues"
+Changelog = "https://github.com/FreyFlyy/Redoubt/releases"
 
 [project.scripts]
 redoubt = "redoubt.app:main"

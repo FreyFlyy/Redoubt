@@ -10,7 +10,7 @@ Choose one of the installation methods in [README.md#installation](./README.md#i
 
 - **Windows:** run the PowerShell installer from the README.
 - **Linux:** run the AppImage installer command from the README.
-- **pipx (Linux and Windows):** install a tagged release with `pipx install "git+https://github.com/FreyFlyy/Redoubt@vX.Y.Z"`, then run `redoubt`.
+- **pipx (Linux and Windows):** install the published package with `pipx install redoubt-messenger`, then run `redoubt`.
 - **Manual:** download the latest release asset from [GitHub Releases](https://github.com/FreyFlyy/Redoubt/releases) and launch it.
 
 ## 2. Launch Redoubt and create your identity
