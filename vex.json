@@ -1,0 +1,9 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/FreyFlyy/Redoubt/blob/main/vex.json",
+  "author": "Redoubt contributors",
+  "timestamp": "2026-12-30T00:00:00Z",
+  "version": 1,
+  "tooling": "manual",
+  "statements": []
+}

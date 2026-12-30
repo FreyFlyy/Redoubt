@@ -111,7 +111,7 @@ How project secrets, CI/CD credentials, and the release signing key are stored, 
 
 ## Dependency monitoring
 
-Pinned dependencies are audited with pip-audit weekly, on dependency changes and on every release. Dependabot alerts and security updates are enabled; routine version-update PRs are disabled in `.github/dependabot.yml` with `open-pull-requests-limit: 0`. Security-update PRs must regenerate the pinned SHA-256 hashes and pass CI. Exploitable vulnerabilities are fixed by updating the affected dependency; findings considered unexploitable are documented with a justification. Dependabot has no deprecation filter; deprecated dependencies are reviewed manually when upstream announces them.
+Pinned dependencies are audited with pip-audit weekly, on dependency changes and on every release. Dependabot alerts and security updates are enabled; routine version-update PRs are disabled in `.github/dependabot.yml` with `open-pull-requests-limit: 0`. Security-update PRs must regenerate the pinned SHA-256 hashes and pass CI. Exploitable vulnerabilities are fixed by updating the affected dependency; findings considered unexploitable are recorded in the project OpenVEX document [`vex.json`](./vex.json) with their exploitability status, justification, and mitigation or non-exploitability rationale. The VEX document is reviewed during the same weekly, dependency-change, and release audits, and each statement identifies the vulnerability, affected component/version, status, and impact statement. Dependabot has no deprecation filter; deprecated dependencies are reviewed manually when `.github/workflows/deprecation-check.yml` announces them.
 
 ---
 
