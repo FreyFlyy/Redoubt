@@ -34,7 +34,7 @@ jobs:
       - name: Audit pinned dependencies
         run: |
           status=0
-          for f in requirements.txt packaging/constraints-linux.txt packaging/constraints-windows.txt; do
+          for f in requirements.txt requirements-pypi.txt packaging/constraints-linux.txt packaging/constraints-windows.txt; do
             echo "== $f"
             pip-audit -r "$f" || status=1
           done

@@ -36,8 +36,9 @@ PART A — RELEASE CANDIDATE (RC).  Repeat with rc.1, rc.2, ... until one is VAL
   1 Prepare on prepare/vX.Y.Z-rc.N + validate locally  →  PR (PR_a_release.sh)  →  merge
   →  2 Tag RC on the merged main (push starts the workflow)
   →  3 CI: validate tag/versions → tests → security scans
-        → build Linux AppImage + Windows ZIP → static checks → SHA256SUMS
+        → build Linux AppImage + Windows ZIP + Python sdist/wheel → static checks → SHA256SUMS
         → publish the Pre-release with the four assets automatically
+        (RC tags do not publish to PyPI)
   →  4–5 YOU inspect the workflow run and the published Pre-release
   →  6 YOU verify the published files on Linux and Windows
   →  7 YOU declare VALIDATED + freeze
@@ -45,8 +46,8 @@ PART A — RELEASE CANDIDATE (RC).  Repeat with rc.1, rc.2, ... until one is VAL
 
 PART B — STABLE.  Only from a VALIDATED RC
   8 ONE version-only commit via PR (PR_a_release.sh, squash merge) → 9 Tag stable via promote_rc_to_stable.sh
-  →  10–11 CI builds, checks, writes SHA256SUMS and publishes the stable Release automatically
-  →  12 YOU inspect the workflow run and the published stable Release
+  →  10–11 CI builds, checks, writes SHA256SUMS, publishes the stable Release and publishes redoubt-messenger to PyPI automatically
+  →  12 YOU inspect the workflow run, the published stable Release and the PyPI release
   →  13 YOU verify the published files  →  VERIFIED
   →  14 Optional post-tag non-core updates (one or more commits), merged into main through a PR
         any release failure  →  F2 (BROKEN, or infrastructure retry)  →  new version, back to 1
@@ -57,7 +58,7 @@ Why two parts: the RC is the rehearsal. It proves a commit can be built, publish
 ### 0.4. How the CI is started (read this once)
 
 - The release workflow (`.github/workflows/build-release.yml`) runs **automatically on every tag push matching `v*`** (candidate and stable tags alike). It can also be started manually with `workflow_dispatch` by supplying an existing tag.
-- Pushing the tag starts the **whole pipeline**: tag/version validation → test suite → security scans (`pip-audit`, `bandit`) → Linux AppImage build → Windows ZIP build → static checks and `SHA256SUMS` → creation of the GitHub Release with the four assets attached.
+- Pushing the tag starts the **whole pipeline**: tag/version validation → test suite → security scans (`pip-audit`, `bandit`) → Linux AppImage build → Windows ZIP build → Python sdist/wheel build → static checks and `SHA256SUMS` → creation of the GitHub Release with the four assets attached. On stable tags only, after the GitHub Release exists, `publish-pypi` uploads the verified Python distributions to PyPI as `redoubt-messenger` via Trusted Publishing (OIDC); RC tags build the distributions but do not upload them.
 - If any job fails before the `publish` job, **no Release is created**. If a Release for that tag already exists, the `publish` job refuses to modify or overwrite it.
 - The tag name, the Release title and the project version all coincide:
 
@@ -130,6 +131,7 @@ Why two parts: the RC is the rehearsal. It proves a commit can be built, publish
 - [ ] **Linux verification machine**: Ubuntu 22.04 x86_64 (**glibc 2.35**; a VM or container is fine) to run the published AppImage through P3/S1–S7. Check: `ldd --version | head -1` → ends in `2.35`.
 - [ ] **Windows verification machine**: Windows 10 22H2 x86_64 to run the published ZIP through P5/S1–S7.
 - [ ] Linux tools: `sha256sum`, `file`, `objdump` (package `binutils`), `unzip`.
+- [ ] **PyPI Trusted Publisher** configured once for the project `redoubt-messenger`: GitHub owner `FreyFlyy`, repository `Redoubt`, workflow filename `build-release.yml`, environment `pypi`. For the first release, add it as a pending publisher on PyPI; no API token or repository secret is needed. Create the GitHub `pypi` environment (optionally with required reviewers).
 - [ ] Builds are executed by GitHub Actions in `.github/workflows/build-release.yml`; the maintainer does not need local Linux/Windows build machines for the release pipeline.
 
 ### 1.2. Project values that must be written down once
@@ -300,8 +302,10 @@ A later success never erases this record.
   - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt --skip B104` (all severities);
   - `build-linux`: AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and hashed requirements) + P2 static checks (glibc ≤ 2.35);
   - `build-windows`: ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, hashed requirements) + P4 structure/hygiene/PE x86_64 checks;
+  - `build-pypi`: sdist and wheel from the tagged commit (Python 3.12.16, hashed `requirements-pypi.txt`, `python -m build --no-isolation`) + metadata/content checks; uploads the `pypi-dist` artifact;
   - `package`: downloads both artifacts, verifies ZIP structure and PE architecture, writes `SHA256SUMS`, runs P1;
-  - `publish`: creates a signed SLSA v1 build provenance attestation for the AppImage, ZIP and `SHA256SUMS`, stages it as `Redoubt-X.Y.Z-rc.N-provenance.intoto.jsonl`, then creates the GitHub Pre-release on the existing tag (title = tag, notes = `RELEASE_NOTES.md`, assets = AppImage, ZIP, `SHA256SUMS`, provenance, `--prerelease`). It refuses if a Release for the tag already exists.
+  - `publish`: creates a signed SLSA v1 build provenance attestation for the AppImage, ZIP and `SHA256SUMS`, stages it as `Redoubt-X.Y.Z-rc.N-provenance.intoto.jsonl`, then creates the GitHub Pre-release on the existing tag (title = tag, notes = `RELEASE_NOTES.md`, assets = AppImage, ZIP, `SHA256SUMS`, provenance, `--prerelease`). It refuses if a Release for the tag already exists;
+  - `publish-pypi`: skipped for `-rc.*` tags.
 - [ ] **3.3** Candidate artifacts are:
   - `Redoubt-X.Y.Z-rc.N-x86_64.AppImage`
   - `Redoubt-X.Y.Z-rc.N-windows-x86_64.zip`
@@ -320,7 +324,7 @@ A later success never erases this record.
   gh run view <workflow-run-id>
   ```
 - [ ] **4.2** Confirm the run is for **your exact tag and commit** (tag name and commit hash in the run header).
-- [ ] **4.3** Confirm every mandatory job succeeded: `validate`, `test`, `security`, `build-linux`, `build-windows`, `package`, `publish`.
+- [ ] **4.3** Confirm every mandatory job succeeded: `validate`, `test`, `security`, `build-linux`, `build-windows`, `build-pypi`, `package`, `publish` (`publish-pypi` is skipped for RC tags).
 - [ ] **4.4** Open and read the `test` job log/report yourself (exit code alone is not enough): 0 failed, 0 errors, no unexpected `XPASS`, every `XFAIL`/skip documented, complete suite ran. Also inspect the `security` and asset-check logs.
 - [ ] **4.5** If any mandatory job failed or could not be established → **F1**. If the failure happened before `publish`, no Release exists; record it in the GitHub issue for the tag. If the Pre-release exists, mark it abandoned in its description as required by F1.
 
@@ -362,7 +366,7 @@ A later success never erases this record.
 *Goal: declare that this RC passed everything and lock it.*
 
 - [ ] **7.1 Confirm all conditions are true:**
-  - [ ] The automated workflow (`validate`, `test`, `security`, `build-linux`, `build-windows`, `package`, `publish`) succeeded for the exact candidate tag and commit.
+  - [ ] The automated workflow (`validate`, `test`, `security`, `build-linux`, `build-windows`, `build-pypi`, `package`, `publish`) succeeded for the exact candidate tag and commit (`publish-pypi` is skipped for RC tags).
   - [ ] Phase 5 Stage 1–3 checks passed.
   - [ ] The Pre-release contains exactly the four required assets attached by the workflow and unchanged since.
   - [ ] Published checksums match the published `SHA256SUMS`.
@@ -469,9 +473,11 @@ A later success never erases this record.
   - `security`: `pip-audit -r requirements.txt` and `bandit -r redoubt --skip B104` (all severities);
   - `build-linux`: stable AppImage from the tagged commit (Ubuntu 22.04, Python 3.12.16, pinned appimagetool 1.9.1 and hashed requirements) + P2 static checks (glibc ≤ 2.35);
   - `build-windows`: stable ZIP from the tagged commit (`windows-2022`, Python 3.12.10, PyInstaller `--onedir`, hashed requirements) + P4 checks (structure `redoubt/Redoubt.exe` + `redoubt/_internal/...`, hygiene, PE x86_64);
+  - `build-pypi`: stable sdist and wheel from the tagged commit (Python 3.12.16, hashed `requirements-pypi.txt`, `python -m build --no-isolation`) + metadata/content checks;
   - `package`: verifies the ZIP from Linux, writes `SHA256SUMS`, runs P1.
   - `publish`: creates the signed SLSA provenance asset and attaches it with the other assets.
-  - Stable artifacts: `Redoubt-X.Y.Z-x86_64.AppImage`, `Redoubt-X.Y.Z-windows-x86_64.zip`, `SHA256SUMS`, `Redoubt-X.Y.Z-provenance.intoto.jsonl`; **no `-rc` anywhere**; the checkout is the stable tag.
+  - `publish-pypi`: downloads `pypi-dist` and publishes the sdist and wheel to PyPI (`redoubt-messenger`) in the `pypi` environment using `pypa/gh-action-pypi-publish` pinned to a full commit SHA and OIDC Trusted Publishing (`id-token: write` only; no API token).
+  - Stable artifacts: `Redoubt-X.Y.Z-x86_64.AppImage`, `Redoubt-X.Y.Z-windows-x86_64.zip`, `SHA256SUMS`, `Redoubt-X.Y.Z-provenance.intoto.jsonl`; **no `-rc` anywhere**; the checkout is the stable tag. PyPI receives the sdist and wheel for the same commit/version (`redoubt-messenger`).
 - [ ] **10.3** If any job before `publish` fails, no Release is created → **F2**. The tag is already pushed and immutable; `X.Y.Z` stays consumed.
 
 ## Phase 11 — Automatic stable Release publication  **[CI]**
@@ -486,13 +492,14 @@ A later success never erases this record.
   - [ ] marked as **latest** by the workflow (`--latest`).
 - [ ] **11.2** If a Release for `vX.Y.Z` already exists, the `publish` job fails and refuses to modify or re-upload assets. Never add, replace or remove assets manually.
 - [ ] **11.3** The stable Release is public as soon as the workflow publishes it; the manual phase 13 verification is still required before the verdict `VERIFIED`. Any failure after publication → **F2**.
+- [ ] **11.4** When the GitHub Release has been created, `publish-pypi` publishes the same stable version to PyPI as `redoubt-messenger` via Trusted Publishing. Check the PyPI release page and the PEP 740 attestations on the uploaded files. RC tags are not published to PyPI.
 
 ## Phase 12 — Check the stable workflow run and published Release  **[YOU]**
 
 *Goal: confirm the automated pipeline succeeded for the stable tag and that the published Release is consistent.*
 
 - [ ] The run belongs to your stable tag and commit (note the run id from `gh run list`).
-- [ ] `validate`, `test`, `security`, `build-linux`, `build-windows`, `package`, `publish` all succeeded.
+- [ ] `validate`, `test`, `security`, `build-linux`, `build-windows`, `build-pypi`, `package`, `publish`, `publish-pypi` all succeeded.
 - [ ] Tag format valid and tag **annotated and signed**; both version files equal `X.Y.Z`.
 - [ ] The complete automated test suite passed on the stable tag's commit; security scans passed.
 - [ ] Automated asset checks passed: stable names with no `-rc`, x86_64, `redoubt/Redoubt.exe` + `redoubt/_internal/...`, hygiene, glibc ceiling ≤ 2.35, `SHA256SUMS` valid.
@@ -780,7 +787,7 @@ These are defined once so the phases do not repeat them. The commands are sugges
 - [ ] **P7.3 Windows build**: `build-windows` runs on GitHub-hosted `windows-2022` (Windows Server 2022; for exact Windows 10 22H2 a self-hosted runner is required) with Python exactly 3.12.10 and hashed `packaging/constraints-windows.txt`. It runs `packaging/build-windows.ps1` with PyInstaller `--onedir` and produces `Redoubt-<VER>-windows-x86_64.zip` containing `redoubt/Redoubt.exe` and `redoubt/_internal/...`.
 - [ ] **P7.4 Embedded build info** *(proposed; not implemented)*: artifacts do not currently embed a build-info file; the workflow run log and `pip freeze` output provide the toolchain/dependency traceability.
 - [ ] **P7.5 Static checks**: `build-linux` runs `developers/p2_appimage.sh` (x86_64, extraction, hygiene, glibc ceiling 2.35); `build-windows` checks ZIP structure, hygiene and PE x86_64; `package` re-checks the ZIP from Linux.
-- [ ] **P7.6 `SHA256SUMS` and provenance**: `package` computes `sha256sum` for the AppImage and ZIP, writes `SHA256SUMS`, verifies it with `developers/p1_checksums.sh`, and uploads the `release-assets` workflow artifact. `publish` generates the signed SLSA v1 provenance attestation via `actions/attest-build-provenance`, stages it as `Redoubt-<version>-provenance.intoto.jsonl`, and attaches exactly the AppImage, ZIP, `SHA256SUMS` and provenance to the Release.
+- [ ] **P7.6 `SHA256SUMS` and provenance**: `package` computes `sha256sum` for the AppImage and ZIP, writes `SHA256SUMS`, verifies it with `developers/p1_checksums.sh`, and uploads the `release-assets` workflow artifact. `publish` generates the signed SLSA v1 provenance attestation via `actions/attest-build-provenance`, stages it as `Redoubt-<version>-provenance.intoto.jsonl`, and attaches exactly the AppImage, ZIP, `SHA256SUMS` and provenance to the Release. For stable tags, `publish-pypi` then publishes the verified sdist and wheel to PyPI with Trusted Publishing and PyPI attestations.
 - [ ] **P7.7 Manual smoke tests**: the workflow does **not** run S1–S7. Run **P3** (AppImage on glibc 2.35) and **P5** (Windows ZIP) on the published files in phase 6 (RC) or phase 13 (stable).
 - [ ] **P7.8 Build record** *(optional)*: the workflow records tag, commit, run id, runner OS, Python versions and dependency versions in its logs. If you want a summary in the Release description, add it manually without touching tag or assets.
 - [ ] **P7.9 Failure**: any job failing before `publish` means no Release is created → **F1** (candidate) or **F2** (stable), depending on tag type. A failed check is not repeated until it passes (rule 2); the only retry allowed is the infrastructure retry of F2.3.
@@ -796,7 +803,7 @@ Releasing `2.3.0`:
 3. `rc.3`: after its release PR is merged, tag and push `v2.3.0-rc.3`; the workflow passes all jobs and publishes the Pre-release with the four assets. Phase 6 on the downloaded files passes. `rc.3` = VALIDATED, frozen.
 4. Phase 8: on `prepare/v2.3.0` set versions `2.3.0` and the final notes, run `./developers/PR_a_release.sh 2.3.0`, squash merge.
 5. Phase 9: run `./developers/promote_rc_to_stable.sh v2.3.0-rc.3`. It checks the merged commit, then creates and pushes the signed annotated tag `v2.3.0` with `Validated-RC: v2.3.0-rc.3`.
-6. Phases 10–11: the tag push starts the workflow, which tests, scans, builds both stable artifacts, writes and verifies `SHA256SUMS`, and publishes the stable Release `v2.3.0` (not pre-release, marked latest) with the four assets.
+6. Phases 10–11: the tag push starts the workflow, which tests, scans, builds both stable artifacts and the Python sdist/wheel, writes and verifies `SHA256SUMS`, publishes the stable Release `v2.3.0` (not pre-release, marked latest) with the four assets, and publishes `redoubt-messenger` 2.3.0 to PyPI via Trusted Publishing.
 7. Phase 12: you inspect the workflow run and the published Release.
 8. Phase 13: you download the published files, run P1/P2/P3/P4/P5; all pass → `VERIFIED`.
 9. Optional phase 14: after `VERIFIED`, compliant non-core documentation commits may be made under the allowlist. The tag and published assets remain unchanged.

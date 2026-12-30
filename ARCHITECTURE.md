@@ -319,7 +319,7 @@ Secure memory reduces exposure to offline forensics and accidental core dumps. I
 
 ## CI/CD workflows
 
-Repository automation is defined in `.github/workflows/`. Third-party GitHub Actions are pinned to full commit SHAs. Python dependencies are pinned to exact versions and SHA-256 hashes in the committed requirements files (`requirements-dev.txt`, `requirements-lint.txt`, `requirements-security.txt`, `requirements-fuzz.txt`, `packaging/constraints-linux.txt`, `packaging/constraints-windows.txt`) and installed with `--require-hashes`; Linux test/build installs also use `--only-binary :all:`.
+Repository automation is defined in `.github/workflows/`. Third-party GitHub Actions are pinned to full commit SHAs. Python dependencies are pinned to exact versions and SHA-256 hashes in the committed requirements files (`requirements-dev.txt`, `requirements-lint.txt`, `requirements-security.txt`, `requirements-fuzz.txt`, `requirements-pypi.txt`, `packaging/constraints-linux.txt`, `packaging/constraints-windows.txt`) and installed with `--require-hashes`; Linux test/build installs also use `--only-binary :all:`.
 
 ### PR Tests (`.github/workflows/pr_tests.yml`)
 
@@ -365,7 +365,7 @@ Runs as a separate workflow from `PR Tests` and release builds, and also runs on
 - `pull_request`: runs when a pull request changes dependency inputs matching `requirements*.txt`, `pyproject.toml`, or `packaging/constraints-*.txt`.
 - `workflow_dispatch`: manual run.
 
-**Executed commands:** after checking out the repository with `persist-credentials: false`, it installs the pinned scanners from hashed `requirements-security.txt` with `pip install --only-binary :all: --require-hashes`, then runs `pip-audit -r` against `requirements.txt`, `packaging/constraints-linux.txt`, and `packaging/constraints-windows.txt`, followed by `pip-audit .` to audit the version ranges declared in `pyproject.toml` as resolved today. Every audit is attempted even if an earlier one fails, and the job exits non-zero if any audit reported findings.
+**Executed commands:** after checking out the repository with `persist-credentials: false`, it installs the pinned scanners from hashed `requirements-security.txt` with `pip install --only-binary :all: --require-hashes`, then runs `pip-audit -r` against `requirements.txt`, `requirements-pypi.txt`, `packaging/constraints-linux.txt`, and `packaging/constraints-windows.txt`, followed by `pip-audit .` to audit the version ranges declared in `pyproject.toml` as resolved today. Every audit is attempted even if an earlier one fails, and the job exits non-zero if any audit reported findings.
 
 ### Ruff linting and formatting
 
@@ -395,10 +395,11 @@ validate
  ├── test ──────┐
  └── security ──┤
                 ├── build-linux ───┐
-                └── build-windows ─┴── package ── publish
+                ├── build-windows ─┴── package ── publish ── publish-pypi
+                └── build-pypi ──────────────────────────────┘
 ```
 
-`test` and `security` run in parallel after `validate`; both artifact builds need `validate`, `test` and `security`; `package` needs `validate` and both builds; `publish` needs `validate` and `package`.
+`test` and `security` run in parallel after `validate`; `build-linux`, `build-windows` and `build-pypi` need `validate`, `test` and `security`; `package` needs `validate` and both binary builds; `publish` needs `validate` and `package`; `publish-pypi` needs `validate`, `build-pypi` and `publish` and runs only for stable tags.
 
 **Jobs:**
 
@@ -409,6 +410,8 @@ validate
 - `build-windows` (`Build Windows ZIP`, needs `validate`, `test`, `security`): on `windows-2022` with Python `3.12.10` x64, runs `packaging/build-windows.ps1` which installs hashed `packaging/constraints-windows.txt` with `--require-hashes`, then installs the project itself with `--no-deps --no-build-isolation`, verifies ZIP structure (`redoubt/Redoubt.exe`, `redoubt/_internal/...`), hygiene (no `__pycache__`, `*.pyc`, `*.pyo`, `.pytest_cache`) and x86_64 PE architecture, and uploads `Redoubt-<version>-windows-x86_64.zip` as the `windows-zip` artifact (14-day retention).
 - `package` (`Assemble release assets`, needs `validate`, `build-linux`, `build-windows`): downloads both artifacts, verifies there are exactly the two expected files, re-checks the Windows ZIP from Linux, generates `SHA256SUMS`, validates it with `developers/p1_checksums.sh` and `sha256sum -c`, and uploads the AppImage, ZIP and `SHA256SUMS` as the `release-assets` artifact.
 - `publish` (`Publish GitHub Release`, needs `validate`, `package`): has `contents: write`, `id-token: write`, and `attestations: write` (the only job in this workflow with write permissions), refuses if a GitHub Release for the tag already exists, creates an `actions/attest-build-provenance` SLSA v1 build provenance attestation for the AppImage, ZIP and `SHA256SUMS`, validates the signed Sigstore bundle and stages it as `Redoubt-<version>-provenance.intoto.jsonl`, creates the Release with `RELEASE_NOTES.md` as its description and the AppImage, Windows ZIP, `SHA256SUMS` and SLSA provenance attached, and marks `-rc.*` tags as pre-releases and other tags as latest.
+- `build-pypi` (`Build Python distributions`, needs `validate`, `test`, `security`): on `ubuntu-22.04` with Python `3.12.16` x64, installs hashed `requirements-pypi.txt` with `--only-binary :all: --require-hashes`, runs `python -m build --no-isolation`, verifies the wheel and sdist metadata (`redoubt-messenger`, version, package contents, console script), and uploads both distributions as the `pypi-dist` artifact (14-day retention). It runs for RC and stable tags, but uploads nothing to PyPI.
+- `publish-pypi` (`Publish Python package to PyPI`, needs `validate`, `build-pypi`, `publish`, stable tags only): runs in the `pypi` GitHub environment with only `id-token: write`, downloads `pypi-dist`, and publishes the sdist and wheel to PyPI with `pypa/gh-action-pypi-publish` pinned to a full commit SHA. Authentication uses PyPI Trusted Publishing (OIDC), with no long-lived API token; PyPI attestations are generated by the action. The project name is `redoubt-messenger` (import package and console script remain `redoubt`).
 
 ### SonarCloud integration
 
@@ -423,6 +426,6 @@ validate
 ## Dependency Management
 
 - **Selection:** Direct runtime dependencies (`cryptography`, `sqlcipher3`, `textual`, `rich`) are kept minimal and restricted to established, actively maintained FLOSS libraries (`pyproject.toml`).
-- **Acquisition & Pinning:** All direct and transitive build/runtime dependencies are pinned to exact versions with SHA-256 hashes in `requirements.txt`, `requirements-dev.txt`, `requirements-lint.txt`, `requirements-security.txt`, `packaging/constraints-linux.txt`, and `packaging/constraints-windows.txt`, and installed with `--require-hashes` (build/Linux installs also use `--only-binary :all:`) over HTTPS.
+- **Acquisition & Pinning:** All direct and transitive build/runtime dependencies are pinned to exact versions with SHA-256 hashes in `requirements.txt`, `requirements-dev.txt`, `requirements-lint.txt`, `requirements-security.txt`, `requirements-pypi.txt`, `packaging/constraints-linux.txt`, and `packaging/constraints-windows.txt`, and installed with `--require-hashes` (build/Linux installs also use `--only-binary :all:`) over HTTPS.
 - **Tracking & Auditing:** Dependencies are audited with `pip-audit` weekly, on dependency changes, and manually via `.github/workflows/dependency-audit.yml` (covering `requirements.txt`, `packaging/constraints-linux.txt`, `packaging/constraints-windows.txt`, and `pyproject.toml`), and automatically before every release via the `security` job in `.github/workflows/build-release.yml`. Dependencies are updated deliberately after reviewing upstream changelogs and running the full test suite. This matches the dependency monitoring policy in `SECURITY.md`.
 - **Update automation:** `.github/dependabot.yml` disables routine version-update PRs with `open-pull-requests-limit: 0` while Dependabot alerts and security updates remain enabled in repository settings. Security-update PRs must include regenerated requirement hashes and pass the full CI suite before merge. Dependabot does not provide a deprecation filter; deprecated dependencies are handled manually when upstream announces them.
