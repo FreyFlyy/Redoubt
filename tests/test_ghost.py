@@ -9,12 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 from sqlcipher3 import dbapi2 as sqlcipher
+from test_network_integration import Peer, connect, send_and_wait, wait_for
 from textual.widgets import Static
 
-from redoubt import crypto, ghost, protocol as proto, ui
+from redoubt import crypto, ghost, ui
 from redoubt import identity as idmod
+from redoubt import protocol as proto
 from redoubt import storage as st
-from test_network_integration import Peer, connect, send_and_wait, wait_for
 
 FP1, FP2 = "1" * 64, "2" * 64
 

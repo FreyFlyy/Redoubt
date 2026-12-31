@@ -29,7 +29,8 @@ from textual.widgets import (
 )
 from textual.widgets.option_list import Option
 
-from . import __version__, contact_validation, ghost as ghost_mod, tor_manager, update_check
+from . import __version__, contact_validation, tor_manager, update_check
+from . import ghost as ghost_mod
 from . import logger as logger_mod
 from . import onion_service as onion_service_mod
 from . import protocol as proto
