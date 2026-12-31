@@ -162,8 +162,55 @@ jobs:
             --cov-report=json:coverage.json \
             --junitxml=junit.xml
 
-      - name: Enforce coverage thresholds
-        run: python scripts/check_coverage.py coverage.json
+      - name: Determine base revision for new-code coverage
+        id: base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          fetch_origin_main() {
+            git fetch --no-tags --force origin "main:refs/remotes/origin/main"
+          }
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --force origin "$BASE_REF:refs/remotes/origin/$BASE_REF"
+            echo "revision=origin/$BASE_REF" >> "$GITHUB_OUTPUT"
+            echo "diff-mode=three-dot" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+              echo "::error::Cannot determine base commit for push event"
+              exit 1
+            fi
+            if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "$BEFORE_SHA" 2>/dev/null || true
+            fi
+            if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              echo "::error::Base commit $BEFORE_SHA is not available; refusing to pass without a valid diff"
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$BEFORE_SHA" HEAD; then
+              echo "::error::Base commit $BEFORE_SHA is not an ancestor of HEAD; refusing to pass without a valid diff"
+              exit 1
+            fi
+            echo "revision=$BEFORE_SHA" >> "$GITHUB_OUTPUT"
+            echo "diff-mode=two-dot" >> "$GITHUB_OUTPUT"
+          else
+            fetch_origin_main
+            echo "revision=origin/main" >> "$GITHUB_OUTPUT"
+            echo "diff-mode=three-dot" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Enforce new-code coverage thresholds
+        env:
+          BASE_REVISION: ${{ steps.base.outputs.revision }}
+          DIFF_MODE: ${{ steps.base.outputs.diff-mode }}
+        run: |
+          python scripts/check_new_code_coverage.py \
+            coverage.json \
+            --base "$BASE_REVISION" \
+            --head HEAD \
+            --diff-mode "$DIFF_MODE"
 
       - name: Install fuzzing tools
         run: |
