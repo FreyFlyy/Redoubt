@@ -19,20 +19,25 @@ def test_added_lines_from_diff_parses_new_and_modified_files():
 diff --git a/redoubt/a.py b/redoubt/a.py
 --- a/redoubt/a.py
 +++ b/redoubt/a.py
-@@ -10,1 +10,2 @@
--old
+@@ -10,2 +10,1 @@
+-old1
+-old2
 +new1
-+new2
 @@ -30,0 +32,2 @@
 +added1
 +added2
+@@ -40,2 +42,3 @@
+ context1
+-old
++new2
+ context2
 diff --git a/tests/test_x.py b/tests/test_x.py
 --- a/tests/test_x.py
 +++ b/tests/test_x.py
 @@ -1 +1,2 @@
 +ignored
 """
-    assert MODULE.added_lines_from_diff(diff) == {"redoubt/a.py": {10, 11, 32, 33}}
+    assert MODULE.added_lines_from_diff(diff) == {"redoubt/a.py": {10, 32, 33, 43}}
 
 
 def test_evaluate_new_code_coverage_restricts_to_changed_lines():
@@ -95,7 +100,17 @@ def test_cli_uses_diff_against_base(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     result = subprocess.run(
-        [sys.executable, str(SCRIPT), str(report), "--base", "HEAD~1", "--head", "HEAD"],
+        [
+            sys.executable,
+            str(SCRIPT),
+            str(report),
+            "--base",
+            "HEAD~1",
+            "--head",
+            "HEAD",
+            "--diff-mode",
+            "two-dot",
+        ],
         cwd=repo,
         capture_output=True,
         text=True,

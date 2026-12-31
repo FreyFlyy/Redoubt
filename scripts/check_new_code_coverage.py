@@ -23,8 +23,12 @@ def added_lines_from_diff(diff_text: str) -> dict[str, set[int]]:
     """Map changed Python files under redoubt/ to their added/modified line numbers."""
     added: dict[str, set[int]] = {}
     current: str | None = None
+    in_hunk = False
+    new_line = 0
     for line in diff_text.splitlines():
-        if line.startswith("+++ "):
+        if line.startswith("diff --git "):
+            in_hunk = False
+        elif not in_hunk and line.startswith("+++ "):
             path = line[4:]
             if path == "/dev/null":
                 current = None
@@ -37,16 +41,23 @@ def added_lines_from_diff(diff_text: str) -> dict[str, set[int]]:
         elif line.startswith("@@") and current is not None:
             match = _HUNK_RE.match(line)
             if match is None:
+                in_hunk = False
                 continue
-            start = int(match.group(1))
-            count = int(match.group(2) or "1")
-            if count > 0:
-                added[current].update(range(start, start + count))
+            new_line = int(match.group(1))
+            in_hunk = True
+        elif in_hunk and current is not None:
+            if line.startswith("+"):
+                added[current].add(new_line)
+                new_line += 1
+            elif line.startswith(" "):
+                new_line += 1
     return added
 
 
-def git_diff_added_lines(base: str, head: str) -> dict[str, set[int]]:
+def git_diff_added_lines(base: str, head: str, mode: str = "three-dot") -> dict[str, set[int]]:
     """Return added/modified lines in redoubt/*.py between base and head."""
+    separator = ".." if mode == "two-dot" else "..."
+    revision_range = f"{base}{separator}{head}"
     result = subprocess.run(
         [
             "git",
@@ -55,7 +66,7 @@ def git_diff_added_lines(base: str, head: str) -> dict[str, set[int]]:
             "--no-color",
             "--no-ext-diff",
             "--diff-filter=AMR",
-            f"{base}...{head}",
+            revision_range,
             "--",
             "redoubt",
         ],
@@ -64,7 +75,7 @@ def git_diff_added_lines(base: str, head: str) -> dict[str, set[int]]:
         check=False,
     )
     if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or f"git diff failed for {base}...{head}")
+        raise RuntimeError(result.stderr.strip() or f"git diff failed for {revision_range}")
     return added_lines_from_diff(result.stdout)
 
 
@@ -116,11 +127,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("report", nargs="?", default="coverage.json", help="coverage.py JSON report")
     parser.add_argument("--base", required=True, help="Base revision/ref to diff against")
     parser.add_argument("--head", default="HEAD", help="Head revision/ref (default: HEAD)")
+    parser.add_argument(
+        "--diff-mode",
+        choices=("three-dot", "two-dot"),
+        default="three-dot",
+        help="Diff mode: three-dot (merge-base, PRs) or two-dot (direct base..head, pushes)",
+    )
     args = parser.parse_args(argv)
 
     try:
         coverage_data = json.loads(Path(args.report).read_text(encoding="utf-8"))
-        added = git_diff_added_lines(args.base, args.head)
+        added = git_diff_added_lines(args.base, args.head, mode=args.diff_mode)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"Cannot compute new-code coverage: {error}", file=sys.stderr)
         return 2

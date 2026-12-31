@@ -170,14 +170,29 @@ jobs:
           BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
+          fetch_origin_main() {
+            git fetch --no-tags --force origin "main:refs/remotes/origin/main"
+          }
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            git fetch --no-tags origin "$BASE_REF"
+            git fetch --no-tags --force origin "$BASE_REF:refs/remotes/origin/$BASE_REF"
             echo "revision=origin/$BASE_REF" >> "$GITHUB_OUTPUT"
+            echo "diff-mode=three-dot" >> "$GITHUB_OUTPUT"
           elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-            echo "revision=$BEFORE_SHA" >> "$GITHUB_OUTPUT"
+            if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "$BEFORE_SHA" 2>/dev/null || true
+            fi
+            if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null && git merge-base --is-ancestor "$BEFORE_SHA" HEAD; then
+              echo "revision=$BEFORE_SHA" >> "$GITHUB_OUTPUT"
+              echo "diff-mode=two-dot" >> "$GITHUB_OUTPUT"
+            else
+              fetch_origin_main
+              echo "revision=origin/main" >> "$GITHUB_OUTPUT"
+              echo "diff-mode=three-dot" >> "$GITHUB_OUTPUT"
+            fi
           else
-            git fetch --no-tags origin main
+            fetch_origin_main
             echo "revision=origin/main" >> "$GITHUB_OUTPUT"
+            echo "diff-mode=three-dot" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Enforce new-code coverage thresholds
@@ -185,7 +200,8 @@ jobs:
           python scripts/check_new_code_coverage.py \
             coverage.json \
             --base "${{ steps.base.outputs.revision }}" \
-            --head HEAD
+            --head HEAD \
+            --diff-mode "${{ steps.base.outputs.diff-mode }}"
 
       - name: Install fuzzing tools
         run: |
