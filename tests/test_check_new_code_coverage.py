@@ -42,6 +42,25 @@ diff --git a/tests/test_x.py b/tests/test_x.py
     assert MODULE.added_lines_from_diff(diff) == {"redoubt/a.py": {10, 32, 33, 43}}
 
 
+def test_added_lines_from_diff_handles_space_and_quoted_paths():
+    diff = """\
+diff --git a/redoubt/my file.py b/redoubt/my file.py
+--- a/redoubt/my file.py\t
++++ b/redoubt/my file.py\t
+@@ -0,0 +1 @@
++x = 1
+diff --git "a/redoubt/caf\\303\\251.py" "b/redoubt/caf\\303\\251.py"
+--- "a/redoubt/caf\\303\\251.py"
++++ "b/redoubt/caf\\303\\251.py"
+@@ -0,0 +1 @@
++y = 2
+"""
+    assert MODULE.added_lines_from_diff(diff) == {
+        "redoubt/my file.py": {1},
+        "redoubt/café.py": {1},
+    }
+
+
 def test_evaluate_new_code_coverage_restricts_to_changed_lines():
     coverage = {
         "files": {
@@ -125,3 +144,24 @@ def test_cli_uses_diff_against_base(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert "New code statement coverage: 50.00% (1/2)" in result.stdout
     assert "below the required 90%" in result.stderr
+
+    report.write_text(json.dumps({"files": {}}), encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            str(report),
+            "--base",
+            "HEAD~1",
+            "--head",
+            "HEAD",
+            "--diff-mode",
+            "two-dot",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "Changed files missing from coverage report: redoubt/sample.py" in result.stderr
+    assert "Traceback" not in result.stderr

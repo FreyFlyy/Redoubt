@@ -3,6 +3,7 @@
 """Verify statement and branch coverage thresholds for lines changed relative to a base revision."""
 
 import argparse
+import codecs
 import json
 import re
 import subprocess
@@ -19,6 +20,18 @@ def _percentage(covered: int, total: int) -> float:
     return 100.0 if total == 0 else covered / total * 100.0
 
 
+def _diff_path(raw_path: str) -> str:
+    """Normalize a +++ header path (trailing tab and optional C-style quoting)."""
+    path = raw_path.rstrip("\t")
+    if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
+        try:
+            decoded = codecs.decode(path[1:-1], "unicode_escape")
+            path = decoded.encode("latin-1").decode("utf-8")
+        except (UnicodeDecodeError, UnicodeEncodeError):
+            pass
+    return path
+
+
 def added_lines_from_diff(diff_text: str) -> dict[str, set[int]]:
     """Map changed Python files under redoubt/ to their added/modified line numbers."""
     added: dict[str, set[int]] = {}
@@ -29,7 +42,7 @@ def added_lines_from_diff(diff_text: str) -> dict[str, set[int]]:
         if line.startswith("diff --git "):
             in_hunk = False
         elif not in_hunk and line.startswith("+++ "):
-            path = line[4:]
+            path = _diff_path(line[4:])
             if path == "/dev/null":
                 current = None
                 continue
@@ -61,6 +74,8 @@ def git_diff_added_lines(base: str, head: str, mode: str = "three-dot") -> dict[
     result = subprocess.run(
         [
             "git",
+            "-c",
+            "core.quotePath=false",
             "diff",
             "--unified=0",
             "--no-color",
@@ -144,11 +159,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         coverage_data = json.loads(Path(args.report).read_text(encoding="utf-8"))
         added = git_diff_added_lines(args.base, args.head, mode=args.diff_mode)
+        rows, totals = evaluate_new_code_coverage(coverage_data, added)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"Cannot compute new-code coverage: {error}", file=sys.stderr)
         return 2
 
-    rows, totals = evaluate_new_code_coverage(coverage_data, added)
     for row in rows:
         statement_pct = _percentage(row["statements_covered"], row["statements_total"])
         branch_pct = _percentage(row["branches_covered"], row["branches_total"])
