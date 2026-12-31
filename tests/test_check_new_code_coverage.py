@@ -73,6 +73,12 @@ def test_added_lines_from_diff_handles_mixed_quoted_and_unicode_breaks():
     assert MODULE.added_lines_from_diff(diff) == {'redoubt/café"x.py': {1, 2}}
 
 
+def test_added_lines_from_diff_fails_closed_on_undecodable_quoted_path():
+    diff = '+++ "b/redoubt/\\377.py"\n@@ -0,0 +1 @@\n+x = 1\n'
+    with pytest.raises(ValueError, match="Cannot decode diff path"):
+        MODULE.added_lines_from_diff(diff)
+
+
 def test_evaluate_new_code_coverage_restricts_to_changed_lines():
     coverage = {
         "files": {

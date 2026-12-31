@@ -26,8 +26,8 @@ def _diff_path(raw_path: str) -> str:
     if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
         try:
             path = codecs.escape_decode(path[1:-1].encode("utf-8"))[0].decode("utf-8")
-        except (ValueError, UnicodeDecodeError):
-            pass
+        except (ValueError, UnicodeDecodeError) as error:
+            raise ValueError(f"Cannot decode diff path {raw_path!r}: {error}") from error
     return path
 
 
