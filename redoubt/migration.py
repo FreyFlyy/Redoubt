@@ -367,7 +367,7 @@ def _close_connection_quietly(conn):
         return
     try:
         conn.close()
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort cleanup: never mask the original error
         logger.debug("Ignoring error while closing database connection", exc_info=True)
 
 
