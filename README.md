@@ -67,10 +67,12 @@ The application uses a terminal-based interface powered by Textual and a modular
 
 - **Peer-to-peer communication:** Direct communication between known contacts.
 - **End-to-end encryption:** Cryptographic protection of message contents.
+- **Double Ratchet with forward secrecy:** Every message is encrypted with a unique key derived through the Double Ratchet (symmetric HMAC-SHA256 chains plus fresh Diffie-Hellman ratchet steps). Consumed message keys are discarded, so compromising the current ratchet state does not expose already-consumed messages; fresh DH material restores confidentiality after a temporary compromise (post-compromise security).
 - **Authenticated peers:** Static public-key authentication during connection establishment.
 - **Encrypted identity:** Local identity protected by a vault passphrase.
 - **Encrypted storage:** SQLCipher-backed database with additional protection for sensitive fields.
 - **Network traffic padding:** Fixed-size 4096-byte padded packets to reduce information leaked through packet sizes.
+- **Per-contact Ghost mode (opt-in, `Ctrl+G`):** Generates dummy traffic that is wire-identical to real messages (same format, ratchet step, padding and ACK). The receiver drops dummy payloads silently. `Ctrl+G` cycles the fixed interval between scheduled packets: OFF / 10s / 5s / 2s / 1s. If a real message is pending when a slot fires, that message is sent instead of a dummy; otherwise a dummy packet is sent. When enabled on both peers, kept permanently active and both peers remain continuously connected, real messages are indistinguishable from dummy packets to a passive network observer and real-message timing cannot be derived from packet timing. A `GHOST MODE <interval>` badge appears in the chat area while active.
 - **Contact management:** Add, list and revoke contacts.
 - **Optional Tor/onion network (off by default):** `.onion` contacts (marked `(On)`), your own onion address and guided Tor installation, without opening any port. See [Tor / onion network](#tor--onion-network).
 - **Secure memory (best effort):** Memory locking and buffer zeroization.
@@ -83,13 +85,16 @@ The application uses a terminal-based interface powered by Textual and a modular
 |---|---|---|---|---|
 | Architecture | **Direct peer-to-peer** | *Fully centralized* | Centralized | Federated |
 | Message routing | **Direct connection between peers** | *Entirely dependent on Meta infrastructure* | *Through Signal infrastructure* | Through homeservers |
-| Central messaging server | **Not required** | *Mandatory; operated by Meta* | *Required* | **Not required by the protocol** |
+| Central messaging server | **Not required** | *Mandatory; operated by Meta* | *Required* | No single central server; requires a homeserver (federated) |
 | Infrastructure ownership | **No messaging infrastructure controlled by a provider** | *Entirely controlled by Meta* | *Signal Foundation-controlled* | Homeserver operator-controlled |
 | Identity model | **User-generated cryptographic identity; no real-world identity binding** | *Phone-number-based account managed by Meta* | *Phone-number-based account* | Homeserver-based account |
-| Peer authentication | **Static public-key authentication with out-of-band fingerprint verification for confidentiality** | *Service-managed identity; users rely on Meta's account and key-management infrastructure* | Safety numbers and identity keys | Device and user identity verification |
+| Peer authentication | **Static public-key authentication with out-of-band fingerprint verification for authentication and confidentiality** | *Service-managed identity; users rely on Meta's account and key-management infrastructure* | Safety numbers and identity keys | Device and user identity verification |
 | End-to-end encryption | Yes | Yes, using the Signal Protocol | Yes, using the Signal Protocol | Yes, for supported encrypted conversations |
+| Forward secrecy | **Yes: Double Ratchet derives a unique key per message and discards consumed keys** | Yes, via the Signal Protocol | Yes, via the Double Ratchet | Depends on client and encryption implementation |
+| Double Ratchet / post-compromise security | Yes: per-session Double Ratchet with fresh DH ratchet material; bounded skipped-message keys | Yes, via the Signal Protocol | Yes, via the Double Ratchet | Depends on client and encryption implementation |
 | Network metadata | **Only IP addresses and communication patterns may be exposed** | *Metadata is processed by Meta; users must trust its handling and retention practices* | Designed to minimize retained metadata | Depends on homeserver operators and federation |
 | Traffic padding | **Fixed 4096-byte padded packets to reduce information leaked through packet lengths** | Implementation-dependent | Protocol-dependent | Not a general protocol guarantee |
+| Dummy traffic | **Opt-in per-contact Ghost mode: wire-identical dummy packets at fixed intervals (OFF/10s/5s/2s/1s); pending real messages replace the dummy in the next slot** | No user-configurable dummy traffic | No user-configurable dummy traffic | Not a general protocol guarantee |
 | Anonymous connectivity | **Optional Tor / onion transport** | No native P2P onion transport | No native P2P onion transport | Depends on client and infrastructure |
 | Trust model | **Users independently verify each other's cryptographic identities** | *Trust in Meta's centralized infrastructure, account management, identity distribution and metadata handling* | *Trust in Signal's infrastructure and identity-verification mechanisms* | *Trust distributed across homeservers and device verification* |
 
@@ -98,9 +103,11 @@ The application uses a terminal-based interface powered by Textual and a modular
 - **No messaging intermediary:** messages are exchanged directly between peers instead of being routed through a centralized messaging service.
 - **No provider-managed identity:** users generate their own cryptographic identities. A public key identifies a peer, but does not establish their real-world identity.
 - **User-controlled trust:** contacts must verify each other's fingerprints out of band. Redoubt does not rely on a provider to establish identity.
+- **Forward secrecy and post-compromise security:** the Double Ratchet advances a separate key for every message and mixes in fresh Diffie-Hellman ratchet material, so past message keys are discarded and a temporary state compromise does not permanently break confidentiality.
 - **No centralized offline storage:** Redoubt does not provide a provider-operated message queue. Direct communication requires reachable peers.
 - **Optional onion connectivity:** users can communicate through Tor v3 onion services without exposing their IP addresses to the remote onion peer.
-- **Traffic-size reduction:** fixed-size packet framing reduces information exposed through packet lengths, but does not conceal timing or communication patterns.
+- **Traffic obfuscation:** fixed-size packet framing reduces information leaked through message length. When Ghost mode is enabled on both peers, kept permanently active, and both peers remain continuously connected, each direction carries wire-identical packets at a fixed interval. To a passive network observer, real messages are indistinguishable from dummy packets, so the timing of real messages cannot be derived from packet timing. This does not hide connection presence/activity or metadata outside the live session (connection setup/teardown, presence, Ghost toggling, offline periods, or active/endpoint attacks).
+
 
 ## Architecture
 
@@ -119,6 +126,7 @@ Redoubt separates its functionality into independent modules:
 | `tor_manager.py` | Finds/installs Tor, runs Redoubt's private Tor instance and controls it |
 | `migration.py` | Database and identity format migration handler (from v2.1.1 to v2.2.0) |
 | `protocol.py` | Communication protocol and packet handling |
+| `ghost.py` | Ghost mode: wire-identical dummy payload marker and fixed-interval scheduling model |
 | `storage.py` | Encrypted persistent storage |
 | `secure_memory.py` | Memory locking and buffer zeroization |
 | `ratelimit.py` | Rate limiting |
@@ -140,8 +148,10 @@ Redoubt focuses on protecting communications and locally stored information agai
 | Threat | Protection |
 |---|---|
 | Passive network interception | Message contents and protocol fields are encrypted before transmission. |
+| Key compromise over time | The Double Ratchet derives a unique key per message and discards consumed keys (forward secrecy); fresh DH ratchet material restores confidentiality after a temporary compromise (post-compromise security). |
 | Packet-size analysis | Packets are padded to a fixed 4096-byte block before wire encryption (4-byte length prefix + 4124-byte `MAX_FRAME_SIZE` = 4128-byte wire frame). |
-| Unauthorized peer authentication | Static public-key authentication requires knowledge of the expected peer key. |
+| Traffic timing analysis (partial) | Per-contact opt-in Ghost mode (`Ctrl+G`) emits wire-identical packets at fixed intervals (10s / 5s / 2s / 1s); a pending real message replaces the dummy in the next slot. With Ghost mode enabled on both peers, kept permanently active and both peers continuously connected, a passive network observer cannot distinguish real messages from dummy packets and cannot derive real-message timing from packet timing. Metadata outside the live session (setup/teardown, presence, toggling, offline periods) and active/endpoint attacks remain observable. |
+| Peer impersonation / MITM | Static public-key authentication requires knowledge of the expected peer key. |
 | Offline database inspection | SQLCipher database encryption and additional field-level encryption. |
 | Offline identity theft | Identity material is protected by a passphrase-derived vault key using Argon2id. |
 | Compromised contacts | Explicit contact revocation from the UI, or via `--remove-contact` (which asks for the contact's fingerprint and public key as an anti-mistake confirmation, not as a security check). |
@@ -152,13 +162,13 @@ Redoubt does not currently provide all the security properties of mature messagi
 
 - **Runtime compromise:** An attacker with access to the running process can potentially access sensitive information in memory.
 - **Memory management:** Memory locking and zeroization are best-effort measures. Python objects and copies of sensitive keys can exist outside protected buffers.
-- **Network metadata:** IP addresses, communication timing, packet counts and communication patterns remain observable.
+- **Network metadata:** IP addresses, connection activity, packet counts and communication patterns remain observable. With Ghost mode enabled on both peers, kept permanently active and both peers continuously connected, wire-identical fixed-interval packets hide real-message timing from a passive network observer; metadata outside the live session (setup/teardown, presence, toggling, offline periods) and active/endpoint attacks remain observable.
 - **Trust establishment:** Initial contact verification requires an out-of-band fingerprint exchange. Cryptography cannot independently establish that a public key belongs to the intended person.
 - **Update check (opt-in):** If enabled in Settings, every launch sends an HTTPS request to `api.github.com`: GitHub (and anyone observing your network) learns your IP address and when you start Redoubt. It is off by default and is the only automatic connection to a third-party server (excluding Tor/onion connections, when enabled, and incoming connections from contacts).
 - **Tor/onion (opt-in):** Only onion contacts use Tor. IP contacts still connect directly and see your IP address, even with Tor on. Tor hides *where* you are, not *that* you use Tor, nor traffic timing. Anyone who knows your `.onion` address can open connections to it (they cannot authenticate without a contact key, but they can cost you CPU: inbound onion connections share one rate-limit bucket). The onion service key lives in the encrypted database, but the Tor process itself is only as trustworthy as the `tor` package installed on your system.
 - **No protection against a compromised endpoint:** An attacker controlling the operating system or running process is outside the protection provided by the application.
 
-These limitations are deliberate and documented rather than hidden behind broad security claims.
+These limitations are known and documented rather than hidden behind broad security claims.
 
 For the complete analysis, consult [ARCHITECTURE.md](./ARCHITECTURE.md).
 
@@ -203,7 +213,7 @@ The installer verifies the latest AppImage against `SHA256SUMS`, installs it and
 Requires Python 3.12+, Git and [pipx](https://pipx.pypa.io).
 
 ```bash
-pipx install "git+https://github.com/FreyFlyy/Redoubt@vX.Y.Z"
+pipx install "git+https://github.com/FreyFlyy/Redoubt@vX.Y.Z" # replace with release tag (e.g. v1.2.3)
 redoubt
 ```
 
@@ -446,6 +456,8 @@ The `<version>` is read from `pyproject.toml`. Extract the archive and run `redo
 
 ---
 
+## Usage
+
 ### Menu (top left)
 
 - **About**: shows author, version and license.
@@ -492,7 +504,7 @@ The same contact operations are still available from the command line:
 - Rewrite security-critical components in a memory-safe language (e.g., Rust).
 - Migration to post-quantum cryptographic algorithms.
 - Improved protection of sensitive material in RAM.
-- Timing obfuscation and dummy traffic.
+- More advanced traffic-analysis resistance (cover for idle/offline sessions, stronger protection against global/active observers).
 
 ### Explicit Non-Goals (What Redoubt Will Not Do)
 
@@ -522,7 +534,7 @@ For additional implementation details, governance, and policies, see:
 ## Main technologies
 
 - **Python 3.12+**: Application implementation.
-- **Cryptography**: X25519, HKDF, AES-GCM and Argon2id.
+- **Cryptography**: X25519, HKDF, HMAC-SHA256, AES-256-GCM, Argon2id and the Double Ratchet for per-message forward-secret key ratcheting.
 - **SQLCipher**: Encrypted SQLite storage.
 - **Textual**: Terminal user interface.
 - **PyInstaller**: Standalone application packaging.

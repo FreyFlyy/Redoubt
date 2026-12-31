@@ -89,6 +89,14 @@ Fixed 4096-byte block for every packet, regardless of type: the serialized JSON 
 
 A message at the `MAX_MESSAGE_BYTES` limit (2500 bytes) comfortably stays under the threshold once encrypted and base64-encoded.
 
+### Ghost mode (dummy traffic)
+
+Ghost mode is opt-in and per-contact (`Ctrl+G` in the UI, persisted in the `ghost_contacts` table with its `interval_seconds`). While the session is live, `NetworkManager` sends dummy `MESSAGE` packets using the same Double Ratchet step, packet fields, fixed 4096-byte padding and `MESSAGE_ACK` flow as real messages. On the wire an observer sees the same frame size and schema. The dummy payload carries a private sentinel (`ghost.GHOST_MARKER`) inside the message-layer ciphertext; the receiver advances the ratchet, ACKs it and drops it without storing it in history/outbox or invoking UI callbacks. Dummies are never written to the local database and are not retransmitted after a session dies.
+
+Timing uses fixed per-contact intervals (`ghost.GHOST_INTERVALS = (0, 10, 5, 2, 1)` seconds, where `0` is OFF); `Ctrl+G` cycles through them. At each scheduled slot, `NetworkManager` sends one pending real message from the outbox if there is one, otherwise it sends a dummy packet. Real messages queued while Ghost mode is active wait for the next slot, and the scheduler keeps one packet per slot rather than bursting the outbox.
+
+With Ghost mode enabled on both peers, kept permanently active, and both peers continuously connected, each direction carries wire-identical packets at a fixed interval. Under those conditions, a passive network observer cannot distinguish real messages from dummy packets, so real-message timing cannot be derived from packet timing. This property is limited to the scenario where both peers are permanently online and using Ghost mode.
+
 ### Wire key
 
 Always authenticated (Noise-KK-style): two cross static-ephemeral DHs plus one ephemeral-ephemeral DH, requiring both sides to possess and know the other's static key (see [Trust model](#trust-model-contacts)).
@@ -217,7 +225,7 @@ SQLite via SQLCipher: the entire `.db` file (schema, indexes and WAL included) i
 
 On top of that, per-field encryption (`crypto.vault_encrypt` using the same database subkey) protects sensitive fields (contact name, public key, message text, outbox text and the `ip`/`peer_ip` copies inside the encrypted blobs). Note that `contacts.ip` is also stored in a plaintext column for lookups (`get_contact_by_ip`).
 
-Columns that stay in plaintext **inside** the unlocked database (contact `fingerprint` and `ip`, message/outbox `contact_fingerprint`, ids, timestamps, direction, unread flag, attempts, secret names): needed for SQLite indexing and querying without decrypting every row.
+Columns that stay in plaintext **inside** the unlocked database (contact `fingerprint` and `ip`, message/outbox `contact_fingerprint`, `ghost_contacts.contact_fingerprint` and `interval_seconds`, ids, timestamps, direction, unread flag, attempts, secret names): needed for SQLite indexing and querying without decrypting every row.
 
 This is not an external-facing plaintext exposure: the entire database file remains encrypted at the SQLCipher level.
 

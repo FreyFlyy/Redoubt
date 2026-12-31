@@ -12,7 +12,7 @@ import time
 
 from sqlcipher3 import dbapi2 as sqlcipher
 
-from . import contact_validation, crypto, migration
+from . import contact_validation, crypto, ghost, migration
 from . import logger as logger_mod
 from . import onion as onion_mod
 
@@ -52,6 +52,11 @@ CREATE TABLE IF NOT EXISTS outbox (
     message_at_rest BLOB NOT NULL,   -- encrypted
     created_at INTEGER NOT NULL,       -- timestamp of original send, for ORDER_BY
     attempts INTEGER NOT NULL DEFAULT 0 -- number of retransmission attempts
+);
+
+CREATE TABLE IF NOT EXISTS ghost_contacts (
+    contact_fingerprint TEXT PRIMARY KEY, -- contacts with per-contact Ghost mode enabled
+    interval_seconds INTEGER NOT NULL DEFAULT 10 -- fixed seconds between scheduled packets
 );
 """
 
@@ -117,7 +122,16 @@ class Storage:
             threading.RLock()
         )  # serializes EVERY access to self.conn (shared across threads, check_same_thread=False)
         self.conn.executescript(SCHEMA)
+        self._migrate_ghost_interval_column()
         self.conn.commit()
+
+    def _migrate_ghost_interval_column(self):
+        """Add interval_seconds to ghost_contacts created by older builds (old rows become 10s)."""
+        columns = {row[1] for row in self.conn.execute("PRAGMA table_info(ghost_contacts)").fetchall()}
+        if "interval_seconds" not in columns:
+            self.conn.execute(
+                "ALTER TABLE ghost_contacts ADD COLUMN interval_seconds INTEGER NOT NULL DEFAULT 10"
+            )
 
     ## Encryption / Decryption
 
@@ -195,6 +209,7 @@ class Storage:
             self.conn.execute("DELETE FROM contacts WHERE fingerprint = ?", (fingerprint,))
             self.conn.execute("DELETE FROM messages WHERE contact_fingerprint = ?", (fingerprint,))
             self.conn.execute("DELETE FROM outbox WHERE contact_fingerprint = ?", (fingerprint,))
+            self.conn.execute("DELETE FROM ghost_contacts WHERE contact_fingerprint = ?", (fingerprint,))
             self.conn.commit()
 
     def get_contact(self, fingerprint):
@@ -262,6 +277,53 @@ class Storage:
                 ("%" + contact_validation.ONION_CID_SUFFIX,),
             ).fetchall()
         return [self._decrypt_contact(fp, blob) for fp, blob in fetched]
+
+    ## Per-contact Ghost mode
+
+    def set_ghost_interval(self, contact_fingerprint, interval_seconds):
+        """Persist the per-contact Ghost interval (0/OFF, 10, 5, 2 or 1 seconds)."""
+        interval = ghost.normalize_interval(interval_seconds)
+        with self._lock:
+            if interval:
+                self.conn.execute(
+                    "INSERT INTO ghost_contacts (contact_fingerprint, interval_seconds) VALUES (?, ?) "
+                    "ON CONFLICT(contact_fingerprint) DO UPDATE SET interval_seconds = excluded.interval_seconds",
+                    (contact_fingerprint, interval),
+                )
+            else:
+                self.conn.execute(
+                    "DELETE FROM ghost_contacts WHERE contact_fingerprint = ?",
+                    (contact_fingerprint,),
+                )
+            self.conn.commit()
+
+    def set_ghost_mode(self, contact_fingerprint, enabled):
+        """Compatibility helper: bool toggles ON (10s)/OFF, numeric values set the interval."""
+        if isinstance(enabled, bool):
+            enabled = ghost.DEFAULT_GHOST_INTERVAL if enabled else 0
+        self.set_ghost_interval(contact_fingerprint, enabled)
+
+    def get_ghost_interval(self, contact_fingerprint) -> int:
+        """Fixed Ghost interval in seconds for this contact, or 0 when OFF."""
+        with self._lock:
+            cur = self.conn.execute(
+                "SELECT interval_seconds FROM ghost_contacts WHERE contact_fingerprint = ? LIMIT 1",
+                (contact_fingerprint,),
+            )
+            row = cur.fetchone()
+        return ghost.normalize_interval(row[0]) if row else 0
+
+    def is_ghost_mode(self, contact_fingerprint) -> bool:
+        """True if Ghost mode is enabled for this contact"""
+        return self.get_ghost_interval(contact_fingerprint) > 0
+
+    def list_ghost_contacts(self) -> set:
+        """Contact ids with Ghost mode enabled"""
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT contact_fingerprint, interval_seconds FROM ghost_contacts"
+            ).fetchall()
+        return {row[0] for row in rows if ghost.normalize_interval(row[1]) > 0}
 
     ## Secrets (additional encryption on top of SQLCipher, same as the sensitive fields above)
 
