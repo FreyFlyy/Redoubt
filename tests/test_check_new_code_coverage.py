@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_new_code_coverage.py"
 SPEC = importlib.util.spec_from_file_location("check_new_code_coverage", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
@@ -67,6 +69,11 @@ def test_evaluate_new_code_coverage_restricts_to_changed_lines():
         "branches_total": 3,
         "branches_covered": 2,
     }
+
+
+def test_evaluate_new_code_coverage_fails_closed_when_file_is_missing():
+    with pytest.raises(ValueError, match=r"redoubt/missing\.py"):
+        MODULE.evaluate_new_code_coverage({"files": {}}, {"redoubt/missing.py": {1, 2}})
 
 
 def test_cli_uses_diff_against_base(tmp_path: Path) -> None:

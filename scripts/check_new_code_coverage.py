@@ -89,9 +89,13 @@ def evaluate_new_code_coverage(coverage_data: dict, added: dict[str, set[int]]) 
         "branches_total": 0,
         "branches_covered": 0,
     }
+    missing_files = []
     for path, changed_lines in sorted(added.items()):
+        if not changed_lines:
+            continue
         data = files.get(path)
-        if data is None or not changed_lines:
+        if data is None:
+            missing_files.append(path)
             continue
         executed = set(data.get("executed_lines", []))
         missing = set(data.get("missing_lines", []))
@@ -119,6 +123,8 @@ def evaluate_new_code_coverage(coverage_data: dict, added: dict[str, set[int]]) 
         totals["statements_covered"] += len(covered_statements)
         totals["branches_total"] += total_branches
         totals["branches_covered"] += covered_branches
+    if missing_files:
+        raise ValueError(f"Changed files missing from coverage report: {', '.join(missing_files)}")
     return rows, totals
 
 
