@@ -25,9 +25,8 @@ def _diff_path(raw_path: str) -> str:
     path = raw_path.rstrip("\t")
     if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
         try:
-            decoded = codecs.decode(path[1:-1], "unicode_escape")
-            path = decoded.encode("latin-1").decode("utf-8")
-        except (UnicodeDecodeError, UnicodeEncodeError):
+            path = codecs.escape_decode(path[1:-1].encode("utf-8"))[0].decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
             pass
     return path
 
@@ -38,7 +37,8 @@ def added_lines_from_diff(diff_text: str) -> dict[str, set[int]]:
     current: str | None = None
     in_hunk = False
     new_line = 0
-    for line in diff_text.splitlines():
+    for raw_line in diff_text.split("\n"):
+        line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
         if line.startswith("diff --git "):
             in_hunk = False
         elif not in_hunk and line.startswith("+++ "):

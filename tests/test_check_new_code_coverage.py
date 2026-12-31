@@ -61,6 +61,18 @@ diff --git "a/redoubt/caf\\303\\251.py" "b/redoubt/caf\\303\\251.py"
     }
 
 
+def test_added_lines_from_diff_handles_mixed_quoted_and_unicode_breaks():
+    diff = (
+        'diff --git "a/redoubt/café\\"x.py" "b/redoubt/café\\"x.py"\n'
+        '--- "a/redoubt/café\\"x.py"\n'
+        '+++ "b/redoubt/café\\"x.py"\n'
+        "@@ -0,0 +1,2 @@\n"
+        '+print("a\x0cb")\n'
+        "+x = 1\n"
+    )
+    assert MODULE.added_lines_from_diff(diff) == {'redoubt/café"x.py': {1, 2}}
+
+
 def test_evaluate_new_code_coverage_restricts_to_changed_lines():
     coverage = {
         "files": {
