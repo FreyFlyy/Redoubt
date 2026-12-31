@@ -30,6 +30,7 @@ from textual.widgets import (
 from textual.widgets.option_list import Option
 
 from . import __version__, contact_validation, tor_manager, update_check
+from . import ghost as ghost_mod
 from . import logger as logger_mod
 from . import onion_service as onion_service_mod
 from . import protocol as proto
@@ -1152,6 +1153,16 @@ class RedoubtApp(App):
         padding: 1 2;
     }
 
+    #ghost_badge {
+        display: none;
+        height: 1;
+        width: 100%;
+        text-align: right;
+        padding: 0 2;
+        color: $warning;
+        text-style: bold;
+    }
+
     #msg_input {
         margin: 1 2;
         border: tall $primary-darken-1;
@@ -1196,6 +1207,7 @@ class RedoubtApp(App):
         Binding("ctrl+q", "request_quit", "(Q)uit", show=True),
         Binding("ctrl+l", "clear_chat", "C(L)ear chat", show=True),
         Binding("ctrl+t", "toggle_theme", "(T)heme", show=True),
+        Binding("ctrl+g", "toggle_ghost", "(G)host mode", show=True),
         Binding("f2", "open_menu", "Menu", show=True),
     ]
 
@@ -1229,6 +1241,7 @@ class RedoubtApp(App):
                 yield ListView(id="contacts")
 
             with Vertical(id="chat_area"):
+                yield Static(ghost_mod.badge_text(0), id="ghost_badge")
                 yield RichLog(id="chatlog", wrap=True, highlight=False, markup=True)
 
                 with Horizontal(id="input_row"):
@@ -1248,6 +1261,8 @@ class RedoubtApp(App):
         self.update_theme_indicator()
 
         self.reload_contacts()
+        self._restore_ghost_modes()
+        self.update_ghost_badge()
         self.title = "Redoubt"
         self.query_one("#msg_input").focus()
 
@@ -1287,6 +1302,53 @@ class RedoubtApp(App):
         if not self.current_contact:
             return
         self.push_screen(ConfirmClearScreen(), self.clear_chat_confirmed)
+
+    def action_toggle_ghost(self):
+        """Cycle Ghost mode intervals OFF -> 10s -> 5s -> 2s -> 1s (per-contact) | ctrl+G"""
+        if not self.current_contact:
+            self.query_one("#statusbar", Static).update("Select a contact to toggle Ghost mode")
+            return
+        contact_id = self.current_contact
+        interval = ghost_mod.next_interval(self.storage.get_ghost_interval(contact_id))
+        self.storage.set_ghost_interval(contact_id, interval)
+        self._sync_network_ghost(contact_id, interval)
+        self.update_ghost_badge()
+        state = f"{interval:g}s" if interval else "off"
+        self.query_one("#statusbar", Static).update(f"[dim]Ghost mode {state} for this contact[/]")
+
+    def _sync_network_ghost(self, contact_id: str, interval):
+        """Tell the network layer to schedule Ghost traffic for a contact (no-op with test doubles)"""
+        setter = getattr(self.network, "set_ghost_interval", None)
+        if callable(setter):
+            try:
+                setter(contact_id, interval)
+            except Exception:
+                logger.exception(f"network.set_ghost_interval failed for {contact_id[:16]}...")
+
+    def _restore_ghost_modes(self):
+        """Re-enable persisted per-contact Ghost modes after an app restart"""
+        lister = getattr(self.storage, "list_ghost_contacts", None)
+        if not callable(lister):
+            return
+        try:
+            enabled_contacts = lister()
+        except Exception:
+            logger.exception("Cannot read persisted Ghost modes")
+            return
+        for contact_id in enabled_contacts:
+            interval = self.storage.get_ghost_interval(contact_id)
+            if interval > 0 and self.storage.get_contact(contact_id) is not None:
+                self._sync_network_ghost(contact_id, interval)
+
+    def update_ghost_badge(self):
+        """Show the Ghost mode badge with the active interval for the open contact only"""
+        badge = self.query_one("#ghost_badge", Static)
+        interval = self.storage.get_ghost_interval(self.current_contact) if self.current_contact is not None else 0
+        if interval > 0:
+            badge.update(ghost_mod.badge_text(interval))
+            badge.styles.display = "block"
+        else:
+            badge.styles.display = "none"
 
     def action_request_quit(self):
         """Textual action to quit the app | ctrl+Q"""
@@ -1362,6 +1424,7 @@ class RedoubtApp(App):
             self.current_contact = None
             self.query_one("#chatlog", RichLog).clear()
         self.reload_contacts()
+        self.update_ghost_badge()
         self.query_one("#statusbar", Static).update(f"Contact {escape(name)} revoked")
 
     ## Tor / onion
@@ -1559,6 +1622,8 @@ class RedoubtApp(App):
         elif self.current_contact is not None:  # selected contact disappeared (e.g. revoked elsewhere)
             self.current_contact = None
             self.query_one("#chatlog", RichLog).clear()
+        if self.is_running:
+            self.update_ghost_badge()
 
     def restore_selection(self):
         """Re-highlight the open chat in the sidebar after a reload"""
@@ -1581,6 +1646,7 @@ class RedoubtApp(App):
 
         item.set_unread_count(0)
         self.render_history(item.fingerprint)
+        self.update_ghost_badge()
 
         # Focus on textbox
         self.query_one("#msg_input").focus()

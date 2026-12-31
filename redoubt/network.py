@@ -12,12 +12,13 @@ import struct
 import sys
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from . import contact_validation as cv
-from . import crypto, ratelimit
+from . import crypto, ghost, ratelimit
 from . import logger as logger_mod
 from . import onion as onion_mod
 from . import protocol as proto
@@ -69,6 +70,9 @@ RTO_MIN = 1.0  # floor: avoids pointless retries even on sub-ms LAN RTT
 RTO_MAX = 60.0  # ceiling: avoids indefinite stalls on extreme links
 INITIAL_RTO = 5.0  # fallback used until the first real RTT sample is collected
 RTO_BACKOFF_CAP = 6  # max doubling exponent per pending message (2^6 = 64x RTO ceiling on retries)
+
+# Bounded dedup history for dummy message ids (dummies never leave the outbox, so they need a cap)
+MAX_SEEN_DUMMY_IDS = 1024
 
 # Lock wait budgets are derived from the worst-case outbound dial + handshake duration
 LOCK_WAIT_MARGIN = 10
@@ -127,6 +131,7 @@ class Session:
         # without the other peer getting ACK (this makes them re-transmit and waste a second step, misaligning the
         # entire chain)
         self.seen_msg_ids = set()
+        self._seen_dummy_ids = deque()  # FIFO of dummy ids to prune seen_msg_ids (real ids stay for the session)
         # messages already encrypted/sent on this session: a concurrent flush must not waste another ratchet step
         self.sent_msg_ids = set()
         self.lock = threading.Lock()
@@ -146,6 +151,15 @@ class Session:
         """To call every time a session is discarded / not used"""
         with self.lock:  # zero every important key in RAM (best-effort)
             self.ratchet.destroy()
+
+    def mark_seen(self, msg_id: str, dummy: bool = False):
+        """Record a decrypted message id; dummy ids are pruned from seen_msg_ids after a bounded FIFO."""
+        self.seen_msg_ids.add(msg_id)
+        if not dummy:
+            return
+        self._seen_dummy_ids.append(msg_id)
+        while len(self._seen_dummy_ids) > MAX_SEEN_DUMMY_IDS:
+            self.seen_msg_ids.discard(self._seen_dummy_ids.popleft())
 
     def next_send_key(self):
         """Advance the sending ratchet. Returns (message_key, ratchet.Header)."""
@@ -234,6 +248,14 @@ class NetworkManager:
         # Pending messages
         self.pending_acks: dict = {}
         self.pending_acks_lock = threading.Lock()
+
+        # Ghost mode (per-contact cover/dummy traffic with fixed intervals)
+        self._ghost_lock = threading.Lock()
+        self._ghost_enabled: set = set()
+        self._ghost_intervals: dict = {}
+        self._ghost_next: dict = {}
+        self._ghost_flush_inflight: set = set()
+        self._ghost_thread = None
 
         # Limiting guards
         self._conn_flood_guard = ratelimit.ConnectionFloodGuard(CONN_MAX_PER_IP, CONN_WINDOW_SECONDS)
@@ -844,8 +866,196 @@ class NetworkManager:
 
     def _flush_if_online(self, contact_id: str):
         """To only use when we know a peer is online (flushes "pending messages" outbox)"""
+        if self._ghost_active(contact_id):
+            return  # Ghost mode sends pending messages in the next scheduled slot instead
         if self.storage.has_pending(contact_id):
             threading.Thread(target=self._flush_outbox_for, args=(contact_id,), daemon=True).start()
+
+    ## Ghost mode (cover/dummy traffic)
+
+    def _ghost_active(self, contact_id: str) -> bool:
+        with self._ghost_lock:
+            return contact_id in self._ghost_enabled
+
+    def set_ghost_interval(self, contact_id: str, interval_seconds):
+        """Enable/disable per-contact Ghost mode and schedule it at a fixed interval (0 = OFF)."""
+        interval = ghost.normalize_interval(interval_seconds)
+        start_worker = False
+        with self._ghost_lock:
+            if interval > 0:
+                self._ghost_enabled.add(contact_id)
+                self._ghost_intervals[contact_id] = interval
+                self._ghost_next[contact_id] = time.monotonic() + interval
+                if not self._stop.is_set() and (self._ghost_thread is None or not self._ghost_thread.is_alive()):
+                    start_worker = True
+            else:
+                self._ghost_enabled.discard(contact_id)
+                self._ghost_intervals.pop(contact_id, None)
+                self._ghost_next.pop(contact_id, None)
+            if start_worker:
+                self._ghost_thread = threading.Thread(target=self._ghost_loop, daemon=True, name="redoubt-ghost")
+                self._ghost_thread.start()
+        if not interval:
+            self._flush_if_online(contact_id)  # Ghost OFF: deliver anything that was waiting
+
+    def set_ghost_mode(self, contact_id: str, enabled):
+        """Compatibility helper: bool toggles ON (10s)/OFF, numeric values set the interval."""
+        if isinstance(enabled, bool):
+            enabled = ghost.DEFAULT_GHOST_INTERVAL if enabled else 0
+        self.set_ghost_interval(contact_id, enabled)
+
+    def _has_unsent_pending(self, contact_id: str) -> bool:
+        """True when the contact has an outbox message not yet sent on the current live session."""
+        try:
+            pending = self.storage.pending_for(contact_id)
+        except Exception:
+            logger.exception(f"Failed to read pending messages for {contact_id[:16]}...")
+            return False
+        if not pending:
+            return False
+        with self.sessions_lock:
+            session = self.sessions.get(contact_id)
+        if session is None or not session.alive:
+            return True
+        for msg_id, _text in pending:
+            if msg_id in session.sent_msg_ids:
+                continue
+            with self.pending_acks_lock:
+                existing = self.pending_acks.get(msg_id)
+            if existing is not None and existing["session"] is session and existing["session"].alive:
+                continue
+            return True
+        return False
+
+    def _ghost_send_pending(self, contact_id: str):
+        """Send one pending real message in place of a dummy packet (at most one per ghost slot)."""
+        with self.sessions_lock:
+            session = self.sessions.get(contact_id)
+            if session is None or not session.alive:
+                return
+        flush_lock = self._get_flush_lock(contact_id)
+        with self._ghost_lock:
+            if contact_id in self._ghost_flush_inflight or flush_lock.locked():
+                return
+            self._ghost_flush_inflight.add(contact_id)
+
+        def worker():
+            try:
+                self._flush_outbox_for(contact_id, limit=1)
+            finally:
+                with self._ghost_lock:
+                    self._ghost_flush_inflight.discard(contact_id)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _ghost_loop(self):
+        """Scheduler for Ghost traffic: fixed intervals, real pending message instead of dummy when available."""
+        while not self._stop.is_set():
+            if self._stop.wait(ghost.TICK_SECONDS):
+                break
+            if self._closing.is_set():
+                continue
+            now = time.monotonic()
+            due = []
+            with self._ghost_lock:
+                for cid in list(self._ghost_enabled):
+                    interval = self._ghost_intervals.get(cid)
+                    if not interval:
+                        continue
+                    deadline = self._ghost_next.get(cid)
+                    if deadline is None:
+                        deadline = now + interval
+                        self._ghost_next[cid] = deadline
+                    if deadline <= now:
+                        due.append(cid)
+            for cid in due:
+                with self._ghost_lock:
+                    if cid not in self._ghost_enabled:
+                        continue  # disabled after due was collected: do not send a dummy for it
+                try:
+                    if self._has_unsent_pending(cid):
+                        self._ghost_send_pending(cid)
+                    else:
+                        self._send_dummy_to(cid)
+                except Exception:
+                    logger.exception(f"Ghost traffic send to {cid[:16]}... failed")
+                with self._ghost_lock:
+                    interval = self._ghost_intervals.get(cid)
+                    if cid in self._ghost_enabled and interval:
+                        self._ghost_next[cid] = time.monotonic() + interval
+                    else:
+                        self._ghost_next.pop(cid, None)
+
+    def _send_dummy_to(self, contact_id: str) -> bool:
+        """Send one cover MESSAGE on an already-live session. Never stored in history/outbox, never shown in UI."""
+        if self._closing.is_set() or self._stop.is_set() or not self._ghost_active(contact_id):
+            return False
+        with self.sessions_lock:
+            session = self.sessions.get(contact_id)
+            session_alive = session is not None and session.alive
+        if not session_alive:
+            return False
+        if self.storage.get_contact(contact_id) is None:
+            return False
+
+        msg_id = proto.new_message_id()
+        timestamp = proto.now_ms()
+        plaintext = ghost.build_dummy_payload()
+
+        with session.lock:
+            if not session.alive:
+                return False
+            try:
+                mk, header = session.ratchet.prepare_send()
+            except ratchet_mod.RatchetError:
+                session.alive = False
+                return False
+
+        partial = {
+            "type": "MESSAGE",
+            "id": msg_id,
+            "sender": self.identity.fingerprint,
+            "timestamp": timestamp,
+            "chain_index": header.n,
+            "dh": proto.b64(header.dh),
+            "pn": header.pn,
+        }
+        aad = proto.message_aad(partial)
+        try:
+            nonce, ct = crypto.encrypt_message(mk, plaintext, aad)
+            packet = proto.build_message(
+                msg_id,
+                self.identity.fingerprint,
+                timestamp,
+                nonce,
+                ct,
+                header.n,
+                header.dh,
+                header.pn,
+            )
+            packet = proto.add_padding(packet)
+        except Exception:
+            logger.exception(f"Cannot build ghost packet for {contact_id[:16]}...")
+            return False
+
+        with self.pending_acks_lock:
+            self.pending_acks[msg_id] = {
+                "contact_id": contact_id,
+                "packet": packet,
+                "sent_at": time.time(),
+                "session": session,
+                "retries": 0,
+                "dummy": True,
+            }
+        try:
+            session.send(packet)
+        except OSError as e:
+            with self.pending_acks_lock:
+                self.pending_acks.pop(msg_id, None)
+            session.alive = False
+            logger.warning(f"OS Error: sending ghost message to {contact_id[:16]}... failed: {e}")
+            return False
+        return True
 
     ## Presence
 
@@ -1111,6 +1321,12 @@ class NetworkManager:
 
         self.peer_presence.pop(fp, None)
 
+        with self._ghost_lock:
+            self._ghost_enabled.discard(fp)
+            self._ghost_intervals.pop(fp, None)
+            self._ghost_next.pop(fp, None)
+            self._ghost_flush_inflight.discard(fp)
+
     ## Read & inbound
 
     def _handle_inbound(self, sock, addr, onion=False, reserved=False):
@@ -1244,41 +1460,45 @@ class NetworkManager:
                 logger.exception(f"Cannot decipher message from {session.contact_id[:16]}..., dropped")
                 return
 
-            try:  # persist BEFORE advancing the ratchet: if the DB write fails nothing is consumed and no ACK is sent,
-                # so the sender's retransmission (same chain_index) can be decrypted and stored again
-                self.storage.store_message(
-                    msg_id,
-                    session.contact_id,
-                    "in",
-                    packet["timestamp"],
-                    plaintext,
-                    peer_ip,
-                    unreceived=1,
-                )
-            except Exception as e:
-                logger.exception(f"Cannot store message {msg_id} from {session.contact_id[:16]}...")
-                self._safe_callback(
-                    self.on_statusbar_message,
-                    session.contact_id,
-                    f"cannot store message, not acknowledged: {e}",
-                )
-                return
+            is_dummy = ghost.is_dummy_payload(plaintext)
+
+            if not is_dummy:
+                try:  # persist BEFORE advancing the ratchet: if the DB write fails nothing is consumed and no
+                    # ACK is sent, so the sender's retransmission (same chain_index) can be decrypted and stored again
+                    self.storage.store_message(
+                        msg_id,
+                        session.contact_id,
+                        "in",
+                        packet["timestamp"],
+                        plaintext,
+                        peer_ip,
+                        unreceived=1,
+                    )
+                except Exception as e:
+                    logger.exception(f"Cannot store message {msg_id} from {session.contact_id[:16]}...")
+                    self._safe_callback(
+                        self.on_statusbar_message,
+                        session.contact_id,
+                        f"cannot store message, not acknowledged: {e}",
+                    )
+                    return
 
             try:
-                commit()  # decrypted AND stored: NOW advance the ratchet for real
+                commit()  # decrypted (and stored, for real messages): NOW advance the ratchet for real
             except ratchet_mod.RatchetError as e:  # cannot happen while the session lock is held; fail closed anyway
                 logger.error(f"Ratchet commit refused for {session.contact_id[:16]}...: {e}, killing session")
                 session.alive = False
                 return
 
-        session.seen_msg_ids.add(msg_id)  # only mark seen once actually decrypted, so a failed attempt can be retried
+        session.mark_seen(msg_id, dummy=is_dummy)  # only mark seen once actually decrypted
 
-        # Put in UI the recieval
-        self._safe_callback(
-            self.on_message, session.contact_id, plaintext, packet["timestamp"]
-        )  # already stored+committed: the ACK below must go out anyway
+        if not is_dummy:
+            # Put in UI the recieval
+            self._safe_callback(
+                self.on_message, session.contact_id, plaintext, packet["timestamp"]
+            )  # already stored+committed: the ACK below must go out anyway
 
-        try:  # send message ACK
+        try:  # send message ACK (dummy messages are ACKed too: indistinguishable from real ones)
             session.send(proto.add_padding(proto.build_message_ack(msg_id, self.identity.fingerprint)))
         except OSError:
             logger.exception(
@@ -1303,13 +1523,16 @@ class NetworkManager:
                 owner = self.storage.outbox_contact(packet["id"])
                 if owner is not None and owner != session.contact_id:
                     return True
-            self._safe_callback(self.on_statusbar_message, session.contact_id, f"ack:{packet['id']}")
+            is_dummy = entry is not None and entry.get("dummy") is True
+            if not is_dummy:
+                self._safe_callback(self.on_statusbar_message, session.contact_id, f"ack:{packet['id']}")
             if (
                 entry is not None and entry["retries"] == 0
             ):  # Karn: only sample RTT from sends that were never retransmitted (unambiguous timing)
                 session.update_rtt(time.time() - entry["sent_at"])
-            self.storage.delete_outbox(packet["id"])
-            self._safe_callback(self.on_ack, session.contact_id, packet["id"])
+            if not is_dummy:
+                self.storage.delete_outbox(packet["id"])
+                self._safe_callback(self.on_ack, session.contact_id, packet["id"])
         elif packet["type"] == "CLOSE":  # close session
             return packet["sender"] != session.peer_fingerprint  # corrupted or MITM
         elif packet["type"] == "PRESENCE":  # presence, reply with PRESENCE_ACK
@@ -1378,7 +1601,8 @@ class NetworkManager:
         if msg_id is None:  # generate new message id if not present
             msg_id = proto.new_message_id()
         self.storage.enqueue_outgoing_message(msg_id, contact_id, proto.now_ms(), text)
-        threading.Thread(target=self._flush_outbox_for, args=(contact_id,), daemon=True).start()
+        if not self._ghost_active(contact_id):
+            threading.Thread(target=self._flush_outbox_for, args=(contact_id,), daemon=True).start()
         return msg_id
 
     def _get_flush_lock(self, contact_id: str) -> threading.Lock:
@@ -1390,8 +1614,8 @@ class NetworkManager:
                 self._flush_locks[contact_id] = lock
             return lock
 
-    def _flush_outbox_for(self, contact_id: str):
-        """Flush outbox with an acquired lock"""
+    def _flush_outbox_for(self, contact_id: str, limit: int | None = None):
+        """Flush outbox with an acquired lock (limit=N sends at most N unsent messages)"""
         lock = self._get_flush_lock(contact_id)
         acquired = lock.acquire(timeout=_connect_budget(cv.is_onion_contact_id(contact_id)))
         if not acquired:
@@ -1406,14 +1630,14 @@ class NetworkManager:
             )
             return
         try:
-            self._flush_outbox_for_locked(contact_id)
+            self._flush_outbox_for_locked(contact_id, limit=limit)
         except Exception:
             logger.exception(f"Unexpected error flushing outbox for {contact_id[:16]}...")
         finally:
             lock.release()
 
-    def _flush_outbox_for_locked(self, contact_id: str):
-        """Flush outbox for a specific contact"""
+    def _flush_outbox_for_locked(self, contact_id: str, limit: int | None = None):
+        """Flush outbox for a specific contact (limit=N sends at most N unsent messages)"""
         contact = self.storage.get_contact(contact_id)
         if contact is None:
             self._safe_callback(
@@ -1556,6 +1780,10 @@ class NetworkManager:
                 self.storage.bump_attempts(msg_id)
                 session.alive = False
                 break
+            if limit is not None:
+                limit -= 1
+                if limit <= 0:
+                    break
 
     ## ACK watchdog
 
@@ -1568,7 +1796,10 @@ class NetworkManager:
         with self.pending_acks_lock:
             if expected_entry is not None and self.pending_acks.get(msg_id) is not expected_entry:
                 return
-            self.pending_acks.pop(msg_id, None)
+            popped = self.pending_acks.pop(msg_id, None)
+        entry = popped if popped is not None else expected_entry
+        if entry is not None and entry.get("dummy") is True:
+            return  # cover traffic is never stored in the outbox: nothing to requeue or report
         self._safe_callback(
             self.on_statusbar_message,
             contact_id,
@@ -1612,7 +1843,7 @@ class NetworkManager:
                             entry["sent_at"] = time.time()
                             entry["retries"] += 1
                             updated = True
-                    if updated:
+                    if updated and not entry.get("dummy"):
                         self._safe_callback(
                             self.on_statusbar_message,
                             entry["contact_id"],
@@ -1633,6 +1864,8 @@ class NetworkManager:
         with self.sessions_lock:
             live = [cid for cid, s in self.sessions.items() if s.alive]
         for cid in live:
+            if self._ghost_active(cid):  # Ghost mode delivers pending messages in its own fixed slots
+                continue
             if self._get_flush_lock(cid).locked():  # a flush is already running for this contact
                 continue
             self._flush_if_online(cid)
