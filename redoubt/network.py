@@ -12,6 +12,7 @@ import struct
 import sys
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -70,6 +71,9 @@ RTO_MAX = 60.0  # ceiling: avoids indefinite stalls on extreme links
 INITIAL_RTO = 5.0  # fallback used until the first real RTT sample is collected
 RTO_BACKOFF_CAP = 6  # max doubling exponent per pending message (2^6 = 64x RTO ceiling on retries)
 
+# Bounded dedup history for dummy message ids (dummies never leave the outbox, so they need a cap)
+MAX_SEEN_DUMMY_IDS = 1024
+
 # Lock wait budgets are derived from the worst-case outbound dial + handshake duration
 LOCK_WAIT_MARGIN = 10
 
@@ -127,6 +131,7 @@ class Session:
         # without the other peer getting ACK (this makes them re-transmit and waste a second step, misaligning the
         # entire chain)
         self.seen_msg_ids = set()
+        self._seen_dummy_ids = deque()  # FIFO of dummy ids to prune seen_msg_ids (real ids stay for the session)
         # messages already encrypted/sent on this session: a concurrent flush must not waste another ratchet step
         self.sent_msg_ids = set()
         self.lock = threading.Lock()
@@ -146,6 +151,15 @@ class Session:
         """To call every time a session is discarded / not used"""
         with self.lock:  # zero every important key in RAM (best-effort)
             self.ratchet.destroy()
+
+    def mark_seen(self, msg_id: str, dummy: bool = False):
+        """Record a decrypted message id; dummy ids are pruned from seen_msg_ids after a bounded FIFO."""
+        self.seen_msg_ids.add(msg_id)
+        if not dummy:
+            return
+        self._seen_dummy_ids.append(msg_id)
+        while len(self._seen_dummy_ids) > MAX_SEEN_DUMMY_IDS:
+            self.seen_msg_ids.discard(self._seen_dummy_ids.popleft())
 
     def next_send_key(self):
         """Advance the sending ratchet. Returns (message_key, ratchet.Header)."""
@@ -872,10 +886,7 @@ class NetworkManager:
                 self._ghost_enabled.add(contact_id)
                 self._ghost_intervals[contact_id] = interval
                 self._ghost_next[contact_id] = time.monotonic() + interval
-                if (
-                    not self._stop.is_set()
-                    and (self._ghost_thread is None or not self._ghost_thread.is_alive())
-                ):
+                if not self._stop.is_set() and (self._ghost_thread is None or not self._ghost_thread.is_alive()):
                     start_worker = True
             else:
                 self._ghost_enabled.discard(contact_id)
@@ -958,6 +969,9 @@ class NetworkManager:
                     if deadline <= now:
                         due.append(cid)
             for cid in due:
+                with self._ghost_lock:
+                    if cid not in self._ghost_enabled:
+                        continue  # disabled after due was collected: do not send a dummy for it
                 try:
                     if self._has_unsent_pending(cid):
                         self._ghost_send_pending(cid)
@@ -974,7 +988,7 @@ class NetworkManager:
 
     def _send_dummy_to(self, contact_id: str) -> bool:
         """Send one cover MESSAGE on an already-live session. Never stored in history/outbox, never shown in UI."""
-        if self._closing.is_set() or self._stop.is_set():
+        if self._closing.is_set() or self._stop.is_set() or not self._ghost_active(contact_id):
             return False
         with self.sessions_lock:
             session = self.sessions.get(contact_id)
@@ -988,11 +1002,14 @@ class NetworkManager:
         timestamp = proto.now_ms()
         plaintext = ghost.build_dummy_payload()
 
-        try:
-            mk, header = session.next_send_key()
-        except ratchet_mod.RatchetError:
-            session.alive = False
-            return False
+        with session.lock:
+            if not session.alive:
+                return False
+            try:
+                mk, header = session.ratchet.prepare_send()
+            except ratchet_mod.RatchetError:
+                session.alive = False
+                return False
 
         partial = {
             "type": "MESSAGE",
@@ -1021,7 +1038,6 @@ class NetworkManager:
             logger.exception(f"Cannot build ghost packet for {contact_id[:16]}...")
             return False
 
-        session.sent_msg_ids.add(msg_id)
         with self.pending_acks_lock:
             self.pending_acks[msg_id] = {
                 "contact_id": contact_id,
@@ -1036,7 +1052,6 @@ class NetworkManager:
         except OSError as e:
             with self.pending_acks_lock:
                 self.pending_acks.pop(msg_id, None)
-            session.sent_msg_ids.discard(msg_id)
             session.alive = False
             logger.warning(f"OS Error: sending ghost message to {contact_id[:16]}... failed: {e}")
             return False
@@ -1475,7 +1490,7 @@ class NetworkManager:
                 session.alive = False
                 return
 
-        session.seen_msg_ids.add(msg_id)  # only mark seen once actually decrypted, so a failed attempt can be retried
+        session.mark_seen(msg_id, dummy=is_dummy)  # only mark seen once actually decrypted
 
         if not is_dummy:
             # Put in UI the recieval
@@ -1515,8 +1530,8 @@ class NetworkManager:
                 entry is not None and entry["retries"] == 0
             ):  # Karn: only sample RTT from sends that were never retransmitted (unambiguous timing)
                 session.update_rtt(time.time() - entry["sent_at"])
-            self.storage.delete_outbox(packet["id"])
             if not is_dummy:
+                self.storage.delete_outbox(packet["id"])
                 self._safe_callback(self.on_ack, session.contact_id, packet["id"])
         elif packet["type"] == "CLOSE":  # close session
             return packet["sender"] != session.peer_fingerprint  # corrupted or MITM
@@ -1781,8 +1796,9 @@ class NetworkManager:
         with self.pending_acks_lock:
             if expected_entry is not None and self.pending_acks.get(msg_id) is not expected_entry:
                 return
-            self.pending_acks.pop(msg_id, None)
-        if expected_entry is not None and expected_entry.get("dummy") is True:
+            popped = self.pending_acks.pop(msg_id, None)
+        entry = popped if popped is not None else expected_entry
+        if entry is not None and entry.get("dummy") is True:
             return  # cover traffic is never stored in the outbox: nothing to requeue or report
         self._safe_callback(
             self.on_statusbar_message,

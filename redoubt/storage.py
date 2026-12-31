@@ -129,9 +129,7 @@ class Storage:
         """Add interval_seconds to ghost_contacts created by older builds (old rows become 10s)."""
         columns = {row[1] for row in self.conn.execute("PRAGMA table_info(ghost_contacts)").fetchall()}
         if "interval_seconds" not in columns:
-            self.conn.execute(
-                "ALTER TABLE ghost_contacts ADD COLUMN interval_seconds INTEGER NOT NULL DEFAULT 10"
-            )
+            self.conn.execute("ALTER TABLE ghost_contacts ADD COLUMN interval_seconds INTEGER NOT NULL DEFAULT 10")
 
     ## Encryption / Decryption
 
@@ -320,9 +318,7 @@ class Storage:
     def list_ghost_contacts(self) -> set:
         """Contact ids with Ghost mode enabled"""
         with self._lock:
-            rows = self.conn.execute(
-                "SELECT contact_fingerprint, interval_seconds FROM ghost_contacts"
-            ).fetchall()
+            rows = self.conn.execute("SELECT contact_fingerprint, interval_seconds FROM ghost_contacts").fetchall()
         return {row[0] for row in rows if ghost.normalize_interval(row[1]) > 0}
 
     ## Secrets (additional encryption on top of SQLCipher, same as the sensitive fields above)

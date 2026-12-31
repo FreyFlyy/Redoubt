@@ -12,7 +12,7 @@ from sqlcipher3 import dbapi2 as sqlcipher
 from test_network_integration import Peer, connect, send_and_wait, wait_for
 from textual.widgets import Static
 
-from redoubt import crypto, ghost, ui
+from redoubt import crypto, ghost, network, ui
 from redoubt import identity as idmod
 from redoubt import protocol as proto
 from redoubt import storage as st
@@ -150,6 +150,14 @@ def test_ghost_traffic_is_wire_identical_dropped_by_receiver_and_acked(peers, mo
         return original_send(packet)
 
     sa.send = capture
+    deleted_outbox = []
+    original_delete = a.storage.delete_outbox
+
+    def capture_delete(msg_id):
+        deleted_outbox.append(msg_id)
+        return original_delete(msg_id)
+
+    a.storage.delete_outbox = capture_delete
 
     # Enable Ghost mode only on A->B: A emits dummy MESSAGEs, B must drop them silently but ACK them.
     a.net.set_ghost_interval(b.fp, 0.05)
@@ -173,6 +181,8 @@ def test_ghost_traffic_is_wire_identical_dropped_by_receiver_and_acked(peers, mo
     assert len(proto.frame(dummy_packet, sa.wire_key)) == 4 + proto.MAX_FRAME_SIZE
 
     assert wait_for(lambda: not a.net.pending_acks, 5)  # dummy got its ACK and was cleaned up
+    assert dummy_packet["id"] not in sa.sent_msg_ids
+    assert deleted_outbox == []  # dummy ACK must not touch the outbox
     assert b.received == []  # receiver dropped it
     assert a.acked == []  # UI ack callback suppressed for dummies
     assert not any("ack:" in msg for _, msg in a.statusbar)
@@ -183,6 +193,7 @@ def test_ghost_traffic_is_wire_identical_dropped_by_receiver_and_acked(peers, mo
     a.net.set_ghost_interval(b.fp, 0)
     sent_packets.clear()
     mid = send_and_wait(a, b, "real message")
+    assert mid in deleted_outbox
     real_packet = next(p for p in sent_packets if p["type"] == "MESSAGE" and p["id"] == mid)
     assert set(real_packet) == set(dummy_packet)
     assert len(json.dumps(real_packet, separators=(",", ":"))) == proto.PACKET_PADDING_BLOCK
@@ -242,8 +253,9 @@ def test_ghost_mode_does_not_send_while_peer_offline_and_cleans_on_drop(peers, m
 def test_ghost_emits_repeated_dummy_packets_at_fixed_interval(peers, monkeypatch):
     a, b = peers
     _fast_ghost(monkeypatch)
+    monkeypatch.setattr(network, "MAX_SEEN_DUMMY_IDS", 3)
 
-    sa, _sb = connect(a, b)
+    sa, sb = connect(a, b)
     sent_ids = []
     original_send = sa.send
 
@@ -255,11 +267,28 @@ def test_ghost_emits_repeated_dummy_packets_at_fixed_interval(peers, monkeypatch
     sa.send = capture
 
     a.net.set_ghost_interval(b.fp, 0.05)
-    assert wait_for(lambda: len(sent_ids) >= 3, 5)
+    assert wait_for(lambda: len(sent_ids) >= 5, 5)
     a.net.set_ghost_interval(b.fp, 0)
 
-    assert len(set(sent_ids)) >= 3
+    assert len(set(sent_ids)) >= 5
+    assert not sa.sent_msg_ids  # dummy ids are not tracked as sent outbox messages
+    assert len(sb.seen_msg_ids) <= 3  # dummy dedup history is bounded
+    assert len(sb._seen_dummy_ids) <= 3
     assert b.received == []
+
+
+def test_requeue_unacked_ignores_dummy_without_expected_entry(peers):
+    a, b = peers
+    dummy_entry = {"contact_id": b.fp, "dummy": True}
+    with a.net.pending_acks_lock:
+        a.net.pending_acks["dummy-id"] = dummy_entry
+    a.statusbar.clear()
+
+    a.net._requeue_unacked("dummy-id", b.fp)
+
+    with a.net.pending_acks_lock:
+        assert "dummy-id" not in a.net.pending_acks
+    assert not any("connection lost" in msg for _, msg in a.statusbar)
 
 
 def test_multiple_pending_messages_use_separate_ghost_slots(peers, monkeypatch):
