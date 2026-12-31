@@ -162,8 +162,30 @@ jobs:
             --cov-report=json:coverage.json \
             --junitxml=junit.xml
 
-      - name: Enforce coverage thresholds
-        run: python scripts/check_coverage.py coverage.json
+      - name: Determine base revision for new-code coverage
+        id: base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags origin "$BASE_REF"
+            echo "revision=origin/$BASE_REF" >> "$GITHUB_OUTPUT"
+          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            echo "revision=$BEFORE_SHA" >> "$GITHUB_OUTPUT"
+          else
+            git fetch --no-tags origin main
+            echo "revision=origin/main" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Enforce new-code coverage thresholds
+        run: |
+          python scripts/check_new_code_coverage.py \
+            coverage.json \
+            --base "${{ steps.base.outputs.revision }}" \
+            --head HEAD
 
       - name: Install fuzzing tools
         run: |
