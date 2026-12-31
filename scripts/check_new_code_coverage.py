@@ -137,8 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     statements = _percentage(totals["statements_covered"], totals["statements_total"])
     branches = _percentage(totals["branches_covered"], totals["branches_total"])
     print(
-        f"New code statement coverage: {statements:.2f}% "
-        f"({totals['statements_covered']}/{totals['statements_total']})"
+        f"New code statement coverage: {statements:.2f}% ({totals['statements_covered']}/{totals['statements_total']})"
     )
     print(f"New code branch coverage: {branches:.2f}% ({totals['branches_covered']}/{totals['branches_total']})")
 
